@@ -13,6 +13,8 @@ npm run db:migrate            # crée / met à jour les tables dans Supabase
 npm run dev                   # serveur sur http://localhost:3000
 ```
 
+Sous Windows PowerShell 5.1, tape `chcp 65001` avant `npm run dev`, sinon les accents et les emojis s'affichent mal dans le terminal.
+
 Pour que Meta puisse joindre ton PC, ouvre un tunnel dans un autre terminal :
 
 ```powershell

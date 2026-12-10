@@ -42,7 +42,7 @@ try {
   // 0.0.0.0 : obligatoire sur Railway pour être joignable de l'extérieur.
   await app.listen({ port: config.port, host: '0.0.0.0' });
   if (config.whatsappDryRun) {
-    app.log.warn('MODE SIMULATION (WHATSAPP_DRY_RUN=true) : aucun message ne part chez Meta, ils s’affichent ici.');
+    app.log.warn('MODE SIMULATION (WHATSAPP_DRY_RUN=true) : aucun message ne part chez Meta, ils s\'affichent ici.');
   }
 } catch (err) {
   app.log.error(err);
