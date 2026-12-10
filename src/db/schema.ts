@@ -1,0 +1,413 @@
+/**
+ * Schéma complet de la base Fade (étapes 1 à 6).
+ *
+ * Conventions :
+ * - Toutes les dates/heures précises sont en `timestamptz` (stockées en UTC, affichées en Europe/Paris).
+ * - Les heures "d'horloge" récurrentes (horaires d'ouverture) sont en `time` + jour de la semaine ISO (1 = lundi … 7 = dimanche).
+ * - Les prix sont en centimes (entiers), jamais en décimal.
+ *
+ * Ce que Drizzle ne sait pas écrire (extension btree_gist, contrainte d'exclusion anti double
+ * réservation, RLS) est ajouté à la main dans la migration SQL `drizzle/0001_*.sql`.
+ */
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  smallint,
+  text,
+  time,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+const id = () => uuid('id').primaryKey().defaultRandom();
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const tstz = (name: string) => timestamp(name, { withTimezone: true });
+
+// ---------------------------------------------------------------------------
+// Listes de valeurs (enums)
+// ---------------------------------------------------------------------------
+
+/** Qui adhère : le gérant pour l'équipe (salon), chaque barber seul (loueur), ou les deux. */
+export const salonModeEnum = pgEnum('salon_mode', ['salon', 'loueur', 'mixte']);
+export const barberStatusEnum = pgEnum('barber_status', ['salarie', 'apprenti', 'loueur']);
+export const whatsappNumberKindEnum = pgEnum('whatsapp_number_kind', ['test', 'coexistence', 'sim_dediee']);
+export const timeBlockKindEnum = pgEnum('time_block_kind', ['bloque', 'jour_off', 'imprevu']);
+export const appointmentStatusEnum = pgEnum('appointment_status', [
+  'en_attente_oui',
+  'confirme',
+  'non_confirme',
+  'annule',
+  'honore',
+  'lapin',
+]);
+export const appointmentSourceEnum = pgEnum('appointment_source', [
+  'bot',
+  'liste_attente',
+  'report_collegue',
+  'barber',
+]);
+export const cancelledByEnum = pgEnum('cancelled_by', ['client', 'barber', 'systeme']);
+export const clientLateDecisionEnum = pgEnum('client_late_decision', [
+  'je_le_prends',
+  'apres_le_suivant',
+  'reprend_rdv',
+]);
+export const waitlistStatusEnum = pgEnum('waitlist_status', ['active', 'proposee', 'servie', 'expiree', 'annulee']);
+export const delayEventKindEnum = pgEnum('delay_event_kind', ['plus_10', 'plus_20', 'moins_10', 'a_l_heure']);
+export const messageCategoryEnum = pgEnum('message_category', ['service', 'utility', 'marketing']);
+export const outboundTypeEnum = pgEnum('outbound_type', ['text', 'buttons', 'list', 'template']);
+/** `en_cours` = appel à Meta lancé ; puis les statuts renvoyés par Meta. */
+export const outboundStatusEnum = pgEnum('outbound_status', ['en_cours', 'sent', 'delivered', 'read', 'failed']);
+export const inboundKindEnum = pgEnum('inbound_kind', ['message', 'status']);
+
+// ---------------------------------------------------------------------------
+// Organisation
+// ---------------------------------------------------------------------------
+
+export const salons = pgTable('salons', {
+  id: id(),
+  name: text('name').notNull(),
+  timezone: text('timezone').notNull().default('Europe/Paris'),
+  mode: salonModeEnum('mode').notNull().default('salon'),
+  /** Report vers un collègue quand le barber est complet (réglé par le gérant en mode salon). */
+  colleagueReferralEnabled: boolean('colleague_referral_enabled').notNull().default(false),
+  /** Rappel la veille pour tous les clients, y compris les habitués fiables. */
+  remindEveryone: boolean('remind_everyone').notNull().default(false),
+  /** Option : 2e message le matin « Sans confirmation avant 10h, ta place est libérée ». */
+  morningConfirmationEnabled: boolean('morning_confirmation_enabled').notNull().default(false),
+  morningConfirmationDeadline: time('morning_confirmation_deadline').notNull().default('10:00'),
+  managerFirstName: text('manager_first_name'),
+  /** Numéro WhatsApp perso du gérant, au format international sans « + » (ex. 33612345678). */
+  managerPhone: text('manager_phone'),
+  createdAt: createdAt(),
+});
+
+/** Plages « sans RDV » d'un salon hybride (le bot répond « passe direct »). */
+export const walkInHours = pgTable(
+  'walk_in_hours',
+  {
+    id: id(),
+    salonId: uuid('salon_id')
+      .notNull()
+      .references(() => salons.id, { onDelete: 'cascade' }),
+    weekday: smallint('weekday').notNull(),
+    startTime: time('start_time').notNull(),
+    endTime: time('end_time').notNull(),
+  },
+  (t) => [
+    check('walk_in_hours_weekday_ck', sql`${t.weekday} between 1 and 7`),
+    check('walk_in_hours_range_ck', sql`${t.startTime} < ${t.endTime}`),
+    index('walk_in_hours_salon_idx').on(t.salonId),
+  ],
+);
+
+export const barbers = pgTable(
+  'barbers',
+  {
+    id: id(),
+    salonId: uuid('salon_id')
+      .notNull()
+      .references(() => salons.id, { onDelete: 'restrict' }),
+    firstName: text('first_name').notNull(),
+    status: barberStatusEnum('status').notNull(),
+    active: boolean('active').notNull().default(true),
+    /** Numéro WhatsApp perso (notifications de secours), format international sans « + ». */
+    personalPhone: text('personal_phone'),
+    /** Report vers un collègue réglé par le barber lui-même (mode loueur). */
+    colleagueReferralEnabled: boolean('colleague_referral_enabled').notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index('barbers_salon_idx').on(t.salonId)],
+);
+
+/**
+ * Un numéro WhatsApp branché sur Fade. Il appartient SOIT à un barber (cas par défaut),
+ * SOIT à un salon (option « numéro unique du salon »), jamais aux deux.
+ */
+export const whatsappNumbers = pgTable(
+  'whatsapp_numbers',
+  {
+    id: id(),
+    /** Identifiant Meta du numéro, reçu dans metadata.phone_number_id de chaque webhook. */
+    phoneNumberId: text('phone_number_id').notNull().unique(),
+    displayPhoneNumber: text('display_phone_number').notNull(),
+    /** Identifiant du compte WhatsApp Business (WABA), utile pour les modèles (étape 4). */
+    wabaId: text('waba_id'),
+    barberId: uuid('barber_id').references(() => barbers.id, { onDelete: 'restrict' }),
+    salonId: uuid('salon_id').references(() => salons.id, { onDelete: 'restrict' }),
+    kind: whatsappNumberKindEnum('kind').notNull(),
+    active: boolean('active').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [check('whatsapp_numbers_owner_ck', sql`num_nonnulls(${t.barberId}, ${t.salonId}) = 1`)],
+);
+
+// ---------------------------------------------------------------------------
+// Agenda du barber
+// ---------------------------------------------------------------------------
+
+export const services = pgTable(
+  'services',
+  {
+    id: id(),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    durationMinutes: integer('duration_minutes').notNull(),
+    priceCents: integer('price_cents').notNull(),
+    active: boolean('active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('services_duration_ck', sql`${t.durationMinutes} > 0`),
+    check('services_price_ck', sql`${t.priceCents} >= 0`),
+    index('services_barber_idx').on(t.barberId),
+  ],
+);
+
+/** Horaires de travail : plusieurs plages possibles par jour (ex. 10h-13h puis 14h-19h). */
+export const workingHours = pgTable(
+  'working_hours',
+  {
+    id: id(),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    weekday: smallint('weekday').notNull(),
+    startTime: time('start_time').notNull(),
+    endTime: time('end_time').notNull(),
+  },
+  (t) => [
+    check('working_hours_weekday_ck', sql`${t.weekday} between 1 and 7`),
+    check('working_hours_range_ck', sql`${t.startTime} < ${t.endTime}`),
+    index('working_hours_barber_idx').on(t.barberId, t.weekday),
+  ],
+);
+
+/** Périodes où le barber ne prend personne : créneau bloqué, jour off, imprévu. */
+export const timeBlocks = pgTable(
+  'time_blocks',
+  {
+    id: id(),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    kind: timeBlockKindEnum('kind').notNull(),
+    startsAt: tstz('starts_at').notNull(),
+    endsAt: tstz('ends_at').notNull(),
+    reason: text('reason'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('time_blocks_range_ck', sql`${t.startsAt} < ${t.endsAt}`),
+    index('time_blocks_barber_idx').on(t.barberId, t.startsAt),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Clients et RDV
+// ---------------------------------------------------------------------------
+
+/** Un client est rattaché au numéro WhatsApp sur lequel il écrit (donc au barber, ou au salon). */
+export const clients = pgTable(
+  'clients',
+  {
+    id: id(),
+    whatsappNumberId: uuid('whatsapp_number_id')
+      .notNull()
+      .references(() => whatsappNumbers.id, { onDelete: 'restrict' }),
+    /** Numéro WhatsApp du client tel que Meta le donne (wa_id, ex. 33612345678). */
+    waId: text('wa_id').notNull(),
+    firstName: text('first_name'),
+    honoredCount: integer('honored_count').notNull().default(0),
+    lateCancelCount: integer('late_cancel_count').notNull().default(0),
+    noShowCount: integer('no_show_count').notNull().default(0),
+    /** Date d'envoi de la phrase d'information RGPD (null = jamais envoyée). */
+    rgpdNoticeSentAt: tstz('rgpd_notice_sent_at'),
+    /** Contact exclu par le barber (famille, potes) : le bot ne lui répond jamais. */
+    excluded: boolean('excluded').notNull().default(false),
+    lastMessageAt: tstz('last_message_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [unique('clients_number_wa_id_uq').on(t.whatsappNumberId, t.waId)],
+);
+
+/**
+ * RDV. La contrainte d'exclusion `appointments_no_overlap` (dans la migration SQL) interdit
+ * deux RDV qui se chevauchent pour le même barber quand ils sont confirme / non_confirme / honore.
+ * Un RDV `en_attente_oui` (récap pas encore validé) ne bloque PAS le créneau.
+ */
+export const appointments = pgTable(
+  'appointments',
+  {
+    id: id(),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'restrict' }),
+    /** Null si le client a demandé la suppression de ses données (le RDV reste pour les chiffres). */
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    serviceId: uuid('service_id').references(() => services.id, { onDelete: 'set null' }),
+    startsAt: tstz('starts_at').notNull(),
+    endsAt: tstz('ends_at').notNull(),
+    /** Prix au moment de la réservation (pour « créneaux re-remplis en € »). */
+    priceCents: integer('price_cents').notNull().default(0),
+    status: appointmentStatusEnum('status').notNull().default('en_attente_oui'),
+    source: appointmentSourceEnum('source').notNull().default('bot'),
+    confirmedAt: tstz('confirmed_at'),
+    cancelledAt: tstz('cancelled_at'),
+    cancelledBy: cancelledByEnum('cancelled_by'),
+    /** Retard annoncé par le client (« j'ai 10 min de retard »). */
+    clientLateMinutes: integer('client_late_minutes'),
+    clientLateReportedAt: tstz('client_late_reported_at'),
+    clientLateDecision: clientLateDecisionEnum('client_late_decision'),
+    clientLateDecidedAt: tstz('client_late_decided_at'),
+    /** Décalage (retard du barber) déjà annoncé au client. Ne redescend jamais. */
+    notifiedShiftMinutes: integer('notified_shift_minutes').notNull().default(0),
+    createdAt: createdAt(),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    check('appointments_range_ck', sql`${t.startsAt} < ${t.endsAt}`),
+    check('appointments_price_ck', sql`${t.priceCents} >= 0`),
+    index('appointments_barber_start_idx').on(t.barberId, t.startsAt),
+    index('appointments_client_idx').on(t.clientId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Liste d'attente
+// ---------------------------------------------------------------------------
+
+export const waitlistEntries = pgTable(
+  'waitlist_entries',
+  {
+    id: id(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    salonId: uuid('salon_id')
+      .notNull()
+      .references(() => salons.id, { onDelete: 'cascade' }),
+    /** Null = « peu importe le barber ». */
+    barberId: uuid('barber_id').references(() => barbers.id, { onDelete: 'cascade' }),
+    serviceId: uuid('service_id').references(() => services.id, { onDelete: 'set null' }),
+    wantedFrom: tstz('wanted_from').notNull(),
+    wantedTo: tstz('wanted_to').notNull(),
+    /** L'inscription expire après la plage demandée. */
+    expiresAt: tstz('expires_at').notNull(),
+    status: waitlistStatusEnum('status').notNull().default('active'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('waitlist_range_ck', sql`${t.wantedFrom} < ${t.wantedTo}`),
+    index('waitlist_lookup_idx').on(t.salonId, t.status, t.wantedFrom),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Retards du barber
+// ---------------------------------------------------------------------------
+
+/** Retard cumulé du jour, une ligne par barber et par jour (date locale Europe/Paris). */
+export const barberDelays = pgTable(
+  'barber_delays',
+  {
+    id: id(),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    day: date('day').notNull(),
+    cumulativeMinutes: integer('cumulative_minutes').notNull().default(0),
+    updatedAt: tstz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [unique('barber_delays_barber_day_uq').on(t.barberId, t.day)],
+);
+
+/** Historique des clics +10 / +20 / −10 / « À l'heure ». */
+export const barberDelayEvents = pgTable(
+  'barber_delay_events',
+  {
+    id: id(),
+    barberDelayId: uuid('barber_delay_id')
+      .notNull()
+      .references(() => barberDelays.id, { onDelete: 'cascade' }),
+    kind: delayEventKindEnum('kind').notNull(),
+    /** Retard cumulé juste après ce clic. */
+    cumulativeAfter: integer('cumulative_after').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index('barber_delay_events_delay_idx').on(t.barberDelayId)],
+);
+
+// ---------------------------------------------------------------------------
+// Messages WhatsApp
+// ---------------------------------------------------------------------------
+
+/**
+ * Chaque message envoyé par le bot. Sert à calculer le coût Meta par RDV et le nombre de
+ * messages par numéro et par mois. On ne stocke PAS le texte, seulement la clé du message
+ * dans src/messages/fr.ts (RGPD).
+ */
+export const outboundMessages = pgTable(
+  'outbound_messages',
+  {
+    id: id(),
+    whatsappNumberId: uuid('whatsapp_number_id')
+      .notNull()
+      .references(() => whatsappNumbers.id, { onDelete: 'restrict' }),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    appointmentId: uuid('appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
+    category: messageCategoryEnum('category').notNull(),
+    type: outboundTypeEnum('type').notNull(),
+    /** Clé du texte dans fr.ts (ex. « menu_accueil ») ou nom du modèle Meta. */
+    messageKey: text('message_key').notNull(),
+    /** Identifiant Meta du message, null si l'envoi a échoué avant d'arriver chez Meta. */
+    wamid: text('wamid').unique(),
+    status: outboundStatusEnum('status').notNull().default('en_cours'),
+    errorCode: text('error_code'),
+    /** Infos de facturation renvoyées par Meta dans les statuts. */
+    billable: boolean('billable'),
+    pricingCategory: text('pricing_category'),
+    createdAt: createdAt(),
+    statusUpdatedAt: tstz('status_updated_at'),
+  },
+  (t) => [
+    index('outbound_number_created_idx').on(t.whatsappNumberId, t.createdAt),
+    index('outbound_appointment_idx').on(t.appointmentId),
+  ],
+);
+
+/**
+ * Chaque événement reçu de Meta. La clé unique `event_key` rend le traitement idempotent :
+ * - message : le wamid du message reçu ;
+ * - statut : `${wamid}:${status}`.
+ * On ne stocke PAS le contenu des messages.
+ */
+export const inboundEvents = pgTable(
+  'inbound_events',
+  {
+    id: id(),
+    eventKey: text('event_key').notNull().unique(),
+    kind: inboundKindEnum('kind').notNull(),
+    wamid: text('wamid').notNull(),
+    /** phone_number_id Meta tel que reçu (même si le numéro est inconnu chez nous). */
+    phoneNumberId: text('phone_number_id').notNull(),
+    whatsappNumberId: uuid('whatsapp_number_id').references(() => whatsappNumbers.id, { onDelete: 'set null' }),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'set null' }),
+    /** Type de message (text, interactive, image…) ou statut (sent, delivered…). */
+    detail: text('detail').notNull(),
+    receivedAt: tstz('received_at').notNull().defaultNow(),
+    processedAt: tstz('processed_at'),
+    error: text('error'),
+  },
+  (t) => [index('inbound_wamid_idx').on(t.wamid)],
+);
