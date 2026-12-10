@@ -21,6 +21,20 @@ cloudflared tunnel --url http://localhost:3000
 
 L'URL du webhook est alors `https://<adresse-du-tunnel>/webhook`. Attention : cette adresse change à chaque lancement du tunnel.
 
+## Mode simulation (sans Meta)
+
+Avec `WHATSAPP_DRY_RUN=true` dans `.env`, aucun message ne part chez Meta. Le bot affiche ses réponses dans le terminal du serveur (destinataire masqué, texte, boutons) et les enregistre en base avec le statut `simule`.
+
+Pour jouer un client sans téléphone, lance ces commandes pendant que le serveur tourne :
+
+```powershell
+npm run simulate -- texte "Salut, t'as de la place samedi ?"
+npm run simulate -- bouton reserver
+npm run simulate -- texte "Salut" --doublon   # le même webhook envoyé 2 fois : le bot ne doit répondre qu'une fois
+```
+
+Le script signe le faux webhook avec `META_APP_SECRET`, exactement comme le fait Meta.
+
 ## Scripts
 
 | Commande | Rôle |
@@ -33,6 +47,7 @@ L'URL du webhook est alors `https://<adresse-du-tunnel>/webhook`. Attention : ce
 | `npm run db:generate` | Génère une nouvelle migration après une modification de `src/db/schema.ts` |
 | `npm run db:migrate` | Applique les migrations sur la base |
 | `npm run db:seed -- --phone-number-id … --display "…" --barber Karim --salon "…"` | Branche un numéro WhatsApp sur un barber |
+| `npm run simulate -- texte "…"` / `bouton reserver` | Envoie un faux webhook signé au serveur local |
 
 ## Les deux URL Supabase
 
