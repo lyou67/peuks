@@ -178,6 +178,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 ### Points techniques à régler plus tard
 - **Étape 4 — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
+- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. Préférer des notifications sur l'écran barber (page web + notifications du navigateur) et garder WhatsApp en secours. **À trancher à l'étape 3.**
 
 ---
 
