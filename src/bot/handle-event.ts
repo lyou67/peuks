@@ -28,7 +28,7 @@ export function eventKey(e: WebhookEvent): string {
 }
 
 /** Ordre des statuts : on ne revient jamais en arrière (Meta peut les envoyer dans le désordre). */
-const STATUS_RANK: Record<string, number> = { en_cours: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
+const STATUS_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3, failed: 4 };
 
 async function findNumber(db: Db, phoneNumberId: string) {
   const [row] = await db
@@ -91,7 +91,8 @@ async function handleStatus(db: Db, event: StatusEvent): Promise<void> {
   if (rank === undefined) return; // statut inconnu : enregistré dans inbound_events, rien d'autre
   const status = event.status as 'sent' | 'delivered' | 'read' | 'failed';
   const currentRank = sql`case ${outboundMessages.status}
-    when 'en_cours' then 0 when 'sent' then 1 when 'delivered' then 2 when 'read' then 3 when 'failed' then 4 end`;
+    when 'en_cours' then 0 when 'sent' then 1 when 'delivered' then 2 when 'read' then 3 when 'failed' then 4
+    when 'simule' then 99 end`;
   await db
     .update(outboundMessages)
     .set({
@@ -151,7 +152,8 @@ async function handleMessage(
       messageKey: premierMessage ? 'menu_accueil+info_rgpd' : 'menu_accueil',
       content: { type: 'buttons', body: texteAccueil(nom, premierMessage), buttons: [...MENU_BUTTONS] },
     });
-    if (result.ok && premierMessage) {
+    // En simulation, la phrase RGPD n'a pas vraiment été reçue : on ne la marque pas comme envoyée.
+    if (result.ok && !result.simulated && premierMessage) {
       await db.update(clients).set({ rgpdNoticeSentAt: new Date() }).where(eq(clients.id, client.id));
     }
     if (!result.ok) log.error({ outboundId: result.outboundId, error: result.error }, 'Envoi du menu échoué');

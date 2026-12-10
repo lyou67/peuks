@@ -25,7 +25,10 @@ export interface SendRequest {
   content: OutboundContent;
 }
 
-export type SendResult = { ok: true; wamid: string; outboundId: string } | { ok: false; outboundId: string; error: string };
+export type SendResult =
+  | { ok: true; simulated: false; wamid: string; outboundId: string }
+  | { ok: true; simulated: true; wamid: null; outboundId: string }
+  | { ok: false; outboundId: string; error: string };
 
 export interface Sender {
   send(req: SendRequest): Promise<SendResult>;
@@ -52,12 +55,20 @@ export function createSender(db: Db, api: GraphApi): Sender {
       if (!row) throw new Error('Insertion outbound_messages impossible');
 
       try {
-        const { wamid } = await api.sendMessage(req.from.phoneNumberId, payload);
+        const result = await api.sendMessage(req.from.phoneNumberId, payload);
+        if (result.simulated) {
+          await db
+            .update(outboundMessages)
+            .set({ status: 'simule', statusUpdatedAt: new Date() })
+            .where(eq(outboundMessages.id, row.id));
+          return { ok: true, simulated: true, wamid: null, outboundId: row.id };
+        }
+        // Meta a accepté le message : on le note « sent » ; delivered / read arriveront par webhook.
         await db
           .update(outboundMessages)
-          .set({ wamid, status: 'sent', statusUpdatedAt: new Date() })
+          .set({ wamid: result.wamid, status: 'sent', statusUpdatedAt: new Date() })
           .where(eq(outboundMessages.id, row.id));
-        return { ok: true, wamid, outboundId: row.id };
+        return { ok: true, simulated: false, wamid: result.wamid, outboundId: row.id };
       } catch (err) {
         const code = err instanceof GraphApiError ? (err.code ?? `http_${err.httpStatus}`) : 'reseau';
         await db

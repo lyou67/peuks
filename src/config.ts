@@ -13,6 +13,15 @@ export interface Config {
   whatsappAccessToken: string;
   metaAppSecret: string;
   whatsappVerifyToken: string;
+  /** Mode simulation : les messages sortants sont affichés dans le terminal au lieu d'être envoyés à Meta. */
+  whatsappDryRun: boolean;
+}
+
+function readBoolean(env: NodeJS.ProcessEnv, name: string): boolean {
+  const raw = env[name]?.trim().toLowerCase();
+  if (raw === undefined || raw === '' || raw === 'false') return false;
+  if (raw === 'true') return true;
+  throw new Error(`${name} doit valoir true ou false (reçu : "${env[name]}")`);
 }
 
 /** Charge .env s'il existe (en local). Sans effet sur Railway où il n'y a pas de fichier .env. */
@@ -31,15 +40,18 @@ function required(env: NodeJS.ProcessEnv, name: string, missing: string[]): stri
 
 export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const missing: string[] = [];
+  const whatsappDryRun = readBoolean(env, 'WHATSAPP_DRY_RUN');
   const config: Config = {
     port: Number(env.PORT ?? 3000),
     logLevel: env.LOG_LEVEL ?? 'info',
     isProduction: env.NODE_ENV === 'production',
     databaseUrl: required(env, 'DATABASE_URL', missing),
     graphApiVersion: required(env, 'GRAPH_API_VERSION', missing),
-    whatsappAccessToken: required(env, 'WHATSAPP_ACCESS_TOKEN', missing),
+    // En simulation on n'appelle pas Meta : le token n'est pas indispensable.
+    whatsappAccessToken: whatsappDryRun ? (env.WHATSAPP_ACCESS_TOKEN?.trim() ?? '') : required(env, 'WHATSAPP_ACCESS_TOKEN', missing),
     metaAppSecret: required(env, 'META_APP_SECRET', missing),
     whatsappVerifyToken: required(env, 'WHATSAPP_VERIFY_TOKEN', missing),
+    whatsappDryRun,
   };
   if (missing.length > 0) {
     throw new Error(`Variables d'environnement manquantes : ${missing.join(', ')} (voir .env.example)`);

@@ -63,8 +63,11 @@ export const waitlistStatusEnum = pgEnum('waitlist_status', ['active', 'proposee
 export const delayEventKindEnum = pgEnum('delay_event_kind', ['plus_10', 'plus_20', 'moins_10', 'a_l_heure']);
 export const messageCategoryEnum = pgEnum('message_category', ['service', 'utility', 'marketing']);
 export const outboundTypeEnum = pgEnum('outbound_type', ['text', 'buttons', 'list', 'template']);
-/** `en_cours` = appel à Meta lancé ; puis les statuts renvoyés par Meta. */
-export const outboundStatusEnum = pgEnum('outbound_status', ['en_cours', 'sent', 'delivered', 'read', 'failed']);
+/**
+ * `en_cours` = appel à Meta lancé ; puis les statuts renvoyés par Meta.
+ * `simule` = mode simulation (WHATSAPP_DRY_RUN=true) : rien n'a été envoyé à Meta.
+ */
+export const outboundStatusEnum = pgEnum('outbound_status', ['en_cours', 'sent', 'delivered', 'read', 'failed', 'simule']);
 export const inboundKindEnum = pgEnum('inbound_kind', ['message', 'status']);
 
 // ---------------------------------------------------------------------------

@@ -3,9 +3,12 @@
  * POST https://graph.facebook.com/{GRAPH_API_VERSION}/{phone_number_id}/messages
  */
 
+/** Réponse d'un envoi : un vrai wamid Meta, ou « simulé » (rien n'est parti chez Meta). */
+export type GraphSendResult = { wamid: string; simulated?: false } | { wamid: null; simulated: true };
+
 export interface GraphApi {
   /** Envoie le message et renvoie le wamid attribué par Meta. Lève GraphApiError sinon. */
-  sendMessage(phoneNumberId: string, payload: Record<string, unknown>): Promise<{ wamid: string }>;
+  sendMessage(phoneNumberId: string, payload: Record<string, unknown>): Promise<GraphSendResult>;
 }
 
 export class GraphApiError extends Error {

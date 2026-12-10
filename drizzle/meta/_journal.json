@@ -15,6 +15,13 @@
       "when": 1796919852571,
       "tag": "0001_exclusion_et_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796926064913,
+      "tag": "0002_statut_simule",
+      "breakpoints": true
     }
   ]
 }
