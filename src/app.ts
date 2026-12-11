@@ -34,6 +34,15 @@ export function buildApp(deps: AppDeps) {
     // Les logs automatiques de Fastify incluent l'URL complète, donc le verify token de Meta
     // (GET /webhook?hub.verify_token=…) : on les coupe et on loggue nous-mêmes le strict nécessaire.
     logController: new LogController({ disableRequestLogging: true }),
+    // « /webhook/ » et « /webhook » doivent marcher tous les deux.
+    routerOptions: { ignoreTrailingSlash: true },
+  });
+
+  // Toute requête sur une adresse inconnue est logguée (sans la partie « ?… », qui peut contenir un token) :
+  // indispensable pour comprendre une URL mal recopiée dans la console Meta.
+  app.setNotFoundHandler(async (req, reply) => {
+    app.log.warn({ method: req.method, path: req.url.split('?')[0] }, 'Adresse inconnue (404)');
+    return reply.code(404).send('Not Found');
   });
 
   const inflight = new Set<Promise<void>>();

@@ -60,6 +60,20 @@ describe('GET /webhook (vérification par Meta)', () => {
     expect(res.body).toBe('1158201444');
   });
 
+  it('accepte aussi l’adresse avec un « / » final', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/webhook/?hub.mode=subscribe&hub.verify_token=${VERIFY}&hub.challenge=42`,
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toBe('42');
+  });
+
+  it('répond 404 sur une adresse inconnue', async () => {
+    const res = await app.inject({ method: 'GET', url: '/webhok' });
+    expect(res.statusCode).toBe(404);
+  });
+
   it('refuse un mauvais verify token', async () => {
     const res = await app.inject({ method: 'GET', url: '/webhook?hub.mode=subscribe&hub.verify_token=faux&hub.challenge=1' });
     expect(res.statusCode).toBe(403);
