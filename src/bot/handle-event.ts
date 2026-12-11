@@ -78,7 +78,8 @@ export async function handleEvent(deps: HandlerDeps, event: WebhookEvent): Promi
     } else {
       await handleMessage(deps, event, number, inboundId);
     }
-    await db.update(inboundEvents).set({ processedAt: new Date() }).where(eq(inboundEvents.id, inboundId));
+    // Horloge de la base (comme received_at) : sinon un décalage avec l'horloge du serveur fausse la durée.
+    await db.update(inboundEvents).set({ processedAt: sql`now()` }).where(eq(inboundEvents.id, inboundId));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await db.update(inboundEvents).set({ error: message.slice(0, 500) }).where(eq(inboundEvents.id, inboundId));
