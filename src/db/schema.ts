@@ -69,6 +69,24 @@ export const outboundTypeEnum = pgEnum('outbound_type', ['text', 'buttons', 'lis
  */
 export const outboundStatusEnum = pgEnum('outbound_status', ['en_cours', 'sent', 'delivered', 'read', 'failed', 'simule']);
 export const inboundKindEnum = pgEnum('inbound_kind', ['message', 'status']);
+/**
+ * Où en est le client dans son parcours (table conversations) :
+ * aucune = rien en cours ; menu = 1er message envoyé ; prestation / jour / creneau = liste envoyée ;
+ * recap = récap [Oui] [Changer] envoyé ; choix_rdv = liste de ses RDV envoyée (modifier / annuler) ;
+ * confirmation_annulation = [Oui, j'annule] [Non] envoyé ; validation = « Oui » en cours de traitement.
+ */
+export const conversationStepEnum = pgEnum('conversation_step', [
+  'aucune',
+  'menu',
+  'prestation',
+  'jour',
+  'creneau',
+  'recap',
+  'choix_rdv',
+  'confirmation_annulation',
+  'validation',
+]);
+export const conversationIntentEnum = pgEnum('conversation_intent', ['reserver', 'modifier', 'annuler']);
 
 // ---------------------------------------------------------------------------
 // Organisation
@@ -89,6 +107,8 @@ export const salons = pgTable('salons', {
   managerFirstName: text('manager_first_name'),
   /** Numéro WhatsApp perso du gérant, au format international sans « + » (ex. 33612345678). */
   managerPhone: text('manager_phone'),
+  /** Adresse du salon, affichée dans la confirmation de RDV (« C'est calé ✅ »). */
+  address: text('address'),
   createdAt: createdAt(),
 });
 
@@ -125,9 +145,17 @@ export const barbers = pgTable(
     personalPhone: text('personal_phone'),
     /** Report vers un collègue réglé par le barber lui-même (mode loueur). */
     colleagueReferralEnabled: boolean('colleague_referral_enabled').notNull().default(false),
+    /** Écart entre deux créneaux proposés (30 = 10h, 10h30, 11h…), compté depuis le début de chaque plage. */
+    slotStepMinutes: integer('slot_step_minutes').notNull().default(30),
+    /** Délai minimum avant un RDV : pas de créneau proposé dans les N minutes qui viennent. */
+    minBookingNoticeMinutes: integer('min_booking_notice_minutes').notNull().default(60),
     createdAt: createdAt(),
   },
-  (t) => [index('barbers_salon_idx').on(t.salonId)],
+  (t) => [
+    index('barbers_salon_idx').on(t.salonId),
+    check('barbers_slot_step_ck', sql`${t.slotStepMinutes} between 5 and 240`),
+    check('barbers_min_notice_ck', sql`${t.minBookingNoticeMinutes} between 0 and 10080`),
+  ],
 );
 
 /**
@@ -247,7 +275,11 @@ export const clients = pgTable(
 /**
  * RDV. La contrainte d'exclusion `appointments_no_overlap` (dans la migration SQL) interdit
  * deux RDV qui se chevauchent pour le même barber quand ils sont confirme / non_confirme / honore.
- * Un RDV `en_attente_oui` (récap pas encore validé) ne bloque PAS le créneau.
+ *
+ * Un RDV n'est écrit ici qu'au clic « Oui » du récap, directement en `confirme` : pendant le
+ * parcours, le choix du client vit dans la table `conversations`. Le statut `en_attente_oui`
+ * n'est donc pas utilisé (gardé car retirer une valeur d'enum est compliqué sous Postgres) ;
+ * il ne bloquerait pas le créneau.
  */
 export const appointments = pgTable(
   'appointments',
@@ -414,3 +446,44 @@ export const inboundEvents = pgTable(
   },
   (t) => [index('inbound_wamid_idx').on(t.wamid)],
 );
+
+// ---------------------------------------------------------------------------
+// Parcours du client (où il en est)
+// ---------------------------------------------------------------------------
+
+/**
+ * Mémoire du parcours de chaque client : survit à un redémarrage du serveur.
+ * Une seule ligne par client (donc par numéro WhatsApp de barber).
+ *
+ * - `pending_token` : code unique mis dans le bouton « Oui » (récap ou annulation). Seul un clic
+ *   portant ce code est accepté : un vieux récap ou un double clic ne crée jamais deux RDV.
+ * - `done_token` : code du dernier « Oui » traité (un 2e clic dessus est ignoré sans réponse).
+ * - `bot_messages` : messages envoyés depuis `flow_started_at`, pour le plafond
+ *   MAX_BOT_MESSAGES_PER_BOOKING. Remis à zéro après un RDV pris / modifié / annulé, ou après
+ *   24 h sans message du client.
+ */
+export const conversations = pgTable('conversations', {
+  id: id(),
+  clientId: uuid('client_id')
+    .notNull()
+    .unique()
+    .references(() => clients.id, { onDelete: 'cascade' }),
+  step: conversationStepEnum('step').notNull().default('aucune'),
+  intent: conversationIntentEnum('intent'),
+  serviceId: uuid('service_id').references(() => services.id, { onDelete: 'set null' }),
+  /** Jour choisi (date locale Europe/Paris). */
+  day: date('day'),
+  /** Page affichée (liste des créneaux ou des prestations). */
+  page: integer('page').notNull().default(0),
+  slotStartsAt: tstz('slot_starts_at'),
+  /** RDV visé par « Modifier » ou « Annuler ». */
+  appointmentId: uuid('appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
+  pendingToken: text('pending_token'),
+  doneToken: text('done_token'),
+  /** Le client a déjà été ramené aux boutons à cette étape (on ne le fait qu'une fois). */
+  nudged: boolean('nudged').notNull().default(false),
+  botMessages: integer('bot_messages').notNull().default(0),
+  flowStartedAt: tstz('flow_started_at').notNull().defaultNow(),
+  lastInboundAt: tstz('last_inbound_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+});
