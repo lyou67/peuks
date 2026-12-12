@@ -1,0 +1,73 @@
+/**
+ * Outils du mode simulation : « cliquer » sur la Nᵉ option du dernier message reçu.
+ *
+ * Le serveur (en WHATSAPP_DRY_RUN=true seulement) note les options du dernier message envoyé à
+ * chaque client dans un fichier local ignoré par git (.simulation/). Le script
+ * `npm run simulate -- choix 2` le relit et envoie le bon faux webhook (clic bouton ou liste).
+ * Les tests utilisent les mêmes fonctions, avec les messages du faux Meta.
+ */
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export interface SimOption {
+  kind: 'button' | 'list';
+  id: string;
+  title: string;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null;
+
+/** Les options cliquables d'un message (payload Cloud API), dans l'ordre d'affichage. */
+export function extractOptions(payload: Obj): SimOption[] {
+  if (payload.type !== 'interactive' || !isObj(payload.interactive)) return [];
+  const action = isObj(payload.interactive.action) ? payload.interactive.action : {};
+  const options: SimOption[] = [];
+  for (const b of Array.isArray(action.buttons) ? action.buttons : []) {
+    if (isObj(b) && isObj(b.reply)) options.push({ kind: 'button', id: String(b.reply.id), title: String(b.reply.title) });
+  }
+  for (const s of Array.isArray(action.sections) ? action.sections : []) {
+    if (!isObj(s)) continue;
+    for (const r of Array.isArray(s.rows) ? s.rows : []) {
+      if (isObj(r)) options.push({ kind: 'list', id: String(r.id), title: String(r.title) });
+    }
+  }
+  return options;
+}
+
+/** Choisit une option par son numéro (1, 2…), son identifiant ou son titre exact. */
+export function pickOption(options: SimOption[], choice: string): SimOption | null {
+  if (/^\d+$/.test(choice)) return options[Number(choice) - 1] ?? null;
+  const lower = choice.toLowerCase();
+  return options.find((o) => o.id === choice) ?? options.find((o) => o.title.toLowerCase() === lower) ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Fichier local du dernier message (mode simulation uniquement)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_DIR = '.simulation';
+const FILE = 'derniers-messages.json';
+
+/** Le numéro n'est pas écrit en clair dans le fichier. */
+const keyFor = (waId: string) => createHash('sha256').update(waId).digest('hex').slice(0, 16);
+
+function readAll(dir: string): Record<string, { at: string; options: SimOption[] }> {
+  try {
+    return JSON.parse(readFileSync(join(dir, FILE), 'utf8')) as Record<string, { at: string; options: SimOption[] }>;
+  } catch {
+    return {};
+  }
+}
+
+export function recordLastMessage(to: string, payload: Obj, dir = DEFAULT_DIR): void {
+  const all = readAll(dir);
+  all[keyFor(to)] = { at: new Date().toISOString(), options: extractOptions(payload) };
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, FILE), JSON.stringify(all, null, 2));
+}
+
+export function readLastOptions(to: string, dir = DEFAULT_DIR): SimOption[] | null {
+  return readAll(dir)[keyFor(to)]?.options ?? null;
+}

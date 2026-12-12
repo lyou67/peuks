@@ -1,0 +1,353 @@
+/**
+ * Les « écrans » du parcours : chaque fonction construit UN message WhatsApp (liste, boutons
+ * ou texte) à partir des textes de fr.ts. Aucune base de données ici, aucun envoi.
+ *
+ * Chaque bouton / ligne porte un identifiant (renvoyé par Meta au clic) qui dit ce qu'il fait
+ * et sur quoi : « p:<prestation> », « j:2026-12-19 », « h:<instant> »…
+ */
+import type { BookableDay } from '../agenda/slots.js';
+import type { UpcomingAppointment } from '../agenda/appointments.js';
+import { addDays } from '../agenda/time.js';
+import { fr, heure, jourCourt, majuscule, MENU_BUTTONS } from '../messages/fr.js';
+import { LIMITS } from '../whatsapp/limits.js';
+import type { ListRow, ListSection, OutboundContent } from '../whatsapp/payloads.js';
+
+/** Préfixes des identifiants de boutons et de lignes. */
+export const IDS = {
+  reserver: MENU_BUTTONS[0].id,
+  modifier: MENU_BUTTONS[1].id,
+  annuler: MENU_BUTTONS[2].id,
+  prestation: 'p:',
+  pagePrestations: 'p_page:',
+  autrePrestation: 'autre_presta',
+  jour: 'j:',
+  creneau: 'h:',
+  pageCreneaux: 'h_page:',
+  autreJour: 'autre_jour',
+  oui: 'oui:',
+  changer: 'changer',
+  rdv: 'rdv:',
+  annulerOui: 'annul_oui:',
+  annulerNon: 'annul_non',
+} as const;
+
+/** Une liste WhatsApp a au plus 10 lignes (doc Meta). */
+const MAX_ROWS = LIMITS.list.maxRows;
+/** Créneaux par page : 8 + « Plus tard ▸ » + « Autre jour ». */
+export const SLOTS_PER_PAGE = MAX_ROWS - 2;
+/** Prestations par page quand il y en a trop : 9 + « Autres prestations ▸ ». */
+const SERVICES_PER_PAGE = MAX_ROWS - 1;
+
+export interface Screen {
+  /** Clé enregistrée dans outbound_messages à la place du texte (RGPD). */
+  key: string;
+  content: OutboundContent;
+}
+
+/** Phrase ajoutée en tête d'un message (« ce créneau vient d'être pris »…). */
+export interface Prefix {
+  tag: string;
+  text: string;
+}
+
+export interface ServiceInfo {
+  id: string;
+  name: string;
+  durationMinutes: number;
+  priceCents: number;
+}
+
+function cut(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function body(prefix: Prefix | undefined, ...lines: (string | null | undefined | false)[]): string {
+  return [prefix?.text, ...lines].filter((l): l is string => typeof l === 'string' && l.length > 0).join('\n');
+}
+
+const keyOf = (base: string, prefix?: Prefix) => (prefix ? `${base}+${prefix.tag}` : base);
+
+function serviceRow(s: ServiceInfo): ListRow {
+  return {
+    id: `${IDS.prestation}${s.id}`,
+    title: cut(s.name, LIMITS.list.rowTitle),
+    description: fr.descriptionPrestation(s.durationMinutes, s.priceCents),
+  };
+}
+
+function upcomingLine(upcoming: UpcomingAppointment[]): string | null {
+  if (upcoming.length === 0) return null;
+  return upcoming.length === 1 ? fr.dejaUnRdv(upcoming[0]!.startsAt) : fr.dejaDesRdv(upcoming.length, upcoming[0]!.startsAt);
+}
+
+// ---------------------------------------------------------------------------
+// 1er message
+// ---------------------------------------------------------------------------
+
+/**
+ * Le 1er message. Si les prestations tiennent dans une liste (10 lignes, moins 2 pour
+ * « Modifier » / « Annuler » quand le client a déjà un RDV), elles y sont directement :
+ * un message de moins par RDV. Sinon, menu à boutons puis liste des prestations.
+ */
+export function welcomeScreen(opts: {
+  barberName: string;
+  services: ServiceInfo[];
+  upcoming: UpcomingAppointment[];
+  withRgpd: boolean;
+  prefix?: Prefix;
+}): Screen {
+  const { barberName, services, upcoming, withRgpd, prefix } = opts;
+  const hasUpcoming = upcoming.length > 0;
+  const rgpd = withRgpd ? `\n${fr.infoRgpd}` : null;
+  const tag = withRgpd ? '+info_rgpd' : '';
+
+  if (services.length === 0) {
+    if (!hasUpcoming) {
+      return { key: keyOf(`accueil_texte${tag}`, prefix), content: { type: 'text', body: body(prefix, fr.pasDePrestation(barberName), rgpd) } };
+    }
+    return {
+      key: keyOf(`accueil_boutons${tag}`, prefix),
+      content: {
+        type: 'buttons',
+        body: body(prefix, fr.bonjour(barberName), upcomingLine(upcoming), fr.tuVeuxFaireQuoi, rgpd),
+        buttons: [MENU_BUTTONS[1], MENU_BUTTONS[2]],
+      },
+    };
+  }
+
+  const roomForServices = MAX_ROWS - (hasUpcoming ? 2 : 0);
+  if (services.length <= roomForServices) {
+    const sections: ListSection[] = [{ title: fr.sectionPrestations, rows: services.map(serviceRow) }];
+    if (hasUpcoming) {
+      sections.push({
+        title: fr.sectionMonRdv,
+        rows: [
+          { id: IDS.modifier, title: fr.ligneModifier },
+          { id: IDS.annuler, title: fr.ligneAnnuler },
+        ],
+      });
+    }
+    return {
+      key: keyOf(`accueil_liste${tag}`, prefix),
+      content: {
+        type: 'list',
+        body: body(
+          prefix,
+          fr.bonjour(barberName),
+          upcomingLine(upcoming),
+          hasUpcoming ? fr.tuVeuxFaireQuoi : fr.choisisPrestationPourReserver,
+          rgpd,
+        ),
+        buttonLabel: fr.boutonListeAccueil,
+        sections,
+      },
+    };
+  }
+
+  return {
+    key: keyOf(`accueil_boutons${tag}`, prefix),
+    content: {
+      type: 'buttons',
+      body: body(prefix, fr.bonjour(barberName), upcomingLine(upcoming), fr.tuVeuxFaireQuoi, rgpd),
+      buttons: hasUpcoming ? [...MENU_BUTTONS] : [MENU_BUTTONS[0]],
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Prestations, jours, créneaux
+// ---------------------------------------------------------------------------
+
+/** Liste des prestations (parcours en 2 messages, ou « Autre prestation »). */
+export function servicesScreen(services: ServiceInfo[], page: number, prefix?: Prefix): Screen & { page: number } {
+  let rows: ListRow[];
+  let shownPage = 0;
+  if (services.length <= MAX_ROWS) {
+    rows = services.map(serviceRow);
+  } else {
+    const lastPage = Math.ceil(services.length / SERVICES_PER_PAGE) - 1;
+    shownPage = Math.min(Math.max(page, 0), lastPage);
+    rows = services.slice(shownPage * SERVICES_PER_PAGE, (shownPage + 1) * SERVICES_PER_PAGE).map(serviceRow);
+    if (shownPage < lastPage) rows.push({ id: `${IDS.pagePrestations}${shownPage + 1}`, title: fr.autresPrestations });
+  }
+  return {
+    key: keyOf('liste_prestations', prefix),
+    page: shownPage,
+    content: { type: 'list', body: body(prefix, fr.choisisPrestation), buttonLabel: fr.boutonListePrestations, sections: [{ rows }] },
+  };
+}
+
+/** Liste des jours avec de la place (+ « Autre prestation »). */
+export function daysScreen(opts: {
+  service: ServiceInfo;
+  days: BookableDay[];
+  today: string;
+  /** En modification : le RDV qu'on déplace. */
+  modifying?: UpcomingAppointment | null;
+  prefix?: Prefix;
+}): Screen {
+  const { service, days, today, modifying, prefix } = opts;
+  const current = modifying ? fr.rdvActuel(modifying.startsAt) : null;
+
+  if (days.length === 0) {
+    return {
+      key: keyOf('aucun_jour', prefix),
+      content: {
+        type: 'buttons',
+        body: body(prefix, current, fr.aucunJour(service.name)),
+        buttons: [{ id: IDS.autrePrestation, title: fr.autrePrestation }],
+      },
+    };
+  }
+
+  const tomorrow = addDays(today, 1);
+  const rows: ListRow[] = days.map((d) => ({
+    id: `${IDS.jour}${d.date}`,
+    title: cut(majuscule(jourCourt(d.date)), LIMITS.list.rowTitle),
+    description: fr.descriptionJour(
+      d.slots.length,
+      d.slots[0]!,
+      d.date === today ? fr.aujourdhui : d.date === tomorrow ? fr.demain : null,
+    ),
+  }));
+  rows.push({ id: IDS.autrePrestation, title: fr.autrePrestation });
+
+  return {
+    key: keyOf('liste_jours', prefix),
+    content: {
+      type: 'list',
+      body: body(prefix, current, modifying ? fr.choisisNouveauJour(service.name) : fr.choisisJour(service.name)),
+      buttonLabel: fr.boutonListeJours,
+      sections: [{ rows }],
+    },
+  };
+}
+
+/** Créneaux d'un jour, 8 par page, + « Plus tard ▸ » et « Autre jour ». */
+export function slotsScreen(opts: {
+  service: ServiceInfo;
+  date: string;
+  slots: Date[];
+  page: number;
+  prefix?: Prefix;
+}): Screen & { page: number } {
+  const { service, date, slots, prefix } = opts;
+  const lastPage = Math.max(Math.ceil(slots.length / SLOTS_PER_PAGE) - 1, 0);
+  const page = Math.min(Math.max(opts.page, 0), lastPage);
+  const shown = slots.slice(page * SLOTS_PER_PAGE, (page + 1) * SLOTS_PER_PAGE);
+
+  const rows: ListRow[] = shown.map((s) => ({ id: `${IDS.creneau}${s.toISOString()}`, title: heure(s) }));
+  if (page < lastPage) {
+    rows.push({ id: `${IDS.pageCreneaux}${page + 1}`, title: fr.plusTard, description: fr.apres(shown.at(-1)!) });
+  }
+  rows.push({ id: IDS.autreJour, title: fr.autreJour });
+
+  return {
+    key: keyOf('liste_creneaux', prefix),
+    page,
+    content: {
+      type: 'list',
+      body: body(prefix, fr.choisisHeure(date, service.name)),
+      buttonLabel: fr.boutonListeHeures,
+      sections: [{ rows }],
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Récap, confirmation
+// ---------------------------------------------------------------------------
+
+/** Récap [Oui] [Changer]. Le bouton « Oui » porte le code unique de ce récap. */
+export function recapScreen(opts: {
+  start: Date;
+  service: ServiceInfo;
+  token: string;
+  oldStart?: Date | null;
+  prefix?: Prefix;
+}): Screen {
+  const { start, service, token, oldStart, prefix } = opts;
+  return {
+    key: keyOf(oldStart ? 'recap_modif' : 'recap', prefix),
+    content: {
+      type: 'buttons',
+      body: body(prefix, oldStart ? fr.recapModif(start, oldStart, service.name) : fr.recap(start, service.name)),
+      buttons: [
+        { id: `${IDS.oui}${token}`, title: fr.oui },
+        { id: IDS.changer, title: fr.changer },
+      ],
+    },
+  };
+}
+
+/** « C'est calé ✅ » : jour, date, heure, prestation, prix, adresse, et comment modifier. */
+export function confirmationScreen(opts: {
+  kind: 'cree' | 'modifie';
+  barberName: string;
+  start: Date;
+  serviceName: string;
+  priceCents: number;
+  salonName: string;
+  address: string | null;
+}): Screen {
+  const o = opts;
+  return {
+    key: o.kind === 'cree' ? 'confirmation_rdv' : 'confirmation_modif',
+    content: {
+      type: 'text',
+      body: [
+        o.kind === 'cree' ? fr.cale(o.barberName) : fr.change(o.barberName),
+        fr.ligneQuand(o.start),
+        fr.lignePrestation(o.serviceName, o.priceCents),
+        fr.ligneAdresse(o.salonName, o.address),
+        '',
+        fr.pourModifier,
+      ].join('\n'),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Modifier / annuler
+// ---------------------------------------------------------------------------
+
+/** Liste des RDV à venir du client (au plus 10, les plus proches). */
+export function chooseAppointmentScreen(upcoming: UpcomingAppointment[], intent: 'modifier' | 'annuler', prefix?: Prefix): Screen {
+  const rows: ListRow[] = upcoming.slice(0, MAX_ROWS).map((a) => ({
+    id: `${IDS.rdv}${a.id}`,
+    title: cut(fr.ligneRdv(a.startsAt), LIMITS.list.rowTitle),
+    ...(a.serviceName ? { description: cut(a.serviceName, LIMITS.list.rowDescription) } : {}),
+  }));
+  return {
+    key: keyOf(intent === 'modifier' ? 'choix_rdv_modifier' : 'choix_rdv_annuler', prefix),
+    content: {
+      type: 'list',
+      body: body(prefix, intent === 'modifier' ? fr.quelRdvModifier : fr.quelRdvAnnuler),
+      buttonLabel: fr.boutonListeRdv,
+      sections: [{ rows }],
+    },
+  };
+}
+
+/** « Tu annules ton RDV de samedi 19 déc. à 14h (coupe) ? » [Oui, j'annule] [Non, je garde] */
+export function confirmCancelScreen(appt: UpcomingAppointment, token: string, prefix?: Prefix): Screen {
+  return {
+    key: keyOf('confirmation_annulation', prefix),
+    content: {
+      type: 'buttons',
+      body: body(prefix, fr.confirmerAnnulation(appt.startsAt, appt.serviceName)),
+      buttons: [
+        { id: `${IDS.annulerOui}${token}`, title: fr.ouiAnnuler },
+        { id: IDS.annulerNon, title: fr.nonGarder },
+      ],
+    },
+  };
+}
+
+export function cancelledScreen(appt: UpcomingAppointment): Screen {
+  return { key: 'annulation_faite', content: { type: 'text', body: fr.annule(appt.startsAt) } };
+}
+
+export function capScreen(barberName: string): Screen {
+  return { key: 'plafond_messages', content: { type: 'text', body: fr.plafond(barberName) } };
+}

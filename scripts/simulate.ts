@@ -2,13 +2,18 @@
  * Simule un client WhatsApp SANS téléphone : envoie au serveur local un faux webhook,
  * signé avec META_APP_SECRET exactement comme le ferait Meta.
  *
- * Le serveur doit tourner (npm run dev). Exemples :
+ * Le serveur doit tourner (npm run dev) avec WHATSAPP_DRY_RUN=true. Exemples :
  *   npm run simulate -- texte "Salut, t'as de la place samedi ?"
- *   npm run simulate -- bouton reserver        (ou modifier, annuler)
+ *   npm run simulate -- choix 2              (clique sur la 2e option du dernier message reçu)
+ *   npm run simulate -- choix "Coupe"        (ou sur l'option qui porte ce titre)
+ *   npm run simulate -- bouton reserver      (anciens boutons du menu : reserver, modifier, annuler)
  *   npm run simulate -- texte "Salut" --doublon   (envoie 2 fois le même webhook : test d'idempotence)
  *
+ * Les options sont numérotées dans le terminal du serveur. « choix » relit le fichier
+ * .simulation/ que le serveur écrit en mode simulation.
+ *
  * Options :
- *   --from 33700000001          numéro du faux client (par défaut un faux numéro)
+ *   --from 33700000001          numéro du faux client (par défaut un faux numéro ; change-le pour jouer un 2e client)
  *   --nom Sami                  prénom du faux client
  *   --phone-number-id 123…      numéro Meta visé (par défaut : le seul numéro actif en base)
  *   --url http://localhost:3000/webhook
@@ -20,8 +25,9 @@ import { loadDotEnv } from '../src/config.js';
 import { createDb } from '../src/db/client.js';
 import { whatsappNumbers } from '../src/db/schema.js';
 import { MENU_BUTTONS } from '../src/messages/fr.js';
-import { buttonWebhook, nowTs, textWebhook } from '../src/whatsapp/fake-webhooks.js';
+import { buttonWebhook, clickWebhook, nowTs, textWebhook } from '../src/whatsapp/fake-webhooks.js';
 import { signBody } from '../src/whatsapp/signature.js';
+import { pickOption, readLastOptions } from '../src/whatsapp/simulation.js';
 
 loadDotEnv();
 
@@ -42,8 +48,8 @@ function stop(message: string): never {
 }
 
 const [kind, arg] = positionals;
-if (kind !== 'texte' && kind !== 'bouton') {
-  stop('Usage : npm run simulate -- texte "ton message"   |   npm run simulate -- bouton reserver|modifier|annuler');
+if (kind !== 'texte' && kind !== 'bouton' && kind !== 'choix') {
+  stop('Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   bouton reserver|modifier|annuler');
 }
 
 const secret = process.env.META_APP_SECRET?.trim();
@@ -72,6 +78,16 @@ const common = { phoneNumberId, from: values.from, name: values.nom, wamid: `wam
 let payload;
 if (kind === 'texte') {
   payload = textWebhook({ ...common, text: arg ?? 'Salut' });
+} else if (kind === 'choix') {
+  const options = readLastOptions(values.from);
+  if (options === null) stop('Ce client n’a encore rien reçu en simulation. Commence par : npm run simulate -- texte "Salut"');
+  if (options.length === 0) stop('Le dernier message reçu n’a ni bouton ni liste : rien à cliquer.');
+  const option = pickOption(options, arg ?? '');
+  if (!option) {
+    stop(`Choix « ${arg ?? ''} » introuvable. Options du dernier message :\n${options.map((o, i) => `  ${i + 1}. ${o.title}`).join('\n')}`);
+  }
+  console.log(`Clic sur « ${option.title} »`);
+  payload = clickWebhook(option, common);
 } else {
   const wanted = (arg ?? '').toLowerCase();
   const button = MENU_BUTTONS.find((b) => b.id === wanted || b.id === `menu_${wanted}`);

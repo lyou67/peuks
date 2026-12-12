@@ -15,6 +15,8 @@ export interface Config {
   whatsappVerifyToken: string;
   /** Mode simulation : les messages sortants sont affichés dans le terminal au lieu d'être envoyés à Meta. */
   whatsappDryRun: boolean;
+  /** Plafond de messages envoyés par le bot pour un même RDV (au-delà : on passe la main au barber). */
+  maxBotMessagesPerBooking: number;
 }
 
 function readBoolean(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -52,12 +54,16 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     metaAppSecret: required(env, 'META_APP_SECRET', missing),
     whatsappVerifyToken: required(env, 'WHATSAPP_VERIFY_TOKEN', missing),
     whatsappDryRun,
+    maxBotMessagesPerBooking: Number(env.MAX_BOT_MESSAGES_PER_BOOKING?.trim() || 15),
   };
   if (missing.length > 0) {
     throw new Error(`Variables d'environnement manquantes : ${missing.join(', ')} (voir .env.example)`);
   }
   if (!/^v\d+\.\d+$/.test(config.graphApiVersion)) {
     throw new Error(`GRAPH_API_VERSION doit ressembler à "v27.0" (reçu : "${config.graphApiVersion}")`);
+  }
+  if (!Number.isInteger(config.maxBotMessagesPerBooking) || config.maxBotMessagesPerBooking < 3) {
+    throw new Error(`MAX_BOT_MESSAGES_PER_BOOKING doit être un entier ≥ 3 (reçu : "${env.MAX_BOT_MESSAGES_PER_BOOKING}")`);
   }
   if (!Number.isInteger(config.port) || config.port <= 0) {
     throw new Error(`PORT invalide : "${env.PORT}"`);

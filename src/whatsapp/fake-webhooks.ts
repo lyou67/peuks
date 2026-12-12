@@ -69,6 +69,34 @@ export function buttonWebhook(opts: Common & { id: string; title: string; name?:
   });
 }
 
+/** Webhook « choix dans une liste interactive ». */
+export function listWebhook(opts: Common & { id: string; title: string; name?: string; timestamp?: string }) {
+  const from = opts.from ?? '33600000001';
+  return envelope(opts.phoneNumberId ?? '111111111', {
+    contacts: [{ profile: { name: opts.name ?? 'Sami' }, wa_id: from }],
+    messages: [
+      {
+        context: { from: '15550000000', id: 'wamid.SORTANT1' },
+        from,
+        id: opts.wamid ?? 'wamid.LISTE1',
+        timestamp: opts.timestamp ?? '1765370100',
+        type: 'interactive',
+        interactive: { type: 'list_reply', list_reply: { id: opts.id, title: opts.title } },
+      } as Record<string, unknown>,
+    ],
+  });
+}
+
+/** Faux webhook du clic sur une option (bouton ou ligne de liste). */
+export function clickWebhook(
+  option: { kind: 'button' | 'list'; id: string; title: string },
+  opts: Common & { name?: string; timestamp?: string } = {},
+) {
+  return option.kind === 'button'
+    ? buttonWebhook({ ...opts, id: option.id, title: option.title })
+    : listWebhook({ ...opts, id: option.id, title: option.title });
+}
+
 /** Webhook « statut » d'un message que nous avons envoyé. */
 export function statusWebhook(opts: { wamid: string; status: string; phoneNumberId?: string; billable?: boolean }) {
   return envelope(opts.phoneNumberId ?? '111111111', {

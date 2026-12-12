@@ -5,6 +5,9 @@
  *
  * Le numéro du client est masqué à l'affichage (33 6…01) : pas de donnée perso en clair
  * dans les logs, même en local.
+ *
+ * Les options (boutons, lignes de liste) sont numérotées : `npm run simulate -- choix 2`
+ * clique sur la 2e.
  */
 import type { GraphApi } from './graph-api.js';
 
@@ -32,9 +35,10 @@ export function describePayload(payload: Obj): string {
     if (isObj(it.header)) lines.push(`  │ [titre] ${String(it.header.text)}`);
     lines.push(...body.split('\n').map((l) => `  │ ${l}`));
     if (isObj(it.footer)) lines.push(`  │ [pied] ${String(it.footer.text)}`);
+    let n = 0;
     if (Array.isArray(action.buttons)) {
-      const titles = action.buttons.map((b) => (isObj(b) && isObj(b.reply) ? `[${String(b.reply.title)}]` : '[?]'));
-      lines.push(`  └ ${titles.join(' ')}`);
+      const titles = action.buttons.map((b) => `${++n} [${isObj(b) && isObj(b.reply) ? String(b.reply.title) : '?'}]`);
+      lines.push(`  └ ${titles.join('  ')}`);
     }
     if (Array.isArray(action.sections)) {
       lines.push(`  └ bouton de liste : [${String(action.button)}]`);
@@ -42,19 +46,28 @@ export function describePayload(payload: Obj): string {
         if (!isObj(s)) continue;
         if (s.title) lines.push(`     ${String(s.title)}`);
         for (const r of Array.isArray(s.rows) ? s.rows : []) {
-          if (isObj(r)) lines.push(`     • ${String(r.title)}${r.description ? ` — ${String(r.description)}` : ''}  (id: ${String(r.id)})`);
+          if (isObj(r)) lines.push(`     ${++n}. ${String(r.title)}${r.description ? ` — ${String(r.description)}` : ''}`);
         }
       }
     }
+    if (n > 0) lines.push('  ↳ pour cliquer : npm run simulate -- choix <numéro>');
   } else {
     lines.push(`À ${to} · ${String(payload.type)}`);
   }
   return lines.join('\n');
 }
 
-export function createDryRunGraphApi(print: (text: string) => void = (t) => process.stdout.write(t + '\n')): GraphApi {
+/**
+ * @param onSent appelé avec chaque message « envoyé » (le serveur s'en sert pour noter les
+ *   options du dernier message de chaque client, relues par `npm run simulate -- choix N`).
+ */
+export function createDryRunGraphApi(
+  print: (text: string) => void = (t) => process.stdout.write(t + '\n'),
+  onSent?: (to: string, payload: Obj) => void,
+): GraphApi {
   return {
     async sendMessage(_phoneNumberId, payload) {
+      if (onSent && typeof payload.to === 'string') onSent(payload.to, payload);
       print(`\n📵 SIMULATION — message NON envoyé à Meta\n${describePayload(payload)}\n`);
       return { wamid: null, simulated: true };
     },

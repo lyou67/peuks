@@ -8,12 +8,22 @@ import { createDb } from './db/client.js';
 import { createDryRunGraphApi } from './whatsapp/dry-run.js';
 import { createGraphApi } from './whatsapp/graph-api.js';
 import { createSender } from './whatsapp/sender.js';
+import { recordLastMessage } from './whatsapp/simulation.js';
 
 loadDotEnv();
 const config = readConfig();
 const { db, close } = createDb(config.databaseUrl);
+// En simulation, on note les options du dernier message de chaque client dans .simulation/
+// (relues par `npm run simulate -- choix N`). Jamais en envoi réel.
+function noteLastMessage(to: string, payload: Record<string, unknown>): void {
+  try {
+    recordLastMessage(to, payload);
+  } catch (err) {
+    console.error('Impossible d’écrire .simulation/ :', err instanceof Error ? err.message : err);
+  }
+}
 const api = config.whatsappDryRun
-  ? createDryRunGraphApi()
+  ? createDryRunGraphApi(undefined, noteLastMessage)
   : createGraphApi({ version: config.graphApiVersion, accessToken: config.whatsappAccessToken });
 
 const app = buildApp({
@@ -22,6 +32,7 @@ const app = buildApp({
   metaAppSecret: config.metaAppSecret,
   whatsappVerifyToken: config.whatsappVerifyToken,
   logLevel: config.logLevel,
+  maxBotMessagesPerBooking: config.maxBotMessagesPerBooking,
 });
 
 // Arrêt propre (redéploiement Railway) : on finit les traitements en cours avant de couper.

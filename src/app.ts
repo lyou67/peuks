@@ -16,6 +16,10 @@ export interface AppDeps {
   metaAppSecret: string;
   whatsappVerifyToken: string;
   logLevel?: string;
+  /** Horloge (remplaçable dans les tests). */
+  now?: () => Date;
+  /** MAX_BOT_MESSAGES_PER_BOOKING */
+  maxBotMessagesPerBooking?: number;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -46,7 +50,13 @@ export function buildApp(deps: AppDeps) {
   });
 
   const inflight = new Set<Promise<void>>();
-  const handlerDeps: HandlerDeps = { db: deps.db, sender: deps.sender, log: app.log };
+  const handlerDeps: HandlerDeps = {
+    db: deps.db,
+    sender: deps.sender,
+    log: app.log,
+    ...(deps.now ? { now: deps.now } : {}),
+    ...(deps.maxBotMessagesPerBooking ? { maxBotMessagesPerBooking: deps.maxBotMessagesPerBooking } : {}),
+  };
 
   function runInBackground(task: () => Promise<void>): void {
     const p = new Promise<void>((resolve) => setImmediate(resolve))

@@ -6,7 +6,7 @@ import type { Db } from '../src/db/client.js';
 import * as schema from '../src/db/schema.js';
 import { GraphApiError, type GraphApi } from '../src/whatsapp/graph-api.js';
 
-export { buttonWebhook, statusWebhook, textWebhook } from '../src/whatsapp/fake-webhooks.js';
+export { buttonWebhook, clickWebhook, listWebhook, statusWebhook, textWebhook } from '../src/whatsapp/fake-webhooks.js';
 
 /** Vrai Postgres en mémoire, avec les VRAIES migrations du dossier ./drizzle. */
 export async function createTestDb(): Promise<{ db: Db; pg: PGlite }> {

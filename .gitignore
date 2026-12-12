@@ -2,6 +2,9 @@ node_modules/
 dist/
 coverage/
 
+# Mode simulation : dernier message reçu par chaque faux client (npm run simulate -- choix N)
+.simulation/
+
 # Secrets : jamais dans git
 .env
 .env.*

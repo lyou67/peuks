@@ -1,9 +1,7 @@
 /**
  * Traitement d'un événement webhook (APRÈS la réponse 200 à Meta).
  *
- * Étape 1 seulement :
- * - message texte → menu [Réserver] [Modifier] [Annuler] (+ phrase RGPD si nouveau client) ;
- * - clic sur un bouton → « Bien reçu : <bouton> — cette fonction arrive bientôt » ;
+ * - message texte ou clic (bouton / liste) → parcours de réservation (src/bot/flow.ts) ;
  * - autre type (image, vocal, sticker…) → on enregistre, on ne répond pas (dans le doute, le
  *   bot se tait et laisse le barber répondre) ;
  * - statut (sent, delivered, read, failed) → on met à jour outbound_messages, sans répondre.
@@ -12,14 +10,21 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { barbers, clients, inboundEvents, outboundMessages, salons, whatsappNumbers } from '../db/schema.js';
-import { fr, MENU_BUTTONS, texteAccueil } from '../messages/fr.js';
 import type { InboundMessageEvent, StatusEvent, WebhookEvent } from '../whatsapp/parse.js';
 import type { Sender } from '../whatsapp/sender.js';
+import { handleClientMessage } from './flow.js';
+
+/** Valeur par défaut de MAX_BOT_MESSAGES_PER_BOOKING. */
+export const DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING = 15;
 
 export interface HandlerDeps {
   db: Db;
   sender: Sender;
   log: FastifyBaseLogger;
+  /** Horloge (remplaçable dans les tests). */
+  now?: () => Date;
+  /** Plafond de messages du bot par RDV (MAX_BOT_MESSAGES_PER_BOOKING). */
+  maxBotMessagesPerBooking?: number;
 }
 
 /** Clé d'idempotence : un message = son wamid ; un statut = wamid + statut. */
@@ -35,12 +40,17 @@ async function findNumber(db: Db, phoneNumberId: string) {
     .select({
       id: whatsappNumbers.id,
       phoneNumberId: whatsappNumbers.phoneNumberId,
+      barberId: barbers.id,
       barberName: barbers.firstName,
+      slotStepMinutes: barbers.slotStepMinutes,
+      minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
       salonName: salons.name,
+      salonAddress: salons.address,
     })
     .from(whatsappNumbers)
     .leftJoin(barbers, eq(barbers.id, whatsappNumbers.barberId))
-    .leftJoin(salons, eq(salons.id, whatsappNumbers.salonId))
+    // Salon du numéro (numéro unique de salon) ou du barber (cas par défaut).
+    .leftJoin(salons, eq(salons.id, sql`coalesce(${whatsappNumbers.salonId}, ${barbers.salonId})`))
     .where(and(eq(whatsappNumbers.phoneNumberId, phoneNumberId), eq(whatsappNumbers.active, true)))
     .limit(1);
   return row ?? null;
@@ -139,42 +149,35 @@ async function handleMessage(
     return;
   }
 
-  const from = { id: number.id, phoneNumberId: number.phoneNumberId };
   const content = event.content;
-
-  if (content.type === 'text') {
-    const nom = number.barberName ?? number.salonName ?? 'ton barber';
-    const premierMessage = client.rgpdNoticeSentAt === null;
-    const result = await sender.send({
-      from,
-      to: event.from,
-      clientId: client.id,
-      category: 'service',
-      messageKey: premierMessage ? 'menu_accueil+info_rgpd' : 'menu_accueil',
-      content: { type: 'buttons', body: texteAccueil(nom, premierMessage), buttons: [...MENU_BUTTONS] },
-    });
-    // En simulation, la phrase RGPD n'a pas vraiment été reçue : on ne la marque pas comme envoyée.
-    if (result.ok && !result.simulated && premierMessage) {
-      await db.update(clients).set({ rgpdNoticeSentAt: new Date() }).where(eq(clients.id, client.id));
-    }
-    if (!result.ok) log.error({ outboundId: result.outboundId, error: result.error }, 'Envoi du menu échoué');
+  if (content.type === 'unsupported') {
+    log.info({ type: content.rawType }, 'Type de message non géré : enregistré, pas de réponse');
     return;
   }
 
-  if (content.type === 'button_reply' || content.type === 'list_reply') {
-    // On affiche le titre de NOTRE bouton (fr.ts), pas celui renvoyé par le téléphone.
-    const known = MENU_BUTTONS.find((b) => b.id === content.id);
-    const result = await sender.send({
-      from,
-      to: event.from,
-      clientId: client.id,
-      category: 'service',
-      messageKey: 'fonction_bientot',
-      content: { type: 'text', body: fr.fonctionBientot(known?.title ?? (content.title || 'ton choix')) },
-    });
-    if (!result.ok) log.error({ outboundId: result.outboundId, error: result.error }, 'Envoi de la réponse au bouton échoué');
+  if (!number.barberId || number.barberName === null || number.slotStepMinutes === null || number.minBookingNoticeMinutes === null) {
+    // Option « numéro unique du salon » (le bot demanderait « Avec qui ? ») : pas encore construite.
+    log.warn('Numéro rattaché à un salon et non à un barber : parcours pas encore géré, pas de réponse');
     return;
   }
 
-  log.info({ type: content.rawType }, 'Type de message non géré : enregistré, pas de réponse');
+  await handleClientMessage(
+    {
+      db,
+      sender,
+      log,
+      now: deps.now?.() ?? new Date(),
+      maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
+      number: { id: number.id, phoneNumberId: number.phoneNumberId },
+      barber: {
+        id: number.barberId,
+        firstName: number.barberName,
+        slotStepMinutes: number.slotStepMinutes,
+        minBookingNoticeMinutes: number.minBookingNoticeMinutes,
+      },
+      salon: { name: number.salonName ?? '', address: number.salonAddress },
+      client: { id: client.id, waId: event.from, rgpdNoticeSentAt: client.rgpdNoticeSentAt },
+    },
+    content,
+  );
 }

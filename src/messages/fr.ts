@@ -1,35 +1,155 @@
 /**
  * TOUS les textes envoyés aux clients. Tutoiement, court, simple.
- * Modifie les textes ici : un test vérifie qu'ils restent sous les limites de Meta
- * (1024 caractères pour un message à boutons, 20 par bouton).
+ * Modifie les textes ici : des tests vérifient qu'ils restent sous les limites de Meta
+ * (1024 caractères pour un message à boutons, 20 par bouton, 24 par ligne de liste…).
  */
+import { parisDate, parisParts } from '../agenda/time.js';
 
-/** Boutons du menu principal. L'id est ce que Meta nous renvoie quand le client clique. */
+/** Boutons du menu (parcours en 2 messages, quand les prestations ne tiennent pas dans le 1er). */
 export const MENU_BUTTONS = [
   { id: 'menu_reserver', title: 'Réserver' },
   { id: 'menu_modifier', title: 'Modifier' },
   { id: 'menu_annuler', title: 'Annuler' },
 ] as const;
 
+// ---------------------------------------------------------------------------
+// Dates, heures, prix en français
+// ---------------------------------------------------------------------------
+
+const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+function decoupe(date: string): { jour: string; numero: number; mois: number } {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  return { jour: JOURS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]!, numero: d, mois: m - 1 };
+}
+
+export const majuscule = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+
+/** « samedi 19 déc. » (date locale AAAA-MM-JJ) */
+export function jourCourt(date: string): string {
+  const { jour, numero, mois } = decoupe(date);
+  return `${jour} ${numero} ${MOIS_COURTS[mois]}`;
+}
+
+/** « samedi 19 décembre » */
+export function jourLong(date: string): string {
+  const { jour, numero, mois } = decoupe(date);
+  return `${jour} ${numero} ${MOIS[mois]}`;
+}
+
+/** « 14h » ou « 14h30 », heure de Paris. */
+export function heure(instant: Date): string {
+  const { hour, minute } = parisParts(instant);
+  return minute === 0 ? `${hour}h` : `${hour}h${String(minute).padStart(2, '0')}`;
+}
+
+/** « samedi 19 déc. à 14h » */
+export const quand = (instant: Date) => `${jourCourt(parisDate(instant))} à ${heure(instant)}`;
+
+/** 2500 → « 25 € » ; 2550 → « 25,50 € » */
+export function prix(cents: number): string {
+  const euros = Math.floor(cents / 100);
+  const reste = cents % 100;
+  return reste === 0 ? `${euros} €` : `${euros},${String(reste).padStart(2, '0')} €`;
+}
+
+/** 30 → « 30 min » ; 60 → « 1h » ; 90 → « 1h30 » */
+export function duree(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m === 0 ? `${h}h` : `${h}h${String(m).padStart(2, '0')}`;
+}
+
+/** Nom de prestation dans une phrase : « coupe + barbe ». */
+export const enPhrase = (nom: string) => (nom ? nom[0]!.toLowerCase() + nom.slice(1) : nom);
+
+// ---------------------------------------------------------------------------
+// Textes
+// ---------------------------------------------------------------------------
+
 export const fr = {
-  /** Message d'accueil avec les boutons [Réserver] [Modifier] [Annuler]. */
-  menuAccueil(nom: string): string {
-    return `Salut ! Ici le WhatsApp de ${nom} ✂️\nTu veux faire quoi ?`;
-  },
+  bonjour: (nom: string) => `Salut ! Ici le WhatsApp de ${nom} ✂️`,
+  tuVeuxFaireQuoi: 'Tu veux faire quoi ?',
+  choisisPrestationPourReserver: 'Choisis ta prestation pour réserver 👇',
+  dejaUnRdv: (instant: Date) => `📅 Tu as déjà un RDV ${quand(instant)}.`,
+  dejaDesRdv: (nombre: number, prochain: Date) => `📅 Tu as déjà ${nombre} RDV à venir (le prochain ${quand(prochain)}).`,
 
   /**
    * Phrase d'information RGPD, ajoutée au PREMIER message envoyé à un nouveau client
-   * (dans le même message que les boutons, pour ne pas payer un message de plus).
+   * (dans le même message que le menu, pour ne pas payer un message de plus).
    */
   infoRgpd: 'ℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, demande-le à ton barber.',
 
-  /** Réponse provisoire (étape 1) au clic sur un bouton. */
-  fonctionBientot(bouton: string): string {
-    return `Bien reçu : ${bouton} — cette fonction arrive bientôt`;
-  },
-} as const;
+  // Menu en liste (1er message)
+  boutonListeAccueil: 'Choisir',
+  sectionPrestations: 'Réserver',
+  sectionMonRdv: 'Mon RDV',
+  ligneModifier: 'Modifier mon RDV',
+  ligneAnnuler: 'Annuler mon RDV',
+  descriptionPrestation: (minutes: number, cents: number) => `${duree(minutes)} · ${prix(cents)}`,
+  pasDePrestation: (nom: string) => `Les RDV en ligne ne sont pas encore ouverts ici. ${nom} te répond dès que possible 🙂`,
 
-/** Assemble le message d'accueil, avec la phrase RGPD si c'est le premier message au client. */
-export function texteAccueil(nom: string, avecInfoRgpd: boolean): string {
-  return avecInfoRgpd ? `${fr.menuAccueil(nom)}\n\n${fr.infoRgpd}` : fr.menuAccueil(nom);
-}
+  // Liste des prestations
+  choisisPrestation: 'Choisis ta prestation 👇',
+  boutonListePrestations: 'Prestations',
+  autresPrestations: 'Autres prestations ▸',
+
+  // Liste des jours
+  choisisJour: (prestation: string) => `${prestation} : choisis ton jour 👇`,
+  choisisNouveauJour: (prestation: string) => `${prestation} : choisis ton nouveau jour 👇`,
+  rdvActuel: (instant: Date) => `Ton RDV actuel : ${quand(instant)}.`,
+  boutonListeJours: 'Voir les jours',
+  descriptionJour: (nombre: number, premier: Date, relatif: string | null) =>
+    `${relatif ? `${relatif} · ` : ''}${nombre === 1 ? `1 créneau à ${heure(premier)}` : `${nombre} créneaux dès ${heure(premier)}`}`,
+  aujourdhui: "Aujourd'hui",
+  demain: 'Demain',
+  autrePrestation: 'Autre prestation',
+  aucunJour: (prestation: string) => `Plus de place pour « ${prestation} » ces 4 prochaines semaines 😕`,
+
+  // Liste des créneaux
+  choisisHeure: (date: string, prestation: string) => `${majuscule(jourCourt(date))} · ${prestation}\nChoisis ton heure 👇`,
+  boutonListeHeures: 'Voir les heures',
+  plusTard: 'Plus tard ▸',
+  apres: (instant: Date) => `Après ${heure(instant)}`,
+  autreJour: 'Autre jour',
+
+  // Récap
+  recap: (instant: Date, prestation: string) => `${majuscule(quand(instant))}, ${enPhrase(prestation)}, c'est bon ?`,
+  recapModif: (nouveau: Date, ancien: Date, prestation: string) =>
+    `${majuscule(quand(nouveau))} au lieu de ${quand(ancien)}, ${enPhrase(prestation)}, c'est bon ?`,
+  oui: 'Oui',
+  changer: 'Changer',
+
+  // Confirmation : le seul accusé de réception, il doit éviter toute question au barber.
+  cale: (barber: string) => `C'est calé avec ${barber} ✅`,
+  change: (barber: string) => `C'est changé, c'est calé avec ${barber} ✅`,
+  ligneQuand: (instant: Date) => `📅 ${majuscule(jourLong(parisDate(instant)))} à ${heure(instant)}`,
+  lignePrestation: (prestation: string, cents: number) => `✂️ ${prestation} · ${prix(cents)}`,
+  ligneAdresse: (salon: string, adresse: string | null) => `📍 ${adresse ? `${salon}, ${adresse}` : salon}`,
+  pourModifier: 'Pour modifier ou annuler, écris-moi ici.',
+
+  // Modifier / annuler
+  aucunRdv: "Tu n'as pas de RDV à venir.",
+  quelRdvModifier: 'Quel RDV tu veux modifier ?',
+  quelRdvAnnuler: 'Quel RDV tu veux annuler ?',
+  boutonListeRdv: 'Mes RDV',
+  ligneRdv: (instant: Date) => `${majuscule(jourCourt(parisDate(instant)))} ${heure(instant)}`,
+  confirmerAnnulation: (instant: Date, prestation: string | null) =>
+    `Tu annules ton RDV de ${quand(instant)}${prestation ? ` (${enPhrase(prestation)})` : ''} ?`,
+  ouiAnnuler: "Oui, j'annule",
+  nonGarder: 'Non, je garde',
+  annule: (instant: Date) => `C'est annulé ✅ Ton RDV de ${quand(instant)} est libéré.\nPour en reprendre un, écris-moi ici.`,
+  rdvIntrouvable: "Ce RDV n'est plus modifiable.",
+
+  // Phrases ajoutées en tête d'un message renvoyé
+  creneauPris: "Aïe, ce créneau vient d'être pris 😕",
+  jourPlein: 'Plus de place ce jour-là 😕',
+  relanceBoutons: "Pour l'instant je marche seulement avec les boutons 🙂",
+  plusAJour: "Ce message n'est plus à jour 🙂",
+
+  /** Plafond de messages du bot atteint pour ce RDV : on passe la main au barber. */
+  plafond: (barber: string) => `Je te laisse voir directement avec ${barber} 🙂`,
+} as const;

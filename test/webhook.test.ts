@@ -5,8 +5,9 @@
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../src/app.js';
+import { installDemoAgenda } from '../src/db/demo-agenda.js';
 import type { Db } from '../src/db/client.js';
-import { clients, inboundEvents, outboundMessages } from '../src/db/schema.js';
+import { clients, inboundEvents, outboundMessages, salons, whatsappNumbers } from '../src/db/schema.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { buttonWebhook, createTestDb, fakeGraphApi, seedBarber, statusWebhook, textWebhook } from './helpers.js';
@@ -20,7 +21,8 @@ let meta: ReturnType<typeof fakeGraphApi>;
 
 beforeEach(async () => {
   ({ db } = await createTestDb());
-  await seedBarber(db, { phoneNumberId: '111111111', firstName: 'Karim' });
+  const { barber, salon } = await seedBarber(db, { phoneNumberId: '111111111', firstName: 'Karim' });
+  await installDemoAgenda(db, { barberId: barber.id, salonId: salon.id, today: '2026-12-14' });
   meta = fakeGraphApi();
   app = buildApp({ db, sender: createSender(db, meta.api), metaAppSecret: SECRET, whatsappVerifyToken: VERIFY, logLevel: 'silent' });
 });
@@ -98,7 +100,7 @@ describe('POST /webhook', () => {
     expect(res.statusCode).toBe(401);
   });
 
-  it('message texte d’un nouveau client → 200, client créé, menu à 3 boutons avec la phrase RGPD', async () => {
+  it('message texte d’un nouveau client → 200, client créé, liste des prestations avec la phrase RGPD', async () => {
     const res = await post(textWebhook({ name: 'Sami' }));
     expect(res.statusCode).toBe(200);
 
@@ -106,18 +108,18 @@ describe('POST /webhook', () => {
     const { phoneNumberId, payload } = meta.sent[0]!;
     expect(phoneNumberId).toBe('111111111');
     expect(payload.to).toBe('33600000001');
-    const interactive = payload.interactive as { type: string; body: { text: string }; action: { buttons: { reply: { id: string; title: string } }[] } };
-    expect(interactive.type).toBe('button');
+    const interactive = payload.interactive as { type: string; body: { text: string }; action: { sections: { rows: { title: string }[] }[] } };
+    expect(interactive.type).toBe('list');
     expect(interactive.body.text).toContain('Karim');
     expect(interactive.body.text).toContain('effacer');
-    expect(interactive.action.buttons.map((b) => b.reply.title)).toEqual(['Réserver', 'Modifier', 'Annuler']);
+    expect(interactive.action.sections[0]!.rows.map((r) => r.title)).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
 
     const [client] = await db.select().from(clients);
     expect(client?.firstName).toBe('Sami');
     expect(client?.rgpdNoticeSentAt).not.toBeNull();
 
     const [out] = await db.select().from(outboundMessages);
-    expect(out).toMatchObject({ category: 'service', type: 'buttons', status: 'sent', wamid: 'wamid.SORTANT1', clientId: client!.id });
+    expect(out).toMatchObject({ category: 'service', type: 'list', status: 'sent', wamid: 'wamid.SORTANT1', clientId: client!.id });
 
     const [inbound] = await db.select().from(inboundEvents);
     expect(inbound).toMatchObject({ kind: 'message', detail: 'text', clientId: client!.id });
@@ -153,13 +155,23 @@ describe('POST /webhook', () => {
     expect(meta.sent).toHaveLength(1);
   });
 
-  it('clic sur [Réserver] → « Bien reçu : Réserver — cette fonction arrive bientôt »', async () => {
+  it('clic sur [Réserver] (menu à boutons) → liste des prestations', async () => {
     await post(buttonWebhook({ id: 'menu_reserver', title: 'Réserver' }));
     expect(meta.sent).toHaveLength(1);
     expect(meta.sent[0]!.payload).toMatchObject({
-      type: 'text',
-      text: { body: 'Bien reçu : Réserver — cette fonction arrive bientôt' },
+      type: 'interactive',
+      interactive: { type: 'list', body: { text: 'Choisis ta prestation 👇' } },
     });
+  });
+
+  it('numéro rattaché à un salon (pas à un barber) → pas encore géré : rien envoyé, pas de plantage', async () => {
+    const [salon] = await db.insert(salons).values({ name: 'Salon unique' }).returning();
+    await db.insert(whatsappNumbers).values({ phoneNumberId: '222', displayPhoneNumber: '+33 2', salonId: salon!.id, kind: 'test' });
+    const res = await post(textWebhook({ phoneNumberId: '222' }));
+    expect(res.statusCode).toBe(200);
+    expect(meta.sent).toHaveLength(0);
+    const [inbound] = await db.select().from(inboundEvents);
+    expect(inbound?.error).toBeNull();
   });
 
   it('statuts : enregistrés, aucune réponse, jamais de retour en arrière (read puis delivered)', async () => {

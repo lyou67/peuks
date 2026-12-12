@@ -1,0 +1,512 @@
+/**
+ * Le parcours client 100 % boutons et listes (étape 2) :
+ *   1er message (prestations en liste) → jour → créneau → récap [Oui] [Changer] → « C'est calé ✅ »
+ *   « Modifier » / « Annuler » → ses RDV à venir → nouveau jour / confirmation d'annulation.
+ *
+ * Principes :
+ * - Le RDV n'est écrit en base qu'au clic « Oui » (code unique dans le bouton, pris une seule fois).
+ * - Où en est le client est enregistré dans `conversations` AVANT chaque envoi : un redémarrage
+ *   du serveur ne fait rien perdre.
+ * - Texte libre au milieu du parcours : on renvoie l'étape en cours une fois, puis on se tait.
+ * - Plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING) : au-delà, on passe la main au barber.
+ */
+import { randomBytes } from 'node:crypto';
+import { and, asc, eq, gte, isNull } from 'drizzle-orm';
+import type { FastifyBaseLogger } from 'fastify';
+import {
+  cancelAppointment,
+  createAppointment,
+  listUpcomingAppointments,
+  rescheduleAppointment,
+  type UpcomingAppointment,
+  type WriteResult,
+} from '../agenda/appointments.js';
+import { findBookableDays, findDaySlots, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
+import { parisDate } from '../agenda/time.js';
+import type { Db } from '../db/client.js';
+import { clients, conversations, outboundMessages, services } from '../db/schema.js';
+import { fr } from '../messages/fr.js';
+import type { InboundContent } from '../whatsapp/parse.js';
+import type { SendResult, Sender } from '../whatsapp/sender.js';
+import {
+  claimToken,
+  CONVERSATION_RESET_MS,
+  EMPTY_FLOW,
+  loadConversation,
+  saveConversation,
+  type Conversation,
+  type ConversationPatch,
+} from './conversation.js';
+import * as S from './screens.js';
+
+export interface FlowContext {
+  db: Db;
+  sender: Sender;
+  log: FastifyBaseLogger;
+  now: Date;
+  maxBotMessages: number;
+  number: { id: string; phoneNumberId: string };
+  barber: BarberSettings & { firstName: string };
+  salon: { name: string; address: string | null };
+  client: { id: string; waId: string; rgpdNoticeSentAt: Date | null };
+}
+
+/** Phrases ajoutées en tête d'un message renvoyé. */
+const P = {
+  relance: { tag: 'relance', text: fr.relanceBoutons },
+  plusAJour: { tag: 'plus_a_jour', text: fr.plusAJour },
+  creneauPris: { tag: 'creneau_pris', text: fr.creneauPris },
+  jourPlein: { tag: 'jour_plein', text: fr.jourPlein },
+  aucunRdv: { tag: 'aucun_rdv', text: fr.aucunRdv },
+  rdvIntrouvable: { tag: 'rdv_introuvable', text: fr.rdvIntrouvable },
+} satisfies Record<string, S.Prefix>;
+
+const newToken = () => randomBytes(6).toString('base64url');
+
+type Intent = 'reserver' | 'modifier' | 'annuler';
+
+export async function handleClientMessage(ctx: FlowContext, content: InboundContent): Promise<void> {
+  const flow = new BookingFlow(ctx, await loadConversation(ctx.db, ctx.client.id, ctx.now));
+  try {
+    await flow.handle(content);
+  } finally {
+    await flow.save();
+  }
+}
+
+class BookingFlow {
+  private patch: ConversationPatch = {};
+  private restartFlow = false;
+
+  constructor(
+    private readonly ctx: FlowContext,
+    private readonly state: Conversation,
+  ) {}
+
+  // -------------------------------------------------------------------------
+  // État
+  // -------------------------------------------------------------------------
+
+  private set(p: ConversationPatch): void {
+    Object.assign(this.state, p);
+    Object.assign(this.patch, p);
+  }
+
+  /** Passe à une étape (et oublie qu'on a déjà ramené le client aux boutons). */
+  private go(step: Conversation['step'], p: ConversationPatch = {}): void {
+    this.set({ ...p, step, nudged: false });
+  }
+
+  async save(): Promise<void> {
+    const patch = this.patch;
+    const restart = this.restartFlow;
+    this.patch = {};
+    this.restartFlow = false;
+    await saveConversation(this.ctx.db, this.state.id, patch, restart);
+  }
+
+  /** Fin d'un parcours réussi : on repart de zéro, compteur de messages compris. */
+  private finishFlow(token: string): void {
+    this.go('aucune', { ...EMPTY_FLOW, botMessages: 0, doneToken: token });
+    this.restartFlow = true;
+  }
+
+  // -------------------------------------------------------------------------
+  // Envoi (avec plafond)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Envoie un écran. L'état est enregistré AVANT l'envoi. Renvoie null si rien n'est parti
+   * (plafond atteint). `always` : confirmations d'une action faite, jamais bloquées par le plafond.
+   */
+  private async send(screen: S.Screen, opts: { always?: boolean; appointmentId?: string } = {}): Promise<SendResult | null> {
+    await this.save();
+    const max = this.ctx.maxBotMessages;
+    if (!opts.always && this.state.botMessages >= max) {
+      this.ctx.log.info('Plafond de messages atteint pour ce RDV : pas de réponse');
+      return null;
+    }
+    const capReached = !opts.always && this.state.botMessages >= max - 1;
+    const toSend = capReached ? S.capScreen(this.ctx.barber.firstName) : screen;
+    const result = await this.ctx.sender.send({
+      from: this.ctx.number,
+      to: this.ctx.client.waId,
+      clientId: this.ctx.client.id,
+      appointmentId: opts.appointmentId ?? null,
+      category: 'service',
+      messageKey: toSend.key,
+      content: toSend.content,
+    });
+    this.set({ botMessages: this.state.botMessages + 1 });
+    if (!result.ok) this.ctx.log.error({ outboundId: result.outboundId, error: result.error }, `Envoi échoué (${toSend.key})`);
+    return capReached ? null : result;
+  }
+
+  // -------------------------------------------------------------------------
+  // Données
+  // -------------------------------------------------------------------------
+
+  private async activeServices(): Promise<S.ServiceInfo[]> {
+    return this.ctx.db
+      .select({ id: services.id, name: services.name, durationMinutes: services.durationMinutes, priceCents: services.priceCents })
+      .from(services)
+      .where(and(eq(services.barberId, this.ctx.barber.id), eq(services.active, true)))
+      .orderBy(asc(services.sortOrder), asc(services.name));
+  }
+
+  private async service(id: string | null): Promise<S.ServiceInfo | null> {
+    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const [row] = await this.ctx.db
+      .select({ id: services.id, name: services.name, durationMinutes: services.durationMinutes, priceCents: services.priceCents })
+      .from(services)
+      .where(and(eq(services.id, id), eq(services.barberId, this.ctx.barber.id), eq(services.active, true)));
+    return row ?? null;
+  }
+
+  private upcoming(): Promise<UpcomingAppointment[]> {
+    return listUpcomingAppointments(this.ctx.db, { clientId: this.ctx.client.id, barberId: this.ctx.barber.id, now: this.ctx.now });
+  }
+
+  private isModifying(): boolean {
+    return this.state.intent === 'modifier' && this.state.appointmentId !== null;
+  }
+
+  /** Le RDV qu'on est en train de déplacer, s'il est toujours à venir. */
+  private async modifying(): Promise<UpcomingAppointment | null> {
+    if (!this.isModifying()) return null;
+    return (await this.upcoming()).find((a) => a.id === this.state.appointmentId) ?? null;
+  }
+
+  private query(durationMinutes: number) {
+    return {
+      barber: this.ctx.barber,
+      durationMinutes,
+      now: this.ctx.now,
+      ignoreAppointmentId: this.isModifying() ? this.state.appointmentId : null,
+    };
+  }
+
+  /** Rattache au RDV les messages envoyés pendant ce parcours (coût Meta par RDV, étape 6). */
+  private async linkFlowMessages(appointmentId: string): Promise<void> {
+    await this.ctx.db
+      .update(outboundMessages)
+      .set({ appointmentId })
+      .where(
+        and(
+          eq(outboundMessages.clientId, this.ctx.client.id),
+          eq(outboundMessages.whatsappNumberId, this.ctx.number.id),
+          isNull(outboundMessages.appointmentId),
+          gte(outboundMessages.createdAt, this.state.flowStartedAt),
+        ),
+      );
+  }
+
+  // -------------------------------------------------------------------------
+  // Entrée
+  // -------------------------------------------------------------------------
+
+  async handle(content: InboundContent): Promise<void> {
+    if (this.ctx.now.getTime() - this.state.lastInboundAt.getTime() > CONVERSATION_RESET_MS) {
+      this.go('aucune', { ...EMPTY_FLOW, botMessages: 0 });
+      this.restartFlow = true;
+    }
+    this.set({ lastInboundAt: this.ctx.now });
+    await this.save();
+
+    if (content.type === 'text') return this.onText();
+    if (content.type === 'button_reply' || content.type === 'list_reply') return this.onClick(content.id);
+  }
+
+  private async onText(): Promise<void> {
+    const step = this.state.step;
+    if (step === 'aucune' || step === 'validation') return this.showWelcome();
+    if (this.state.nudged) {
+      this.ctx.log.info('Texte libre : client déjà ramené aux boutons à cette étape, pas de réponse');
+      return;
+    }
+    await this.resendCurrent(P.relance);
+    this.set({ nudged: true });
+  }
+
+  private async onClick(id: string): Promise<void> {
+    const I = S.IDS;
+    const arg = (prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : null);
+    let v: string | null;
+
+    if (id === I.reserver) return this.showServices(0, 'reserver');
+    if (id === I.modifier) return this.startManage('modifier');
+    if (id === I.annuler) return this.startManage('annuler');
+    if (id === I.autrePrestation) return this.showServices(0);
+    if (id === I.autreJour || id === I.changer) return this.showDays();
+    if (id === I.annulerNon) return this.keepAppointment();
+    if ((v = arg(I.pagePrestations)) !== null) return this.showServices(Number(v) || 0);
+    if ((v = arg(I.prestation)) !== null) return this.chooseService(v);
+    if ((v = arg(I.jour)) !== null) return this.chooseDay(v);
+    if ((v = arg(I.pageCreneaux)) !== null) return this.showSlotsPage(Number(v) || 0);
+    if ((v = arg(I.creneau)) !== null) return this.chooseSlot(v);
+    if ((v = arg(I.oui)) !== null) return this.confirmBooking(v);
+    if ((v = arg(I.rdv)) !== null) return this.chooseAppointment(v);
+    if ((v = arg(I.annulerOui)) !== null) return this.confirmCancel(v);
+
+    this.ctx.log.info('Clic sur un bouton inconnu : on renvoie l’étape en cours');
+    return this.resendCurrent(P.plusAJour);
+  }
+
+  /** Renvoie le message de l'étape en cours (texte libre, vieux bouton…). */
+  private async resendCurrent(prefix: S.Prefix): Promise<void> {
+    switch (this.state.step) {
+      case 'prestation':
+        return this.showServices(this.state.page, undefined, prefix);
+      case 'jour':
+        return this.showDays(prefix);
+      case 'creneau': {
+        const service = await this.service(this.state.serviceId);
+        if (service && this.state.day) return this.showSlots(service, this.state.day, this.state.page, prefix);
+        return this.showDays(prefix);
+      }
+      case 'recap':
+        return this.resendRecap(prefix);
+      case 'choix_rdv':
+        return this.state.intent === 'modifier' || this.state.intent === 'annuler'
+          ? this.startManage(this.state.intent, prefix)
+          : this.showWelcome(prefix);
+      case 'confirmation_annulation':
+        return this.resendCancelConfirmation(prefix);
+      default:
+        return this.showWelcome(prefix);
+    }
+  }
+
+  /** Un clic qui n'a plus de sens dans l'état actuel. */
+  private async lostContext(): Promise<void> {
+    if (this.isModifying()) return this.showServices(0, 'modifier', P.plusAJour);
+    return this.showWelcome(P.plusAJour);
+  }
+
+  // -------------------------------------------------------------------------
+  // Réserver
+  // -------------------------------------------------------------------------
+
+  private async showWelcome(prefix?: S.Prefix): Promise<void> {
+    const [list, upcoming] = await Promise.all([this.activeServices(), this.upcoming()]);
+    const withRgpd = this.ctx.client.rgpdNoticeSentAt === null;
+    this.go('menu', { ...EMPTY_FLOW });
+    const screen = S.welcomeScreen({ barberName: this.ctx.barber.firstName, services: list, upcoming, withRgpd, prefix });
+    const result = await this.send(screen);
+    // En simulation, la phrase RGPD n'a pas vraiment été reçue : on ne la marque pas comme envoyée.
+    if (withRgpd && result?.ok && !result.simulated) {
+      await this.ctx.db.update(clients).set({ rgpdNoticeSentAt: new Date() }).where(eq(clients.id, this.ctx.client.id));
+    }
+  }
+
+  private async showServices(page: number, forcedIntent?: Intent, prefix?: S.Prefix): Promise<void> {
+    const list = await this.activeServices();
+    if (list.length === 0) return this.showWelcome(prefix);
+    const intent: Intent = forcedIntent ?? (this.isModifying() ? 'modifier' : 'reserver');
+    const screen = S.servicesScreen(list, page, prefix);
+    this.go('prestation', {
+      intent,
+      page: screen.page,
+      serviceId: null,
+      day: null,
+      slotStartsAt: null,
+      pendingToken: null,
+      ...(intent === 'reserver' ? { appointmentId: null } : {}),
+    });
+    await this.send(screen);
+  }
+
+  private async chooseService(serviceId: string): Promise<void> {
+    const service = await this.service(serviceId);
+    if (!service) return this.showServices(0, undefined, P.plusAJour);
+    const intent: Intent = this.isModifying() ? 'modifier' : 'reserver';
+    this.set({ intent, serviceId: service.id, ...(intent === 'reserver' ? { appointmentId: null } : {}) });
+    return this.showDays();
+  }
+
+  private async showDays(prefix?: S.Prefix): Promise<void> {
+    const service = await this.service(this.state.serviceId);
+    if (!service) return this.lostContext();
+    const modifying = await this.modifying();
+    if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
+
+    const days = await findBookableDays(this.ctx.db, this.query(service.durationMinutes));
+    this.go('jour', { day: null, page: 0, slotStartsAt: null, pendingToken: null });
+    await this.send(S.daysScreen({ service, days, today: parisDate(this.ctx.now), modifying, prefix }));
+  }
+
+  private async chooseDay(date: string): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return this.resendCurrent(P.plusAJour);
+    const service = await this.service(this.state.serviceId);
+    if (!service) return this.lostContext();
+    return this.showSlots(service, date, 0);
+  }
+
+  private async showSlotsPage(page: number): Promise<void> {
+    const service = await this.service(this.state.serviceId);
+    if (!service || !this.state.day) return this.lostContext();
+    return this.showSlots(service, this.state.day, page);
+  }
+
+  private async showSlots(service: S.ServiceInfo, date: string, page: number, prefix?: S.Prefix): Promise<void> {
+    const slots = await findDaySlots(this.ctx.db, this.query(service.durationMinutes), date);
+    if (slots.length === 0) return this.showDays(prefix ?? P.jourPlein);
+    const screen = S.slotsScreen({ service, date, slots, page, prefix });
+    this.go('creneau', { day: date, page: screen.page, slotStartsAt: null, pendingToken: null });
+    await this.send(screen);
+  }
+
+  private async chooseSlot(iso: string): Promise<void> {
+    const start = new Date(iso);
+    if (Number.isNaN(start.getTime())) return this.resendCurrent(P.plusAJour);
+    const service = await this.service(this.state.serviceId);
+    if (!service) return this.lostContext();
+    const modifying = await this.modifying();
+    if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
+
+    if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
+      return this.showSlots(service, parisDate(start), 0, P.creneauPris);
+    }
+    const token = newToken();
+    this.go('recap', { day: parisDate(start), slotStartsAt: start, pendingToken: token });
+    await this.send(S.recapScreen({ start, service, token, oldStart: modifying?.startsAt }));
+  }
+
+  private async resendRecap(prefix: S.Prefix): Promise<void> {
+    const service = await this.service(this.state.serviceId);
+    const start = this.state.slotStartsAt;
+    const token = this.state.pendingToken;
+    if (!service || !start || !token) return this.showWelcome(prefix);
+    const modifying = await this.modifying();
+    if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
+    if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
+      return this.showSlots(service, parisDate(start), 0, P.creneauPris);
+    }
+    this.go('recap');
+    await this.send(S.recapScreen({ start, service, token, oldStart: modifying?.startsAt, prefix }));
+  }
+
+  /** Clic sur « Oui » : on prend le code, on revérifie, on écrit le RDV. */
+  private async confirmBooking(token: string): Promise<void> {
+    const previousDone = this.state.doneToken;
+    if (!(await claimToken(this.ctx.db, this.state.id, token))) return this.staleClick(token);
+    // Déjà écrit en base par claimToken : on aligne juste la copie en mémoire.
+    Object.assign(this.state, { step: 'validation', pendingToken: null, doneToken: token });
+
+    const service = await this.service(this.state.serviceId);
+    const start = this.state.slotStartsAt;
+    if (!service || !start) {
+      this.set({ doneToken: previousDone });
+      return this.showWelcome(P.plusAJour);
+    }
+    const modifying = await this.modifying();
+    if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
+
+    const choice = { serviceId: service.id, startsAt: start, durationMinutes: service.durationMinutes, priceCents: service.priceCents };
+    let result: WriteResult;
+    if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
+      result = { ok: false, reason: 'pris' };
+    } else if (modifying) {
+      result = await rescheduleAppointment(this.ctx.db, { ...choice, appointmentId: modifying.id, clientId: this.ctx.client.id, now: this.ctx.now });
+    } else {
+      result = await createAppointment(this.ctx.db, { ...choice, barberId: this.ctx.barber.id, clientId: this.ctx.client.id });
+    }
+
+    if (!result.ok) {
+      this.set({ doneToken: previousDone });
+      if (result.reason === 'introuvable') return this.showWelcome(P.rdvIntrouvable);
+      this.ctx.log.info('Créneau pris entre le récap et le « Oui » : on repropose les créneaux');
+      return this.showSlots(service, parisDate(start), 0, P.creneauPris);
+    }
+
+    await this.linkFlowMessages(result.appointmentId);
+    await this.send(
+      S.confirmationScreen({
+        kind: modifying ? 'modifie' : 'cree',
+        barberName: this.ctx.barber.firstName,
+        start,
+        serviceName: service.name,
+        priceCents: service.priceCents,
+        salonName: this.ctx.salon.name,
+        address: this.ctx.salon.address,
+      }),
+      { always: true, appointmentId: result.appointmentId },
+    );
+    this.finishFlow(token);
+  }
+
+  /** « Oui » dont le code n'est plus attendu : double clic (silence) ou vieux message. */
+  private async staleClick(token: string): Promise<void> {
+    const [fresh] = await this.ctx.db
+      .select({ doneToken: conversations.doneToken })
+      .from(conversations)
+      .where(eq(conversations.id, this.state.id));
+    if (fresh?.doneToken === token) {
+      this.ctx.log.info('Bouton déjà traité (double clic) : pas de réponse');
+      return;
+    }
+    return this.resendCurrent(P.plusAJour);
+  }
+
+  // -------------------------------------------------------------------------
+  // Modifier / annuler
+  // -------------------------------------------------------------------------
+
+  private async startManage(intent: 'modifier' | 'annuler', prefix?: S.Prefix): Promise<void> {
+    const upcoming = await this.upcoming();
+    if (upcoming.length === 0) return this.showWelcome(P.aucunRdv);
+    // Un seul RDV : on saute la liste (un message de moins).
+    if (upcoming.length === 1) return this.manage(upcoming[0]!, intent, prefix);
+    this.go('choix_rdv', { ...EMPTY_FLOW, intent });
+    await this.send(S.chooseAppointmentScreen(upcoming, intent, prefix));
+  }
+
+  private async chooseAppointment(appointmentId: string): Promise<void> {
+    const intent = this.state.intent;
+    if (intent !== 'modifier' && intent !== 'annuler') return this.resendCurrent(P.plusAJour);
+    const appt = (await this.upcoming()).find((a) => a.id === appointmentId);
+    if (!appt) return this.startManage(intent, P.rdvIntrouvable);
+    return this.manage(appt, intent);
+  }
+
+  private async manage(appt: UpcomingAppointment, intent: 'modifier' | 'annuler', prefix?: S.Prefix): Promise<void> {
+    if (intent === 'annuler') {
+      const token = newToken();
+      this.go('confirmation_annulation', { ...EMPTY_FLOW, intent, appointmentId: appt.id, pendingToken: token });
+      await this.send(S.confirmCancelScreen(appt, token, prefix));
+      return;
+    }
+    const service = await this.service(appt.serviceId);
+    this.set({ ...EMPTY_FLOW, intent: 'modifier', appointmentId: appt.id, serviceId: service?.id ?? null });
+    if (!service) return this.showServices(0, 'modifier', prefix);
+    return this.showDays(prefix);
+  }
+
+  private async resendCancelConfirmation(prefix: S.Prefix): Promise<void> {
+    const appt = (await this.upcoming()).find((a) => a.id === this.state.appointmentId);
+    const token = this.state.pendingToken;
+    if (!appt || !token) return this.showWelcome(prefix);
+    this.go('confirmation_annulation');
+    await this.send(S.confirmCancelScreen(appt, token, prefix));
+  }
+
+  private async confirmCancel(token: string): Promise<void> {
+    if (!(await claimToken(this.ctx.db, this.state.id, token))) return this.staleClick(token);
+    Object.assign(this.state, { step: 'validation', pendingToken: null, doneToken: token });
+
+    const appt = (await this.upcoming()).find((a) => a.id === this.state.appointmentId);
+    const result = appt
+      ? await cancelAppointment(this.ctx.db, { appointmentId: appt.id, clientId: this.ctx.client.id, now: this.ctx.now })
+      : null;
+    if (!appt || !result?.ok) return this.showWelcome(P.rdvIntrouvable);
+
+    await this.linkFlowMessages(appt.id);
+    await this.send(S.cancelledScreen(appt), { always: true, appointmentId: appt.id });
+    this.finishFlow(token);
+  }
+
+  /** « Non, je garde » : rien ne change, et aucun message (pas d'accusé inutile). */
+  private keepAppointment(): void {
+    if (this.state.step === 'confirmation_annulation') this.go('aucune', { ...EMPTY_FLOW });
+  }
+}
