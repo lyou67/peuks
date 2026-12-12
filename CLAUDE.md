@@ -169,7 +169,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 | Étape | Contenu | Statut |
 |---|---|---|
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **en cours** |
-| 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. | **fait** (en simulation) |
+| 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | à faire |
 | 4 | Rappel J-1, liste d'attente à 3, cascade des retards, retard client. Modèles soumis à Meta. | à faire |
 | 5 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -177,12 +177,29 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
-### Reste à faire pour finir l'étape 1
+**Étape en cours : l'étape 1** (il ne lui manque que ce qui demande Meta et Railway). L'étape 2 a été faite en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Prochaine étape après l'étape 1 : l'étape 3.
+
+### Étape 2 : ce qui est fait (12/12/2026)
+- Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
+- Anti double réservation : contrainte d'exclusion Postgres + code unique dans le bouton « Oui » (double clic, vieux récap).
+- Mémoire du parcours en base (survit à un redémarrage), relance unique en cas de texte libre, plafond `MAX_BOT_MESSAGES_PER_BOOKING`.
+- Réglages par barber (écart entre créneaux, délai minimum), adresse du salon, fiche du salon (« ℹ️ Infos du salon »), PS avis Google (§6).
+- Phrase RGPD : « Pour les effacer, dis-le à <barber>. »
+- 140 tests automatiques (`npm test`), dont la pause du vendredi.
+- Supabase : migrations `0000` à `0004` appliquées ; agenda et fiche de démo de Karim installés (`npm run db:seed-agenda`). La checklist du README a été déroulée sur Supabase **avant** les ajouts fiche / PS / « ◂ Plus tôt » (clients et RDV de test supprimés ensuite).
+
+### Ce qui reste
+**1. Pour finir l'étape 1 (priorité)**
 - **Déploiement sur Railway** (service web + variables d'environnement).
 - **Token d'accès Meta permanent** (utilisateur système), à la place du token temporaire de 24 h.
 - **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false`) après validation de l'app par Meta.
 
-L'étape 2 a été menée en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Code et tests terminés. Le 12/12/2026 : migration `0003` appliquée sur Supabase, agenda de démo installé, checklist du README déroulée (clients et RDV de test supprimés ensuite). Ajouts à l'étape 2 (fiche du salon, PS avis Google, « ◂ Plus tôt ») : migration `0004` appliquée et fiche de démo installée sur Supabase le 12/12/2026 (lien d'avis Google pas encore renseigné).
+**2. Pour sortir l'étape 2 de la simulation** (après l'étape 1)
+- Rejouer la checklist du README avec un vrai téléphone (numéro de test Meta : 5 numéros déclarés au maximum) et vérifier le rendu réel des listes et des boutons.
+- Rejouer en simulation, sur Supabase, les ajouts fiche du salon, PS avis et « ◂ Plus tôt » (pour l'instant couverts seulement par les tests).
+- Salon pilote : saisir ses vrais horaires (pauses comprises), prestations, fiche et lien d'avis Google, en suivant la checklist d'installation (§11). Aujourd'hui, seul le seed de démo existe (`npm run db:seed-agenda`, qui réinstalle l'agenda de Karim) : la saisie viendra avec l'écran barber (étape 3), ou un petit script d'installation à prévoir si le pilote démarre avant.
+
+**3. Points techniques notés pour les étapes suivantes** : voir la liste ci-dessous.
 
 ### Points techniques à régler plus tard
 - **Étape 4 — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
