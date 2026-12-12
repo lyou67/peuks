@@ -107,10 +107,38 @@ export const salons = pgTable('salons', {
   managerFirstName: text('manager_first_name'),
   /** Numéro WhatsApp perso du gérant, au format international sans « + » (ex. 33612345678). */
   managerPhone: text('manager_phone'),
-  /** Adresse du salon, affichée dans la confirmation de RDV (« C'est calé ✅ »). */
+  /** Adresse du salon, affichée dans la confirmation de RDV (« C'est calé ✅ ») et dans la fiche. */
   address: text('address'),
+
+  // Fiche du salon (« ℹ️ Infos du salon »). Tous les champs sont optionnels ; longueurs plafonnées
+  // pour que la fiche tienne dans UN message court. Aux clients d'un barber loueur, seuls
+  // l'adresse et l'accès sont montrés : ses prix, paiements et règles sont les siens (CLAUDE.md §5).
+  /** Comment venir : métro, étage, code… */
+  accessInfo: text('access_info'),
+  paymentMethods: text('payment_methods'),
+  /** Tarifs affichés, en texte libre (ex. « Coupe 20 € · Enfant 15 € »). */
+  displayedPrices: text('displayed_prices'),
+  /** Âge minimum pour un enfant, en années. */
+  childMinAge: smallint('child_min_age'),
+  /** Règle en cas de retard du client, en texte libre. */
+  latePolicy: text('late_policy'),
+  /** Lien pour laisser un avis Google (sert seulement au PS de « C'est calé »). */
+  googleReviewUrl: text('google_review_url'),
+  /** PS « Un avis Google aide beaucoup le salon → lien » en bas de « C'est calé » (activé par défaut). */
+  reviewPsEnabled: boolean('review_ps_enabled').notNull().default(true),
   createdAt: createdAt(),
-});
+}, (t) => [
+  check('salons_address_len_ck', sql`char_length(${t.address}) <= 150`),
+  check('salons_access_info_len_ck', sql`char_length(${t.accessInfo}) <= 120`),
+  check('salons_payment_methods_len_ck', sql`char_length(${t.paymentMethods}) <= 120`),
+  check('salons_displayed_prices_len_ck', sql`char_length(${t.displayedPrices}) <= 300`),
+  check('salons_child_min_age_ck', sql`${t.childMinAge} between 1 and 17`),
+  check('salons_late_policy_len_ck', sql`char_length(${t.latePolicy}) <= 200`),
+  check(
+    'salons_google_review_url_ck',
+    sql`${t.googleReviewUrl} ~ '^https://[^[:space:]]+$' and char_length(${t.googleReviewUrl}) <= 300`,
+  ),
+]);
 
 /** Plages « sans RDV » d'un salon hybride (le bot répond « passe direct »). */
 export const walkInHours = pgTable(
@@ -264,6 +292,8 @@ export const clients = pgTable(
     noShowCount: integer('no_show_count').notNull().default(0),
     /** Date d'envoi de la phrase d'information RGPD (null = jamais envoyée). */
     rgpdNoticeSentAt: tstz('rgpd_notice_sent_at'),
+    /** Date du dernier PS « avis Google » envoyé à ce client (au plus un tous les 60 jours). */
+    lastReviewPsAt: tstz('last_review_ps_at'),
     /** Contact exclu par le barber (famille, potes) : le bot ne lui répond jamais. */
     excluded: boolean('excluded').notNull().default(false),
     lastMessageAt: tstz('last_message_at'),

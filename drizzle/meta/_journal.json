@@ -29,6 +29,13 @@
       "when": 1797033819685,
       "tag": "0003_conversations_et_reglages",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797077304245,
+      "tag": "0004_fiche_salon",
+      "breakpoints": true
     }
   ]
 }
