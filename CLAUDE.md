@@ -168,7 +168,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 | Étape | Contenu | Statut |
 |---|---|---|
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **en cours** |
-| 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. | à faire |
+| 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. | **fait** (en simulation) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | à faire |
 | 4 | Rappel J-1, liste d'attente à 3, cascade des retards, retard client. Modèles soumis à Meta. | à faire |
 | 5 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -181,10 +181,14 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 - **Token d'accès Meta permanent** (utilisateur système), à la place du token temporaire de 24 h.
 - **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false`) après validation de l'app par Meta.
 
-L'étape 2 est menée en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet.
+L'étape 2 a été menée en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Code et tests terminés ; reste à appliquer la migration `0003` sur Supabase (`npm run db:migrate`), installer l'agenda de démo (`npm run db:seed-agenda`) et dérouler la checklist du README.
 
 ### Points techniques à régler plus tard
 - **Étape 4 — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
+- **Étape 3 — réglages posés à l'étape 2, à rendre modifiables sur l'écran barber** : écart entre les créneaux (`barbers.slot_step_minutes`, 30 par défaut), délai minimum avant un RDV (`barbers.min_booking_notice_minutes`, 60 par défaut), adresse du salon (`salons.address`, affichée dans « C'est calé ✅ »). Les noms de prestation de plus de 24 caractères sont coupés dans les listes WhatsApp : limiter la saisie.
+- **Étape 3 — bloquer un créneau** : les blocages (`time_blocks`) ne font pas partie de la contrainte anti double réservation. Au moment de bloquer, vérifier qu'aucun RDV n'existe sur la plage (et proposer de prévenir les clients concernés).
+- **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
+- **Étape 5 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 5 devra trier.
 - **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. Préférer des notifications sur l'écran barber (page web + notifications du navigateur) et garder WhatsApp en secours. **À trancher à l'étape 3.**
 
 ---

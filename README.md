@@ -25,17 +25,56 @@ L'URL du webhook est alors `https://<adresse-du-tunnel>/webhook`. Attention : ce
 
 ## Mode simulation (sans Meta)
 
-Avec `WHATSAPP_DRY_RUN=true` dans `.env`, aucun message ne part chez Meta. Le bot affiche ses réponses dans le terminal du serveur (destinataire masqué, texte, boutons) et les enregistre en base avec le statut `simule`.
+Avec `WHATSAPP_DRY_RUN=true` dans `.env`, aucun message ne part chez Meta. Le bot affiche ses réponses dans le terminal du serveur (destinataire masqué, texte, options **numérotées**) et les enregistre en base avec le statut `simule`.
 
 Pour jouer un client sans téléphone, lance ces commandes pendant que le serveur tourne :
 
 ```powershell
 npm run simulate -- texte "Salut, t'as de la place samedi ?"
-npm run simulate -- bouton reserver
+npm run simulate -- choix 2          # clique sur la 2e option du dernier message reçu
+npm run simulate -- choix "Coupe"    # ou sur l'option qui porte ce titre
+npm run simulate -- texte "Salut" --from 33700000002 --nom Yanis   # un 2e client
 npm run simulate -- texte "Salut" --doublon   # le même webhook envoyé 2 fois : le bot ne doit répondre qu'une fois
 ```
 
-Le script signe le faux webhook avec `META_APP_SECRET`, exactement comme le fait Meta.
+Le script signe le faux webhook avec `META_APP_SECRET`, exactement comme le fait Meta. Pour `choix`, il relit le fichier `.simulation/` que le serveur écrit en mode simulation (options du dernier message de chaque faux client, numéro non écrit en clair, ignoré par git).
+
+En simulation, la phrase RGPD revient dans chaque 1er message : elle n'est jamais notée « reçue », puisque rien ne part chez Meta. C'est voulu.
+
+## Tester le parcours de réservation (étape 2)
+
+**Préparation (une seule fois, modifie la base Supabase)** :
+
+```powershell
+npm run db:migrate
+```
+
+```powershell
+npm run db:seed-agenda -- --adresse "12 rue Oberkampf, 75011 Paris"
+```
+
+Le seed donne à Karim 3 prestations (Coupe 30 min 20 €, Coupe + barbe 45 min 25 €, Barbe 20 min 12 €), des horaires du mardi au samedi (10h-13h et 14h-19h), un jour off le jeudi qui vient et un créneau bloqué le mercredi qui vient de 15h à 16h. Il affiche les dates exactes.
+
+Ensuite, `WHATSAPP_DRY_RUN=true` dans `.env`, `chcp 65001` puis `npm run dev`, et dans un 2e terminal :
+
+| # | Commande | Ce que tu dois voir dans le terminal du serveur |
+|---|---|---|
+| 1 | `npm run simulate -- texte "Salut"` | Liste avec les 3 prestations (durée, prix) + phrase RGPD |
+| 2 | `npm run simulate -- choix Coupe` | 7 jours avec de la place, sans le jeudi off ni dimanche/lundi, + « Autre prestation » |
+| 3 | `npm run simulate -- choix 1` | 8 créneaux + « Plus tard ▸ » + « Autre jour » |
+| 4 | `npm run simulate -- choix "Plus tard ▸"` puis `choix "Autre jour"` | La suite des créneaux, puis de nouveau les jours |
+| 5 | Choisis le mercredi (son numéro), puis `choix "Plus tard ▸"` | Ni 15h ni 15h30 (créneau bloqué) |
+| 6 | `npm run simulate -- choix 1` | Récap « Mercredi … à 16h, coupe, c'est bon ? [Oui] [Changer] ». Toujours aucun RDV dans la table `appointments` |
+| 7 | `npm run simulate -- texte "plutôt 15h ?"` puis `texte "?"` | Le récap revient avec « je marche seulement avec les boutons », puis plus rien |
+| 8 | `npm run simulate -- choix Oui` | « C'est calé avec Karim ✅ » : jour, date, heure, prestation, prix, adresse. Le RDV est dans `appointments` |
+| 9 | `npm run simulate -- texte "Salut"` | « Tu as déjà un RDV … » + lignes « Modifier mon RDV » / « Annuler mon RDV » |
+| 10 | `choix "Modifier mon RDV"`, un jour, une heure, `choix Oui` | « Ton RDV actuel : … », récap « … au lieu de … », puis « C'est changé ». Toujours 1 seul RDV en base |
+| 11 | `texte "Salut"`, `choix "Annuler mon RDV"`, `choix "Non, je garde"` | Question d'annulation, puis **aucun** message. RDV intact |
+| 12 | `texte "Salut"`, `choix "Annuler mon RDV"`, `choix "Oui, j'annule"` | « C'est annulé ✅ … ». Statut `annule` en base |
+| 13 | Client 1 jusqu'au récap d'un créneau, client 2 (`--from 33700000002 --nom Yanis`) jusqu'au récap du même créneau. Client 2 `choix Oui`, puis client 1 `choix Oui` | Client 1 reçoit « Aïe, ce créneau vient d'être pris 😕 » avec les créneaux restants |
+| 14 | Au milieu d'un parcours : Ctrl+C sur le serveur, `npm run dev`, puis `choix 1` | Le parcours continue là où il était |
+
+Les cas difficiles à jouer à la main (deux « Oui » à la même milliseconde, double clic, plafond de messages, changement d'heure) sont couverts par `npm test`.
 
 ## Scripts
 
@@ -49,14 +88,15 @@ Le script signe le faux webhook avec `META_APP_SECRET`, exactement comme le fait
 | `npm run db:generate` | Génère une nouvelle migration après une modification de `src/db/schema.ts` |
 | `npm run db:migrate` | Applique les migrations sur la base |
 | `npm run db:seed -- --phone-number-id … --display "…" --barber Karim --salon "…"` | Branche un numéro WhatsApp sur un barber |
-| `npm run simulate -- texte "…"` / `bouton reserver` | Envoie un faux webhook signé au serveur local |
+| `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) |
+| `npm run simulate -- texte "…"` / `choix 2` | Envoie un faux webhook signé au serveur local |
 
 ## Les deux URL Supabase
 
 | Variable | Connexion Supabase | Port | Utilisée par |
 |---|---|---|---|
 | `DATABASE_URL` | Pooler, mode **transaction** | 6543 | L'application (local et Railway). Le client est réglé avec `prepare: false`, car ce mode ne gère pas les requêtes préparées. |
-| `DATABASE_URL_MIGRATIONS` | Pooler, mode **session** | 5432 | `db:migrate` et `db:seed` uniquement. |
+| `DATABASE_URL_MIGRATIONS` | Pooler, mode **session** | 5432 | `db:migrate`, `db:seed` et `db:seed-agenda` uniquement. |
 
 La connexion « directe » de Supabase passe uniquement en IPv6, et beaucoup de box et de serveurs ne l'atteignent pas. C'est pour ça qu'on passe par le pooler.
 
@@ -67,11 +107,15 @@ src/
   server.ts            point d'entrée (lit la config, démarre Fastify)
   app.ts               routes : /health, GET /webhook, POST /webhook
   config.ts            variables d'environnement
-  bot/handle-event.ts  ce que le bot fait de chaque message / statut reçu
-  whatsapp/            signature, lecture des webhooks, envoi (texte, boutons, liste), limites Meta
+  bot/handle-event.ts  idempotence, statuts, client ; passe les messages au parcours
+  bot/flow.ts          le parcours : réserver, modifier, annuler (étapes, récap, « Oui »)
+  bot/screens.ts       construit chaque message (liste, boutons, texte)
+  bot/conversation.ts  mémoire du parcours en base (table conversations)
+  agenda/              heure de Paris, calcul des créneaux libres, écriture des RDV
+  whatsapp/            signature, lecture des webhooks, envoi, limites Meta, outils de simulation
   messages/fr.ts       TOUS les textes envoyés aux clients
-  db/                  schéma Drizzle, connexion, migrations, seed
-drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS)
+  db/                  schéma Drizzle, connexion, migrations, seeds
+drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations)
 test/                  tests Vitest
 ```
 
