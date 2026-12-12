@@ -7,12 +7,12 @@
  * Agenda de démo de Karim, installé un lundi 14 décembre 2026 à 9h :
  * mardi → samedi 10h-13h / 14h-19h, jour off jeudi 17, créneau bloqué mercredi 16 de 15h à 16h.
  */
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../src/app.js';
 import type { Db } from '../src/db/client.js';
 import { installDemoAgenda } from '../src/db/demo-agenda.js';
-import { appointments, barbers, clients, conversations, outboundMessages, services } from '../src/db/schema.js';
+import { appointments, barbers, clients, conversations, outboundMessages, salons, services, workingHours } from '../src/db/schema.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { extractOptions, pickOption } from '../src/whatsapp/simulation.js';
@@ -123,9 +123,10 @@ describe('1er message', () => {
     const m = sami.last();
     expect((m.interactive as { type: string }).type).toBe('list');
     expect(sami.body()).toBe(
-      "Salut ! Ici le WhatsApp de Karim ✂️\nChoisis ta prestation pour réserver 👇\n\nℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, demande-le à ton barber.",
+      "Salut ! Ici le WhatsApp de Karim ✂️\nChoisis ta prestation pour réserver 👇\n\nℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, dis-le à Karim.",
     );
-    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
+    // L'adresse du salon est renseignée : la fiche n'est pas vide, la ligne « Infos » apparaît.
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'ℹ️ Infos du salon']);
     const rows = (m.interactive as { action: { sections: { rows: { description: string }[] }[] } }).action.sections[0]!.rows;
     expect(rows.map((r) => r.description)).toEqual(['30 min · 20 €', '45 min · 25 €', '20 min · 12 €']);
   });
@@ -136,7 +137,7 @@ describe('1er message', () => {
 
     await sami.texte('Salut');
     expect(sami.body()).toBe("Salut ! Ici le WhatsApp de Karim ✂️\n📅 Tu as déjà un RDV mardi 15 déc. à 14h.\nTu veux faire quoi ?");
-    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'Modifier mon RDV', 'Annuler mon RDV']);
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'Modifier mon RDV', 'Annuler mon RDV', 'ℹ️ Infos du salon']);
 
     await sami.choix('Barbe');
     await sami.choix('Samedi 19 déc.');
@@ -161,7 +162,7 @@ describe('1er message', () => {
     const sami = client('33600000001');
     await sami.texte('Salut');
     expect((sami.last().interactive as { type: string }).type).toBe('button');
-    expect(sami.titles()).toEqual(['Réserver']);
+    expect(sami.titles()).toEqual(['Réserver', 'ℹ️ Infos du salon']);
 
     await sami.choix('Réserver');
     expect(sami.body()).toBe('Choisis ta prestation 👇');
@@ -174,21 +175,28 @@ describe('1er message', () => {
     expect(sami.body()).toBe('Prestation 8 : choisis ton jour 👇');
   });
 
-  it('9 prestations : en liste sans RDV, mais boutons [Réserver] [Modifier] [Annuler] avec un RDV', async () => {
+  it('9 prestations : en liste sans RDV ; avec un RDV, petit menu en liste (4 choix, trop pour 3 boutons)', async () => {
     await db.insert(services).values(
       Array.from({ length: 6 }, (_, i) => ({ barberId: karim.barber.id, name: `Presta ${i + 1}`, durationMinutes: 30, priceCents: 1500, sortOrder: 10 + i })),
     );
     const sami = client('33600000001');
     await sami.texte('Salut');
-    expect(sami.titles()).toHaveLength(9);
+    expect(sami.titles()).toHaveLength(10); // 9 prestations + « ℹ️ Infos du salon »
 
     await sami.choix('Coupe');
     await sami.choix('Mardi 15 déc.');
     await sami.choix('14h');
     await sami.choix('Oui');
     await sami.texte('Salut');
-    expect(sami.titles()).toEqual(['Réserver', 'Modifier', 'Annuler']);
+    expect((sami.last().interactive as { type: string }).type).toBe('list');
+    expect(sami.titles()).toEqual(['Réserver', 'Modifier mon RDV', 'Annuler mon RDV', 'ℹ️ Infos du salon']);
     expect(sami.body()).toContain('Tu as déjà un RDV mardi 15 déc. à 14h.');
+
+    // Sans fiche : retour aux 3 boutons [Réserver] [Modifier] [Annuler].
+    await db.update(salons).set({ address: null }).where(eq(salons.id, karim.salon.id));
+    await sami.texte('Salut');
+    expect((sami.last().interactive as { type: string }).type).toBe('button');
+    expect(sami.titles()).toEqual(['Réserver', 'Modifier', 'Annuler']);
   });
 });
 
@@ -244,13 +252,24 @@ describe('réserver', () => {
     expect(conv).toMatchObject({ step: 'aucune', botMessages: 0, pendingToken: null });
   });
 
-  it('« Changer » ramène aux jours ; « Plus tard ▸ » et « Autre jour » naviguent', async () => {
+  it('« Changer » ramène aux jours ; « Plus tard ▸ », « ◂ Plus tôt » et « Autre jour » naviguent', async () => {
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('Coupe');
     await sami.choix('Mardi 15 déc.');
     await sami.choix('Plus tard ▸');
-    expect(sami.titles()).toEqual(['15h', '15h30', '16h', '16h30', '17h', '17h30', '18h', '18h30', 'Autre jour']);
+    expect(sami.titles()).toEqual(['◂ Plus tôt', '15h', '15h30', '16h', '16h30', '17h', '17h30', '18h', 'Plus tard ▸', 'Autre jour']);
+    const rows = (sami.last().interactive as { action: { sections: { rows: { description?: string }[] }[] } }).action.sections[0]!.rows;
+    expect(rows[0]!.description).toBe('Avant 15h');
+    expect(rows[8]!.description).toBe('Après 18h');
+
+    await sami.choix('Plus tard ▸');
+    expect(sami.titles()).toEqual(['◂ Plus tôt', '18h30', 'Autre jour']);
+    await sami.choix('◂ Plus tôt');
+    expect(sami.titles()[1]).toBe('15h');
+    await sami.choix('◂ Plus tôt');
+    expect(sami.titles()).toEqual(['10h', '10h30', '11h', '11h30', '12h', '12h30', '14h', '14h30', 'Plus tard ▸', 'Autre jour']);
+    await sami.choix('Plus tard ▸');
 
     await sami.choix('Autre jour');
     expect(sami.body()).toBe('Coupe : choisis ton jour 👇');
@@ -266,13 +285,32 @@ describe('réserver', () => {
     expect(sami.body()).toBe('Coupe + barbe : choisis ton jour 👇');
   });
 
+  it('vendredi 10h-12h30 / 14h-19h : rien pendant la pause, la coupe + barbe (45 min) jamais à 12h', async () => {
+    await db.delete(workingHours).where(and(eq(workingHours.barberId, karim.barber.id), eq(workingHours.weekday, 5)));
+    await db.insert(workingHours).values([
+      { barberId: karim.barber.id, weekday: 5, startTime: '10:00', endTime: '12:30' },
+      { barberId: karim.barber.id, weekday: 5, startTime: '14:00', endTime: '19:00' },
+    ]);
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    await sami.choix('Coupe + barbe');
+    await sami.choix('Vendredi 18 déc.');
+    expect(sami.titles()).toEqual(['10h', '10h30', '11h', '11h30', '14h', '14h30', '15h', '15h30', 'Plus tard ▸', 'Autre jour']);
+
+    await sami.choix('Autre jour');
+    await sami.choix('Autre prestation');
+    await sami.choix('Coupe');
+    await sami.choix('Vendredi 18 déc.');
+    expect(sami.titles().slice(0, 6)).toEqual(['10h', '10h30', '11h', '11h30', '12h', '14h']); // 30 min à 12h : tient
+  });
+
   it('le créneau bloqué (mercredi 15h-16h) n’est pas proposé', async () => {
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('Coupe');
     await sami.choix('Mercredi 16 déc.');
     await sami.choix('Plus tard ▸');
-    expect(sami.titles()).toEqual(['16h', '16h30', '17h', '17h30', '18h', '18h30', 'Autre jour']);
+    expect(sami.titles()).toEqual(['◂ Plus tôt', '16h', '16h30', '17h', '17h30', '18h', '18h30', 'Autre jour']);
   });
 
   it('délai minimum et écart des créneaux réglables par barber', async () => {
@@ -431,7 +469,7 @@ describe('plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING)', () => {
 
     now = new Date(LUNDI_9H.getTime() + 25 * 3600 * 1000);
     await sami.texte('Salut');
-    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'ℹ️ Infos du salon']);
   });
 
   it('le plafond ne bloque jamais la confirmation d’un RDV', async () => {
@@ -468,7 +506,7 @@ describe('modifier', () => {
     expect(rdvs[0]!.startsAt.toISOString()).toBe('2026-12-15T13:30:00.000Z');
     expect(rdvs[0]!.endsAt.toISOString()).toBe('2026-12-15T14:15:00.000Z');
     expect(rdvs[0]!.status).toBe('confirme');
-    expect(sami.body().split('\n')[0]).toBe("C'est changé, c'est calé avec Karim ✅");
+    expect(sami.body().split('\n')[0]).toBe("C'est changé ✅ Ton nouveau RDV avec Karim :");
   });
 
   it('nouveau créneau pris entre-temps : l’ancien RDV est gardé tel quel', async () => {
@@ -525,7 +563,7 @@ describe('annuler', () => {
     const [rdv] = await allAppointments();
     expect(rdv).toMatchObject({ status: 'annule', cancelledBy: 'client' });
     expect(rdv!.cancelledAt).not.toBeNull();
-    expect(sami.body()).toBe("C'est annulé ✅ Ton RDV de mardi 15 déc. à 14h est libéré.\nPour en reprendre un, écris-moi ici.");
+    expect(sami.body()).toBe("C'est annulé ✅ Ton RDV de mardi 15 déc. à 14h est bien supprimé.\nPour en reprendre un, écris-moi ici.");
 
     const yanis = client('33600000002', 'Yanis');
     await yanis.texte('Salut');
@@ -555,6 +593,187 @@ describe('annuler', () => {
 
     await post(sami.click("Oui, j'annule", confirmation), sami.click("Oui, j'annule", confirmation));
     expect(sami.sent().filter((p) => bodyOf(p).startsWith("C'est annulé"))).toHaveLength(1);
+  });
+});
+
+describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
+  const FICHE = {
+    accessInfo: 'Métro Parmentier, 1er étage',
+    paymentMethods: 'CB, espèces',
+    displayedPrices: 'Coupe 20 € · Enfant 15 €',
+    childMinAge: 6,
+    latePolicy: 'au-delà de 10 min, le RDV peut être décalé.',
+  };
+
+  it('un clic envoie UN message : la fiche (champs remplis) puis le même menu, sans la ligne Infos', async () => {
+    await db.update(salons).set(FICHE).where(eq(salons.id, karim.salon.id));
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    await sami.choix('ℹ️ Infos du salon');
+
+    expect(meta.sent).toHaveLength(2);
+    expect(sami.body()).toBe(
+      [
+        'ℹ️ Salon Test',
+        `📍 ${ADRESSE} · Métro Parmentier, 1er étage`,
+        '💳 Paiement : CB, espèces',
+        '💈 Tarifs : Coupe 20 € · Enfant 15 €',
+        '👶 Enfants à partir de 6 ans',
+        '⏱️ Retard : au-delà de 10 min, le RDV peut être décalé.',
+        '',
+        'Choisis ta prestation pour réserver 👇',
+      ].join('\n'),
+    );
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
+
+    // On réserve directement depuis ce message.
+    await sami.choix('Coupe');
+    expect(sami.body()).toBe('Coupe : choisis ton jour 👇');
+  });
+
+  it('seulement les champs remplis ; fiche vide : pas de ligne Infos', async () => {
+    await db.update(salons).set({ address: null, paymentMethods: 'CB uniquement' }).where(eq(salons.id, karim.salon.id));
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    await sami.choix('ℹ️ Infos du salon');
+    expect(sami.body()).toBe('ℹ️ Salon Test\n💳 Paiement : CB uniquement\n\nChoisis ta prestation pour réserver 👇');
+
+    await db.update(salons).set({ paymentMethods: '   ' }).where(eq(salons.id, karim.salon.id));
+    await sami.texte('Salut');
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
+  });
+
+  it('le seed de démo (npm run db:seed-agenda) remplit une fiche complète et le lien d’avis', async () => {
+    await installDemoAgenda(db, {
+      barberId: karim.barber.id,
+      salonId: karim.salon.id,
+      today: '2026-12-14',
+      withProfile: true,
+      reviewUrl: 'https://g.page/r/demo/review',
+    });
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    await sami.choix('ℹ️ Infos du salon');
+    expect(sami.body().split('\n')).toEqual([
+      'ℹ️ Salon Test',
+      `📍 ${ADRESSE} · Métro Parmentier (ligne 3)`,
+      '💳 Paiement : CB, espèces',
+      '💈 Tarifs : Coupe 20 € · Coupe + barbe 25 € · Barbe 12 € · Enfant 15 €',
+      '👶 Enfants à partir de 4 ans',
+      '⏱️ Retard : au-delà de 10 min, le RDV peut être décalé.',
+      '',
+      'Choisis ta prestation pour réserver 👇',
+    ]);
+    const [salon] = await db.select().from(salons).where(eq(salons.id, karim.salon.id));
+    expect(salon!.googleReviewUrl).toBe('https://g.page/r/demo/review');
+  });
+
+  it('barber loueur : seuls l’adresse et l’accès viennent du salon (ses prix et règles sont les siens)', async () => {
+    await db.update(salons).set(FICHE).where(eq(salons.id, karim.salon.id));
+    await db.update(barbers).set({ status: 'loueur' }).where(eq(barbers.id, karim.barber.id));
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    await sami.choix('ℹ️ Infos du salon');
+    expect(sami.body()).toBe(`ℹ️ Salon Test\n📍 ${ADRESSE} · Métro Parmentier, 1er étage\n\nChoisis ta prestation pour réserver 👇`);
+
+    // Sans adresse ni accès, rien à montrer à ses clients : pas de ligne Infos.
+    await db.update(salons).set({ address: null, accessInfo: null }).where(eq(salons.id, karim.salon.id));
+    await sami.texte('Salut');
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
+  });
+});
+
+describe('PS avis Google dans « C’est calé »', () => {
+  const LIEN = 'https://g.page/r/salon-test/review';
+  const PS = `Un avis Google aide beaucoup le salon → ${LIEN}`;
+  const setSalon = (v: Partial<typeof salons.$inferInsert>) => db.update(salons).set(v).where(eq(salons.id, karim.salon.id));
+  const setClient = (waId: string, v: Partial<typeof clients.$inferInsert>) => db.update(clients).set(v).where(eq(clients.waId, waId));
+  const lastPsAt = async (waId: string) => (await db.select().from(clients).where(eq(clients.waId, waId)))[0]!.lastReviewPsAt;
+
+  /** Parcours jusqu'au « Oui », en notant d'abord le nombre de RDV honorés du client. */
+  async function reserverHabitue(c: ReturnType<typeof client>, waId: string, honores: number, jour = 'Mardi 15 déc.', heure = '14h') {
+    await c.texte('Salut');
+    await setClient(waId, { honoredCount: honores });
+    await c.choix('Coupe');
+    await c.choix(jour);
+    await c.choix(heure);
+    await c.choix('Oui');
+  }
+
+  it('habitué (3 RDV honorés) et lien renseigné : PS en dernière ligne, date du PS notée', async () => {
+    await setSalon({ googleReviewUrl: LIEN });
+    const sami = client('33600000001');
+    await reserverHabitue(sami, '33600000001', 3);
+
+    expect(sami.body()).toBe(
+      [
+        "C'est calé avec Karim ✅",
+        '📅 Mardi 15 décembre à 14h',
+        '✂️ Coupe · 20 €',
+        `📍 Salon Test, ${ADRESSE}`,
+        '',
+        'Pour modifier ou annuler, écris-moi ici.',
+        '',
+        PS,
+      ].join('\n'),
+    );
+    expect((await lastPsAt('33600000001'))?.toISOString()).toBe(LUNDI_9H.toISOString());
+    const keys = (await db.select().from(outboundMessages)).map((o) => o.messageKey);
+    expect(keys).toContain('confirmation_rdv+ps_avis');
+  });
+
+  it('au plus un PS tous les 60 jours', async () => {
+    await setSalon({ googleReviewUrl: LIEN });
+    const sami = client('33600000001');
+    await reserverHabitue(sami, '33600000001', 3);
+    expect(sami.body()).toContain(PS);
+
+    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '15h');
+    expect(sami.body()).toMatch(/^C'est calé/);
+    expect(sami.body()).not.toContain('avis Google');
+
+    now = new Date(LUNDI_9H.getTime() + 59 * 24 * 3600 * 1000);
+    await reserverHabitue(sami, '33600000001', 3, '1', '1');
+    expect(sami.body()).toMatch(/^C'est calé/);
+    expect(sami.body()).not.toContain('avis Google');
+
+    now = new Date(LUNDI_9H.getTime() + 60 * 24 * 3600 * 1000);
+    await reserverHabitue(sami, '33600000001', 3, '1', '1');
+    expect(sami.body()).toContain(PS);
+    expect((await lastPsAt('33600000001'))?.toISOString()).toBe(now.toISOString());
+  });
+
+  it('pas de PS : moins de 3 RDV honorés, option désactivée, pas de lien', async () => {
+    const sami = client('33600000001');
+    await setSalon({ googleReviewUrl: LIEN });
+    await reserverHabitue(sami, '33600000001', 2, 'Mardi 15 déc.', '14h');
+    expect(sami.body()).toMatch(/^C'est calé/);
+    expect(sami.body()).not.toContain('avis Google');
+
+    await setSalon({ reviewPsEnabled: false });
+    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '15h');
+    expect(sami.body()).not.toContain('avis Google');
+
+    await setSalon({ reviewPsEnabled: true, googleReviewUrl: null });
+    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '12h');
+    expect(sami.body()).not.toContain('avis Google');
+    expect(await lastPsAt('33600000001')).toBeNull();
+  });
+
+  it('pas de PS sur une modification (« C’est changé »)', async () => {
+    await setSalon({ googleReviewUrl: LIEN });
+    const sami = client('33600000001');
+    await reserverHabitue(sami, '33600000001', 3);
+    await setClient('33600000001', { lastReviewPsAt: null });
+
+    await sami.texte('Salut');
+    await sami.choix('Modifier mon RDV');
+    await sami.choix('Samedi 19 déc.');
+    await sami.choix('11h');
+    await sami.choix('Oui');
+    expect(sami.body().split('\n')[0]).toBe("C'est changé ✅ Ton nouveau RDV avec Karim :");
+    expect(sami.body()).not.toContain('avis Google');
+    expect(await lastPsAt('33600000001')).toBeNull();
   });
 });
 

@@ -2,6 +2,7 @@
  * Agenda de démonstration de Karim (utilisé par `npm run db:seed-agenda` et par les tests) :
  * 3 prestations, horaires du mardi au samedi 10h-13h et 14h-19h, un jour off le jeudi qui vient,
  * et un créneau bloqué le mercredi qui vient de 15h à 16h. Relançable sans doublon.
+ * En option : une fiche de salon de démo (« ℹ️ Infos du salon ») et le lien d'avis Google.
  */
 import { and, eq } from 'drizzle-orm';
 import { addDays, isoWeekday, parisDateTime } from '../agenda/time.js';
@@ -21,6 +22,15 @@ export const DEMO_RANGES = [
   ['14:00', '19:00'],
 ] as const;
 
+/** Fiche du salon de démo (tous les champs sauf l'adresse et le lien d'avis, passés à part). */
+export const DEMO_SALON_PROFILE = {
+  accessInfo: 'Métro Parmentier (ligne 3)',
+  paymentMethods: 'CB, espèces',
+  displayedPrices: 'Coupe 20 € · Coupe + barbe 25 € · Barbe 12 € · Enfant 15 €',
+  childMinAge: 4,
+  latePolicy: 'au-delà de 10 min, le RDV peut être décalé.',
+} as const;
+
 /** Raison des blocages de démo : seuls ceux-là sont effacés quand on relance le seed. */
 export const DEMO_BLOCK_REASON = 'Démo (seed)';
 
@@ -32,7 +42,16 @@ export function nextWeekday(today: string, weekday: number): string {
 
 export async function installDemoAgenda(
   db: Db,
-  opts: { barberId: string; salonId: string; today: string; address?: string | null },
+  opts: {
+    barberId: string;
+    salonId: string;
+    today: string;
+    address?: string | null;
+    /** Remplit la fiche du salon avec DEMO_SALON_PROFILE. */
+    withProfile?: boolean;
+    /** Lien d'avis Google du salon (PS de « C'est calé »). */
+    reviewUrl?: string | null;
+  },
 ): Promise<{ dayOff: string; blockedDay: string }> {
   const dayOff = nextWeekday(opts.today, 4); // jeudi
   const blockedDay = nextWeekday(opts.today, 3); // mercredi
@@ -75,8 +94,13 @@ export async function installDemoAgenda(
       },
     ]);
 
-    if (opts.address !== undefined) {
-      await tx.update(salons).set({ address: opts.address }).where(eq(salons.id, opts.salonId));
+    const salon = {
+      ...(opts.address !== undefined ? { address: opts.address } : {}),
+      ...(opts.withProfile ? DEMO_SALON_PROFILE : {}),
+      ...(opts.reviewUrl !== undefined ? { googleReviewUrl: opts.reviewUrl } : {}),
+    };
+    if (Object.keys(salon).length > 0) {
+      await tx.update(salons).set(salon).where(eq(salons.id, opts.salonId));
     }
   });
 

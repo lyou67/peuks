@@ -29,12 +29,20 @@ export const IDS = {
   rdv: 'rdv:',
   annulerOui: 'annul_oui:',
   annulerNon: 'annul_non',
+  infos: 'infos',
 } as const;
 
 /** Une liste WhatsApp a au plus 10 lignes (doc Meta). */
 const MAX_ROWS = LIMITS.list.maxRows;
-/** Créneaux par page : 8 + « Plus tard ▸ » + « Autre jour ». */
-export const SLOTS_PER_PAGE = MAX_ROWS - 2;
+/** Créneaux sur la 1re page : 8 + « Plus tard ▸ » + « Autre jour ». */
+export const SLOTS_FIRST_PAGE = MAX_ROWS - 2;
+/** Créneaux sur les pages suivantes : « ◂ Plus tôt » + 7 + « Plus tard ▸ » + « Autre jour ». */
+export const SLOTS_NEXT_PAGES = MAX_ROWS - 3;
+
+/** Premier créneau affiché sur une page. */
+const slotsPageStart = (page: number) => (page === 0 ? 0 : SLOTS_FIRST_PAGE + (page - 1) * SLOTS_NEXT_PAGES);
+/** Dernière page pour n créneaux. */
+const slotsLastPage = (n: number) => (n <= SLOTS_FIRST_PAGE ? 0 : Math.ceil((n - SLOTS_FIRST_PAGE) / SLOTS_NEXT_PAGES));
 /** Prestations par page quand il y en a trop : 9 + « Autres prestations ▸ ». */
 const SERVICES_PER_PAGE = MAX_ROWS - 1;
 
@@ -81,77 +89,126 @@ function upcomingLine(upcoming: UpcomingAppointment[]): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Fiche du salon
+// ---------------------------------------------------------------------------
+
+export interface SalonProfile {
+  name: string;
+  address: string | null;
+  accessInfo: string | null;
+  paymentMethods: string | null;
+  displayedPrices: string | null;
+  childMinAge: number | null;
+  latePolicy: string | null;
+}
+
+const filled = (v: string | null | undefined): string | null => {
+  const t = v?.trim();
+  return t ? t : null;
+};
+
+/**
+ * Texte de la fiche du salon, seulement avec les champs remplis. null si rien à montrer (la ligne
+ * « ℹ️ Infos du salon » n'apparaît alors pas). Aux clients d'un barber loueur, seuls l'adresse
+ * et l'accès viennent du salon : ses prix, paiements et règles sont les siens (CLAUDE.md §5).
+ */
+export function salonInfoText(salon: SalonProfile, barberIsRenter: boolean): string | null {
+  const address = filled(salon.address);
+  const access = filled(salon.accessInfo);
+  const payment = barberIsRenter ? null : filled(salon.paymentMethods);
+  const prices = barberIsRenter ? null : filled(salon.displayedPrices);
+  const age = barberIsRenter ? null : salon.childMinAge;
+  const late = barberIsRenter ? null : filled(salon.latePolicy);
+  const lines = [
+    address || access ? fr.fiche.adresse(address, access) : null,
+    payment ? fr.fiche.paiement(payment) : null,
+    prices ? fr.fiche.tarifs(prices) : null,
+    age ? fr.fiche.ageEnfant(age) : null,
+    late ? fr.fiche.retard(late) : null,
+  ].filter((l): l is string => l !== null);
+  if (lines.length === 0) return null;
+  return [fr.fiche.titre(salon.name.trim()), ...lines].join('\n');
+}
+
+// ---------------------------------------------------------------------------
 // 1er message
 // ---------------------------------------------------------------------------
 
 /**
  * Le 1er message. Si les prestations tiennent dans une liste (10 lignes, moins 2 pour
- * « Modifier » / « Annuler » quand le client a déjà un RDV), elles y sont directement :
- * un message de moins par RDV. Sinon, menu à boutons puis liste des prestations.
+ * « Modifier » / « Annuler » quand le client a déjà un RDV, moins 1 pour « ℹ️ Infos du salon »),
+ * elles y sont directement : un message de moins par RDV. Sinon, menu (boutons, ou petite liste
+ * s'il y a plus de 3 choix) puis liste des prestations.
+ *
+ * `infoMode` : réponse au clic sur « ℹ️ Infos du salon ». Même menu, dans le même message, mais
+ * la fiche remplace le « Salut ! » et la ligne Infos disparaît. Toujours une liste (ou un texte)
+ * pour que la fiche ait la place (4096 caractères au lieu de 1024 pour un message à boutons).
  */
 export function welcomeScreen(opts: {
   barberName: string;
   services: ServiceInfo[];
   upcoming: UpcomingAppointment[];
   withRgpd: boolean;
+  /** Fiche du salon (null si vide : pas de ligne « ℹ️ Infos du salon »). */
+  salonInfo: string | null;
+  infoMode?: boolean;
   prefix?: Prefix;
 }): Screen {
-  const { barberName, services, upcoming, withRgpd, prefix } = opts;
+  const { barberName, services, upcoming, salonInfo, prefix } = opts;
+  const infoMode = opts.infoMode === true && salonInfo !== null;
+  const withRgpd = opts.withRgpd && !infoMode;
+  const infoRow = !infoMode && salonInfo !== null;
   const hasUpcoming = upcoming.length > 0;
-  const rgpd = withRgpd ? `\n${fr.infoRgpd}` : null;
-  const tag = withRgpd ? '+info_rgpd' : '';
 
+  const rgpd = withRgpd ? `\n${fr.infoRgpd(barberName)}` : null;
+  const key = (kind: string) => keyOf(`${infoMode ? 'fiche_salon' : 'accueil'}_${kind}${withRgpd ? '+info_rgpd' : ''}`, prefix);
+  const intro = infoMode ? `${salonInfo}\n` : fr.bonjour(barberName);
+  const monRdvRows: ListRow[] = hasUpcoming
+    ? [
+        { id: IDS.modifier, title: fr.ligneModifier },
+        { id: IDS.annuler, title: fr.ligneAnnuler },
+      ]
+    : [];
+  const infoRows: ListRow[] = infoRow ? [{ id: IDS.infos, title: fr.ligneInfos }] : [];
+  const infoButton = { id: IDS.infos, title: fr.ligneInfos };
+  const list = (sections: ListSection[], question: string): Screen => ({
+    key: key('liste'),
+    content: {
+      type: 'list',
+      body: body(prefix, intro, upcomingLine(upcoming), question, rgpd),
+      buttonLabel: fr.boutonListeAccueil,
+      sections,
+    },
+  });
+  const buttons = (choices: { id: string; title: string }[]): Screen => ({
+    key: key('boutons'),
+    content: { type: 'buttons', body: body(prefix, intro, upcomingLine(upcoming), fr.tuVeuxFaireQuoi, rgpd), buttons: choices },
+  });
+
+  // Aucune prestation ouverte à la réservation.
   if (services.length === 0) {
     if (!hasUpcoming) {
-      return { key: keyOf(`accueil_texte${tag}`, prefix), content: { type: 'text', body: body(prefix, fr.pasDePrestation(barberName), rgpd) } };
+      return { key: key('texte'), content: { type: 'text', body: body(prefix, infoMode ? intro : null, fr.pasDePrestation(barberName), rgpd) } };
     }
-    return {
-      key: keyOf(`accueil_boutons${tag}`, prefix),
-      content: {
-        type: 'buttons',
-        body: body(prefix, fr.bonjour(barberName), upcomingLine(upcoming), fr.tuVeuxFaireQuoi, rgpd),
-        buttons: [MENU_BUTTONS[1], MENU_BUTTONS[2]],
-      },
-    };
+    if (infoMode) return list([{ rows: monRdvRows }], fr.tuVeuxFaireQuoi);
+    return buttons([MENU_BUTTONS[1], MENU_BUTTONS[2], ...(infoRow ? [infoButton] : [])]);
   }
 
-  const roomForServices = MAX_ROWS - (hasUpcoming ? 2 : 0);
-  if (services.length <= roomForServices) {
+  // Les prestations tiennent dans le 1er message.
+  if (services.length <= MAX_ROWS - monRdvRows.length - infoRows.length) {
     const sections: ListSection[] = [{ title: fr.sectionPrestations, rows: services.map(serviceRow) }];
-    if (hasUpcoming) {
-      sections.push({
-        title: fr.sectionMonRdv,
-        rows: [
-          { id: IDS.modifier, title: fr.ligneModifier },
-          { id: IDS.annuler, title: fr.ligneAnnuler },
-        ],
-      });
-    }
-    return {
-      key: keyOf(`accueil_liste${tag}`, prefix),
-      content: {
-        type: 'list',
-        body: body(
-          prefix,
-          fr.bonjour(barberName),
-          upcomingLine(upcoming),
-          hasUpcoming ? fr.tuVeuxFaireQuoi : fr.choisisPrestationPourReserver,
-          rgpd,
-        ),
-        buttonLabel: fr.boutonListeAccueil,
-        sections,
-      },
-    };
+    if (hasUpcoming) sections.push({ title: fr.sectionMonRdv, rows: monRdvRows });
+    if (infoRow) sections.push({ title: fr.sectionSalon, rows: infoRows });
+    return list(sections, hasUpcoming ? fr.tuVeuxFaireQuoi : fr.choisisPrestationPourReserver);
   }
 
-  return {
-    key: keyOf(`accueil_boutons${tag}`, prefix),
-    content: {
-      type: 'buttons',
-      body: body(prefix, fr.bonjour(barberName), upcomingLine(upcoming), fr.tuVeuxFaireQuoi, rgpd),
-      buttons: hasUpcoming ? [...MENU_BUTTONS] : [MENU_BUTTONS[0]],
-    },
-  };
+  // Trop de prestations : menu, puis liste des prestations (parcours en 2 messages).
+  const menu = [MENU_BUTTONS[0], ...(hasUpcoming ? [MENU_BUTTONS[1], MENU_BUTTONS[2]] : []), ...(infoRow ? [infoButton] : [])];
+  if (infoMode || menu.length > LIMITS.buttons.maxButtons) {
+    const rows: ListRow[] = [{ id: IDS.reserver, title: MENU_BUTTONS[0].title }, ...monRdvRows, ...infoRows];
+    return list([{ rows }], fr.tuVeuxFaireQuoi);
+  }
+  return buttons(menu);
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +280,7 @@ export function daysScreen(opts: {
   };
 }
 
-/** Créneaux d'un jour, 8 par page, + « Plus tard ▸ » et « Autre jour ». */
+/** Créneaux d'un jour par pages : « ◂ Plus tôt » (pages suivantes), heures, « Plus tard ▸ », « Autre jour ». */
 export function slotsScreen(opts: {
   service: ServiceInfo;
   date: string;
@@ -232,11 +289,16 @@ export function slotsScreen(opts: {
   prefix?: Prefix;
 }): Screen & { page: number } {
   const { service, date, slots, prefix } = opts;
-  const lastPage = Math.max(Math.ceil(slots.length / SLOTS_PER_PAGE) - 1, 0);
+  const lastPage = slotsLastPage(slots.length);
   const page = Math.min(Math.max(opts.page, 0), lastPage);
-  const shown = slots.slice(page * SLOTS_PER_PAGE, (page + 1) * SLOTS_PER_PAGE);
+  const start = slotsPageStart(page);
+  const shown = slots.slice(start, start + (page === 0 ? SLOTS_FIRST_PAGE : SLOTS_NEXT_PAGES));
 
-  const rows: ListRow[] = shown.map((s) => ({ id: `${IDS.creneau}${s.toISOString()}`, title: heure(s) }));
+  const rows: ListRow[] = [];
+  if (page > 0) {
+    rows.push({ id: `${IDS.pageCreneaux}${page - 1}`, title: fr.plusTot, description: fr.avant(shown[0]!) });
+  }
+  rows.push(...shown.map((s) => ({ id: `${IDS.creneau}${s.toISOString()}`, title: heure(s) })));
   if (page < lastPage) {
     rows.push({ id: `${IDS.pageCreneaux}${page + 1}`, title: fr.plusTard, description: fr.apres(shown.at(-1)!) });
   }
@@ -289,10 +351,13 @@ export function confirmationScreen(opts: {
   priceCents: number;
   salonName: string;
   address: string | null;
+  /** Lien d'avis Google : ajoute le PS en dernière ligne (décidé par le parcours). */
+  reviewUrl?: string | null;
 }): Screen {
   const o = opts;
+  const ps = o.reviewUrl ? ['', fr.psAvis(o.reviewUrl)] : [];
   return {
-    key: o.kind === 'cree' ? 'confirmation_rdv' : 'confirmation_modif',
+    key: `${o.kind === 'cree' ? 'confirmation_rdv' : 'confirmation_modif'}${ps.length > 0 ? '+ps_avis' : ''}`,
     content: {
       type: 'text',
       body: [
@@ -302,6 +367,7 @@ export function confirmationScreen(opts: {
         fr.ligneAdresse(o.salonName, o.address),
         '',
         fr.pourModifier,
+        ...ps,
       ].join('\n'),
     },
   };

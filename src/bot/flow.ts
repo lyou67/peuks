@@ -9,9 +9,11 @@
  *   du serveur ne fait rien perdre.
  * - Texte libre au milieu du parcours : on renvoie l'étape en cours une fois, puis on se tait.
  * - Plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING) : au-delà, on passe la main au barber.
+ * - « ℹ️ Infos du salon » : la fiche et le menu, dans un seul message.
+ * - PS avis Google en bas de « C'est calé » : habitués seulement, au plus une fois tous les 60 jours.
  */
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, gte, isNull } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lte, or } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   cancelAppointment,
@@ -46,10 +48,16 @@ export interface FlowContext {
   now: Date;
   maxBotMessages: number;
   number: { id: string; phoneNumberId: string };
-  barber: BarberSettings & { firstName: string };
-  salon: { name: string; address: string | null };
+  barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur' };
+  salon: S.SalonProfile & { googleReviewUrl: string | null; reviewPsEnabled: boolean };
   client: { id: string; waId: string; rgpdNoticeSentAt: Date | null };
 }
+
+/** PS avis Google : au moins ce nombre de RDV honorés… */
+export const REVIEW_PS_MIN_HONORED = 3;
+/** … et pas plus d'un PS par client sur cette durée. */
+export const REVIEW_PS_COOLDOWN_DAYS = 60;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Phrases ajoutées en tête d'un message renvoyé. */
 const P = {
@@ -163,6 +171,34 @@ class BookingFlow {
     return row ?? null;
   }
 
+  /** Fiche du salon telle que la voit ce client (null si rien à montrer). */
+  private salonInfo(): string | null {
+    return S.salonInfoText(this.ctx.salon, this.ctx.barber.status === 'loueur');
+  }
+
+  /**
+   * PS avis Google : renvoie le lien s'il faut l'ajouter à « C'est calé », et note la date tout de
+   * suite (en une seule requête, pour ne jamais l'envoyer deux fois). Conditions : lien renseigné,
+   * option du salon activée, client avec au moins 3 RDV honorés, pas de PS depuis 60 jours.
+   */
+  private async claimReviewPs(): Promise<string | null> {
+    const { googleReviewUrl, reviewPsEnabled } = this.ctx.salon;
+    if (!googleReviewUrl || !reviewPsEnabled) return null;
+    const cutoff = new Date(this.ctx.now.getTime() - REVIEW_PS_COOLDOWN_DAYS * DAY_MS);
+    const claimed = await this.ctx.db
+      .update(clients)
+      .set({ lastReviewPsAt: this.ctx.now })
+      .where(
+        and(
+          eq(clients.id, this.ctx.client.id),
+          gte(clients.honoredCount, REVIEW_PS_MIN_HONORED),
+          or(isNull(clients.lastReviewPsAt), lte(clients.lastReviewPsAt, cutoff)),
+        ),
+      )
+      .returning({ id: clients.id });
+    return claimed.length > 0 ? googleReviewUrl : null;
+  }
+
   private upcoming(): Promise<UpcomingAppointment[]> {
     return listUpcomingAppointments(this.ctx.db, { clientId: this.ctx.client.id, barberId: this.ctx.barber.id, now: this.ctx.now });
   }
@@ -239,6 +275,7 @@ class BookingFlow {
     if (id === I.autrePrestation) return this.showServices(0);
     if (id === I.autreJour || id === I.changer) return this.showDays();
     if (id === I.annulerNon) return this.keepAppointment();
+    if (id === I.infos) return this.showWelcome(undefined, true);
     if ((v = arg(I.pagePrestations)) !== null) return this.showServices(Number(v) || 0);
     if ((v = arg(I.prestation)) !== null) return this.chooseService(v);
     if ((v = arg(I.jour)) !== null) return this.chooseDay(v);
@@ -287,11 +324,22 @@ class BookingFlow {
   // Réserver
   // -------------------------------------------------------------------------
 
-  private async showWelcome(prefix?: S.Prefix): Promise<void> {
+  /** 1er message, ou (infoMode) la fiche du salon suivie du même menu, dans le même message. */
+  private async showWelcome(prefix?: S.Prefix, infoMode = false): Promise<void> {
     const [list, upcoming] = await Promise.all([this.activeServices(), this.upcoming()]);
-    const withRgpd = this.ctx.client.rgpdNoticeSentAt === null;
+    const salonInfo = this.salonInfo();
+    const showsInfo = infoMode && salonInfo !== null;
+    const withRgpd = this.ctx.client.rgpdNoticeSentAt === null && !showsInfo;
     this.go('menu', { ...EMPTY_FLOW });
-    const screen = S.welcomeScreen({ barberName: this.ctx.barber.firstName, services: list, upcoming, withRgpd, prefix });
+    const screen = S.welcomeScreen({
+      barberName: this.ctx.barber.firstName,
+      services: list,
+      upcoming,
+      withRgpd,
+      salonInfo,
+      infoMode: showsInfo,
+      prefix,
+    });
     const result = await this.send(screen);
     // En simulation, la phrase RGPD n'a pas vraiment été reçue : on ne la marque pas comme envoyée.
     if (withRgpd && result?.ok && !result.simulated) {
@@ -420,6 +468,8 @@ class BookingFlow {
     }
 
     await this.linkFlowMessages(result.appointmentId);
+    // PS avis Google : seulement pour un nouveau RDV, pas pour une modification.
+    const reviewUrl = modifying ? null : await this.claimReviewPs();
     await this.send(
       S.confirmationScreen({
         kind: modifying ? 'modifie' : 'cree',
@@ -429,6 +479,7 @@ class BookingFlow {
         priceCents: service.priceCents,
         salonName: this.ctx.salon.name,
         address: this.ctx.salon.address,
+        reviewUrl,
       }),
       { always: true, appointmentId: result.appointmentId },
     );

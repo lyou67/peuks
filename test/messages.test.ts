@@ -12,9 +12,12 @@ import {
   confirmCancelScreen,
   daysScreen,
   recapScreen,
+  salonInfoText,
   servicesScreen,
+  SLOTS_FIRST_PAGE,
   slotsScreen,
   welcomeScreen,
+  type SalonProfile,
   type ServiceInfo,
 } from '../src/bot/screens.js';
 import { duree, fr, heure, jourCourt, jourLong, MENU_BUTTONS, prix } from '../src/messages/fr.js';
@@ -38,6 +41,17 @@ const rdv = (iso: string): UpcomingAppointment => ({
   priceCents: 3550,
 });
 const PREFIX = { tag: 'relance', text: fr.relanceBoutons };
+/** Fiche du salon remplie au maximum de ce que la base accepte (migration 0004). */
+const FICHE_PLEINE: SalonProfile = {
+  name: NOM_TRES_LONG,
+  address: 'a'.repeat(150),
+  accessInfo: 'b'.repeat(120),
+  paymentMethods: 'c'.repeat(120),
+  displayedPrices: 'd'.repeat(300),
+  childMinAge: 17,
+  latePolicy: 'e'.repeat(200),
+};
+const LIEN_AVIS_LONG = `https://g.page/r/${'x'.repeat(280)}`;
 const valide = (content: Parameters<typeof buildPayload>[1]) => expect(() => buildPayload('33600000001', content)).not.toThrow();
 
 describe('formats français', () => {
@@ -61,8 +75,13 @@ describe('formats français', () => {
 });
 
 describe('limites de Meta', () => {
-  it('la phrase RGPD reste courte (≤ 120 caractères)', () => {
-    expect(fr.infoRgpd.length).toBeLessThanOrEqual(120);
+  it('la phrase RGPD reste courte (≤ 120 caractères, même avec un prénom long)', () => {
+    expect(fr.infoRgpd('Jean-Baptiste-Marie').length).toBeLessThanOrEqual(120);
+  });
+
+  it('« ℹ️ Infos du salon » tient dans une ligne de liste et dans un bouton', () => {
+    expect(fr.ligneInfos.length).toBeLessThanOrEqual(LIMITS.buttons.buttonTitle);
+    expect(fr.sectionSalon.length).toBeLessThanOrEqual(LIMITS.list.sectionTitle);
   });
 
   it('boutons du menu : 3 maximum, 20 caractères', () => {
@@ -72,14 +91,24 @@ describe('limites de Meta', () => {
 
   it('1er message, pire cas : il reste court', () => {
     const upcoming = [rdv('2026-12-19T13:00:00Z'), rdv('2026-12-23T09:30:00Z')];
-    for (const services of [SERVICES.slice(0, 8), SERVICES.slice(0, 10), SERVICES, []]) {
+    const fiche = salonInfoText(FICHE_PLEINE, false)!;
+    for (const services of [SERVICES.slice(0, 7), SERVICES.slice(0, 8), SERVICES.slice(0, 9), SERVICES.slice(0, 10), SERVICES, []]) {
       for (const u of [[], upcoming]) {
-        const s = welcomeScreen({ barberName: NOM_TRES_LONG, services, upcoming: u, withRgpd: true, prefix: PREFIX });
-        valide(s.content);
-        const body = s.content.type === 'text' ? s.content.body : s.content.body;
-        expect(body.length).toBeLessThan(400);
+        for (const salonInfo of [null, fiche]) {
+          const s = welcomeScreen({ barberName: NOM_TRES_LONG, services, upcoming: u, withRgpd: true, salonInfo, prefix: PREFIX });
+          valide(s.content);
+          expect(s.content.body.length).toBeLessThan(400);
+          // Clic sur « ℹ️ Infos du salon » : la fiche + le même menu, toujours dans les limites.
+          const info = welcomeScreen({ barberName: NOM_TRES_LONG, services, upcoming: u, withRgpd: true, salonInfo, infoMode: true, prefix: PREFIX });
+          valide(info.content);
+          if (salonInfo) expect(info.content.type).not.toBe('buttons'); // un message à boutons n'a que 1024 caractères
+        }
       }
     }
+  });
+
+  it('fiche du salon : remplie au maximum, elle reste sous 1 100 caractères', () => {
+    expect(salonInfoText(FICHE_PLEINE, false)!.length).toBeLessThan(1100);
   });
 
   it('prestations : 10 lignes maximum, pages au-delà', () => {
@@ -109,6 +138,23 @@ describe('limites de Meta', () => {
     for (const page of [0, 1, 2, 3, 9]) valide(slotsScreen({ service: PRESTA_LONGUE, date: '2026-12-19', slots, page, prefix: PREFIX }).content);
   });
 
+  it('créneaux : chaque heure apparaît sur une seule page, dans l’ordre ; « ◂ Plus tôt » à partir de la 2e page', () => {
+    for (const n of [1, SLOTS_FIRST_PAGE, SLOTS_FIRST_PAGE + 1, 15, 16, 22, 30]) {
+      const slots = Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 11, 19, 8, i * 15)));
+      const seen: string[] = [];
+      for (let page = 0; ; page++) {
+        const screen = slotsScreen({ service: PRESTA_LONGUE, date: '2026-12-19', slots, page });
+        if (screen.page !== page) break; // au-delà de la dernière page
+        const rows = screen.content.type === 'list' ? screen.content.sections[0]!.rows : [];
+        expect(rows.length).toBeLessThanOrEqual(LIMITS.list.maxRows);
+        expect(rows[0]!.title === fr.plusTot).toBe(page > 0);
+        expect(rows.at(-1)!.title).toBe(fr.autreJour);
+        seen.push(...rows.filter((r) => r.id.startsWith('h:')).map((r) => r.id));
+      }
+      expect(seen).toEqual(slots.map((d) => `h:${d.toISOString()}`));
+    }
+  });
+
   it('récap, confirmation, annulation, liste des RDV', () => {
     const debut = new Date('2027-09-29T12:30:00Z');
     valide(recapScreen({ start: debut, service: PRESTA_LONGUE, token: 'abcdefgh', oldStart: debut, prefix: PREFIX }).content);
@@ -121,6 +167,18 @@ describe('limites de Meta', () => {
         priceCents: 3550,
         salonName: NOM_TRES_LONG,
         address: '128 boulevard de Ménilmontant, 75020 Paris',
+      }).content,
+    );
+    valide(
+      confirmationScreen({
+        kind: 'cree',
+        barberName: NOM_TRES_LONG,
+        start: debut,
+        serviceName: PRESTA_LONGUE.name,
+        priceCents: 3550,
+        salonName: NOM_TRES_LONG,
+        address: FICHE_PLEINE.address,
+        reviewUrl: LIEN_AVIS_LONG,
       }).content,
     );
     valide(confirmCancelScreen(rdv('2027-09-29T12:30:00Z'), 'abcdefgh', PREFIX).content);

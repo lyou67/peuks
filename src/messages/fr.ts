@@ -81,7 +81,7 @@ export const fr = {
    * Phrase d'information RGPD, ajoutée au PREMIER message envoyé à un nouveau client
    * (dans le même message que le menu, pour ne pas payer un message de plus).
    */
-  infoRgpd: 'ℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, demande-le à ton barber.',
+  infoRgpd: (barber: string) => `ℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, dis-le à ${barber}.`,
 
   // Menu en liste (1er message)
   boutonListeAccueil: 'Choisir',
@@ -89,6 +89,8 @@ export const fr = {
   sectionMonRdv: 'Mon RDV',
   ligneModifier: 'Modifier mon RDV',
   ligneAnnuler: 'Annuler mon RDV',
+  sectionSalon: 'Le salon',
+  ligneInfos: 'ℹ️ Infos du salon',
   descriptionPrestation: (minutes: number, cents: number) => `${duree(minutes)} · ${prix(cents)}`,
   pasDePrestation: (nom: string) => `Les RDV en ligne ne sont pas encore ouverts ici. ${nom} te répond dès que possible 🙂`,
 
@@ -114,6 +116,8 @@ export const fr = {
   boutonListeHeures: 'Voir les heures',
   plusTard: 'Plus tard ▸',
   apres: (instant: Date) => `Après ${heure(instant)}`,
+  plusTot: '◂ Plus tôt',
+  avant: (instant: Date) => `Avant ${heure(instant)}`,
   autreJour: 'Autre jour',
 
   // Récap
@@ -125,11 +129,27 @@ export const fr = {
 
   // Confirmation : le seul accusé de réception, il doit éviter toute question au barber.
   cale: (barber: string) => `C'est calé avec ${barber} ✅`,
-  change: (barber: string) => `C'est changé, c'est calé avec ${barber} ✅`,
+  change: (barber: string) => `C'est changé ✅ Ton nouveau RDV avec ${barber} :`,
   ligneQuand: (instant: Date) => `📅 ${majuscule(jourLong(parisDate(instant)))} à ${heure(instant)}`,
   lignePrestation: (prestation: string, cents: number) => `✂️ ${prestation} · ${prix(cents)}`,
   ligneAdresse: (salon: string, adresse: string | null) => `📍 ${adresse ? `${salon}, ${adresse}` : salon}`,
   pourModifier: 'Pour modifier ou annuler, écris-moi ici.',
+  /**
+   * Dernière ligne de « C'est calé », au plus une fois tous les 60 jours par client, seulement pour
+   * un habitué (3 RDV honorés) et si le salon a donné son lien d'avis. Exception voulue à la règle
+   * « pas de marketing » (CLAUDE.md §6) : pas de message en plus, et la même phrase pour tous.
+   */
+  psAvis: (lien: string) => `Un avis Google aide beaucoup le salon → ${lien}`,
+
+  // Fiche du salon (clic sur « ℹ️ Infos du salon ») : seulement les champs remplis, en un message.
+  fiche: {
+    titre: (salon: string) => (salon ? `ℹ️ ${salon}` : 'ℹ️ Infos du salon'),
+    adresse: (adresse: string | null, acces: string | null) => `📍 ${[adresse, acces].filter(Boolean).join(' · ')}`,
+    paiement: (texte: string) => `💳 Paiement : ${texte}`,
+    tarifs: (texte: string) => `💈 Tarifs : ${texte}`,
+    ageEnfant: (age: number) => `👶 Enfants à partir de ${age} ${age > 1 ? 'ans' : 'an'}`,
+    retard: (texte: string) => `⏱️ Retard : ${texte}`,
+  },
 
   // Modifier / annuler
   aucunRdv: "Tu n'as pas de RDV à venir.",
@@ -141,7 +161,7 @@ export const fr = {
     `Tu annules ton RDV de ${quand(instant)}${prestation ? ` (${enPhrase(prestation)})` : ''} ?`,
   ouiAnnuler: "Oui, j'annule",
   nonGarder: 'Non, je garde',
-  annule: (instant: Date) => `C'est annulé ✅ Ton RDV de ${quand(instant)} est libéré.\nPour en reprendre un, écris-moi ici.`,
+  annule: (instant: Date) => `C'est annulé ✅ Ton RDV de ${quand(instant)} est bien supprimé.\nPour en reprendre un, écris-moi ici.`,
   rdvIntrouvable: "Ce RDV n'est plus modifiable.",
 
   // Phrases ajoutées en tête d'un message renvoyé

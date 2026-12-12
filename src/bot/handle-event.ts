@@ -42,10 +42,20 @@ async function findNumber(db: Db, phoneNumberId: string) {
       phoneNumberId: whatsappNumbers.phoneNumberId,
       barberId: barbers.id,
       barberName: barbers.firstName,
+      barberStatus: barbers.status,
       slotStepMinutes: barbers.slotStepMinutes,
       minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
-      salonName: salons.name,
-      salonAddress: salons.address,
+      salon: {
+        name: salons.name,
+        address: salons.address,
+        accessInfo: salons.accessInfo,
+        paymentMethods: salons.paymentMethods,
+        displayedPrices: salons.displayedPrices,
+        childMinAge: salons.childMinAge,
+        latePolicy: salons.latePolicy,
+        googleReviewUrl: salons.googleReviewUrl,
+        reviewPsEnabled: salons.reviewPsEnabled,
+      },
     })
     .from(whatsappNumbers)
     .leftJoin(barbers, eq(barbers.id, whatsappNumbers.barberId))
@@ -155,7 +165,13 @@ async function handleMessage(
     return;
   }
 
-  if (!number.barberId || number.barberName === null || number.slotStepMinutes === null || number.minBookingNoticeMinutes === null) {
+  if (
+    !number.barberId ||
+    number.barberName === null ||
+    number.barberStatus === null ||
+    number.slotStepMinutes === null ||
+    number.minBookingNoticeMinutes === null
+  ) {
     // Option « numéro unique du salon » (le bot demanderait « Avec qui ? ») : pas encore construite.
     log.warn('Numéro rattaché à un salon et non à un barber : parcours pas encore géré, pas de réponse');
     return;
@@ -172,10 +188,21 @@ async function handleMessage(
       barber: {
         id: number.barberId,
         firstName: number.barberName,
+        status: number.barberStatus,
         slotStepMinutes: number.slotStepMinutes,
         minBookingNoticeMinutes: number.minBookingNoticeMinutes,
       },
-      salon: { name: number.salonName ?? '', address: number.salonAddress },
+      salon: {
+        name: number.salon?.name ?? '',
+        address: number.salon?.address ?? null,
+        accessInfo: number.salon?.accessInfo ?? null,
+        paymentMethods: number.salon?.paymentMethods ?? null,
+        displayedPrices: number.salon?.displayedPrices ?? null,
+        childMinAge: number.salon?.childMinAge ?? null,
+        latePolicy: number.salon?.latePolicy ?? null,
+        googleReviewUrl: number.salon?.googleReviewUrl ?? null,
+        reviewPsEnabled: number.salon?.reviewPsEnabled ?? false,
+      },
       client: { id: client.id, waId: event.from, rgpdNoticeSentAt: client.rgpdNoticeSentAt },
     },
     content,
