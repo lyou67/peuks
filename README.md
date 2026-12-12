@@ -53,28 +53,31 @@ npm run db:migrate
 npm run db:seed-agenda -- --adresse "12 rue Oberkampf, 75011 Paris"
 ```
 
-Le seed donne à Karim 3 prestations (Coupe 30 min 20 €, Coupe + barbe 45 min 25 €, Barbe 20 min 12 €), des horaires du mardi au samedi (10h-13h et 14h-19h), un jour off le jeudi qui vient et un créneau bloqué le mercredi qui vient de 15h à 16h. Il affiche les dates exactes.
+Le seed donne à Karim 3 prestations (Coupe 30 min 20 €, Coupe + barbe 45 min 25 €, Barbe 20 min 12 €), des horaires du mardi au samedi (10h-13h et 14h-19h), un jour off le jeudi qui vient et un créneau bloqué le mercredi qui vient de 15h à 16h. Il affiche les dates exactes. Il remplit aussi une fiche de salon de démo (accès, paiement, tarifs, âge minimum, règle de retard) ; `--sans-fiche` pour ne pas y toucher, `--avis "https://…"` pour le lien d'avis Google.
 
 Ensuite, `WHATSAPP_DRY_RUN=true` dans `.env`, `chcp 65001` puis `npm run dev`, et dans un 2e terminal :
 
 | # | Commande | Ce que tu dois voir dans le terminal du serveur |
 |---|---|---|
-| 1 | `npm run simulate -- texte "Salut"` | Liste avec les 3 prestations (durée, prix) + phrase RGPD |
+| 1 | `npm run simulate -- texte "Salut"` | Liste avec les 3 prestations (durée, prix), « ℹ️ Infos du salon » + phrase RGPD |
+| 1 bis | `npm run simulate -- choix "ℹ️ Infos du salon"` | UN message : la fiche du salon (seulement les champs remplis), puis les 3 prestations |
 | 2 | `npm run simulate -- choix Coupe` | 7 jours avec de la place, sans le jeudi off ni dimanche/lundi, + « Autre prestation » |
 | 3 | `npm run simulate -- choix 1` | 8 créneaux + « Plus tard ▸ » + « Autre jour » |
-| 4 | `npm run simulate -- choix "Plus tard ▸"` puis `choix "Autre jour"` | La suite des créneaux, puis de nouveau les jours |
+| 4 | `npm run simulate -- choix "Plus tard ▸"`, `choix "◂ Plus tôt"`, puis `choix "Autre jour"` | La suite des créneaux (avec « ◂ Plus tôt » en tête), le retour à la 1re page, puis de nouveau les jours |
 | 5 | Choisis le mercredi (son numéro), puis `choix "Plus tard ▸"` | Ni 15h ni 15h30 (créneau bloqué) |
 | 6 | `npm run simulate -- choix 1` | Récap « Mercredi … à 16h, coupe, c'est bon ? [Oui] [Changer] ». Toujours aucun RDV dans la table `appointments` |
 | 7 | `npm run simulate -- texte "plutôt 15h ?"` puis `texte "?"` | Le récap revient avec « je marche seulement avec les boutons », puis plus rien |
 | 8 | `npm run simulate -- choix Oui` | « C'est calé avec Karim ✅ » : jour, date, heure, prestation, prix, adresse. Le RDV est dans `appointments` |
 | 9 | `npm run simulate -- texte "Salut"` | « Tu as déjà un RDV … » + lignes « Modifier mon RDV » / « Annuler mon RDV » |
-| 10 | `choix "Modifier mon RDV"`, un jour, une heure, `choix Oui` | « Ton RDV actuel : … », récap « … au lieu de … », puis « C'est changé ». Toujours 1 seul RDV en base |
+| 10 | `choix "Modifier mon RDV"`, un jour, une heure, `choix Oui` | « Ton RDV actuel : … », récap « … au lieu de … », puis « C'est changé ✅ Ton nouveau RDV avec Karim : ». Toujours 1 seul RDV en base |
 | 11 | `texte "Salut"`, `choix "Annuler mon RDV"`, `choix "Non, je garde"` | Question d'annulation, puis **aucun** message. RDV intact |
-| 12 | `texte "Salut"`, `choix "Annuler mon RDV"`, `choix "Oui, j'annule"` | « C'est annulé ✅ … ». Statut `annule` en base |
+| 12 | `texte "Salut"`, `choix "Annuler mon RDV"`, `choix "Oui, j'annule"` | « C'est annulé ✅ … est bien supprimé. ». Statut `annule` en base |
 | 13 | Client 1 jusqu'au récap d'un créneau, client 2 (`--from 33700000002 --nom Yanis`) jusqu'au récap du même créneau. Client 2 `choix Oui`, puis client 1 `choix Oui` | Client 1 reçoit « Aïe, ce créneau vient d'être pris 😕 » avec les créneaux restants |
 | 14 | Au milieu d'un parcours : Ctrl+C sur le serveur, `npm run dev`, puis `choix 1` | Le parcours continue là où il était |
 
-Les cas difficiles à jouer à la main (deux « Oui » à la même milliseconde, double clic, plafond de messages, changement d'heure) sont couverts par `npm test`.
+Les cas difficiles à jouer à la main (deux « Oui » à la même milliseconde, double clic, plafond de messages, changement d'heure, PS avis Google) sont couverts par `npm test`.
+
+Le PS « Un avis Google aide beaucoup le salon → lien » n'apparaît pas encore pour un vrai client : il faut au moins 3 RDV honorés, et rien ne marque encore un RDV comme honoré (écran barber, étape 3).
 
 ## Scripts
 
@@ -88,7 +91,7 @@ Les cas difficiles à jouer à la main (deux « Oui » à la même milliseconde,
 | `npm run db:generate` | Génère une nouvelle migration après une modification de `src/db/schema.ts` |
 | `npm run db:migrate` | Applique les migrations sur la base |
 | `npm run db:seed -- --phone-number-id … --display "…" --barber Karim --salon "…"` | Branche un numéro WhatsApp sur un barber |
-| `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) |
+| `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"] [--avis "https://…"] [--sans-fiche]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) et la fiche du salon de démo |
 | `npm run simulate -- texte "…"` / `choix 2` | Envoie un faux webhook signé au serveur local |
 
 ## Les deux URL Supabase
@@ -115,7 +118,7 @@ src/
   whatsapp/            signature, lecture des webhooks, envoi, limites Meta, outils de simulation
   messages/fr.ts       TOUS les textes envoyés aux clients
   db/                  schéma Drizzle, connexion, migrations, seeds
-drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations)
+drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon)
 test/                  tests Vitest
 ```
 

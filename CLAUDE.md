@@ -143,6 +143,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
   - Pas d'accusé de réception inutile (ex. rien après « Je viens »).
   - **Plafond interne de messages du bot par RDV** (paramètre `MAX_BOT_MESSAGES_PER_BOOKING`). Au-delà : message court qui renvoie vers le barber, et on arrête.
   - Aucun message marketing en V1.
+    - **Seule exception, voulue par le porteur du projet** : la dernière ligne de « C'est calé ✅ », « Un avis Google aide beaucoup le salon → [lien] ». Pas de message en plus (donc aucun coût Meta), la même phrase pour tous (on ne demande pas d'avis seulement aux clients contents, règle de Google), et seulement si : lien d'avis renseigné, option du salon activée (par défaut), client avec au moins 3 RDV honorés, pas de PS à ce client depuis 60 jours. Jamais sur « C'est changé ». La date du dernier PS est enregistrée (`clients.last_review_ps_at`).
 
 ---
 
@@ -158,7 +159,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 
 ## 8. Hors V1 (ne pas coder, même si ça semble utile)
 
-Acompte, liste noire, relance des anciens clients, réservation par DM Instagram, connexion avec Planity ou Booksy, encaissement, messages marketing.
+Acompte, liste noire, relance des anciens clients, réservation par DM Instagram, connexion avec Planity ou Booksy, encaissement, messages marketing (sauf le PS avis Google, voir §6).
 Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp dans le profil du barber.
 
 ---
@@ -181,14 +182,17 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 - **Token d'accès Meta permanent** (utilisateur système), à la place du token temporaire de 24 h.
 - **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false`) après validation de l'app par Meta.
 
-L'étape 2 a été menée en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Code et tests terminés ; reste à appliquer la migration `0003` sur Supabase (`npm run db:migrate`), installer l'agenda de démo (`npm run db:seed-agenda`) et dérouler la checklist du README.
+L'étape 2 a été menée en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Code et tests terminés. Le 12/12/2026 : migration `0003` appliquée sur Supabase, agenda de démo installé, checklist du README déroulée (clients et RDV de test supprimés ensuite). Ajouts à l'étape 2 (fiche du salon, PS avis Google, « ◂ Plus tôt ») : reste à appliquer la migration `0004` (`npm run db:migrate`) et relancer `npm run db:seed-agenda` pour la fiche de démo.
 
 ### Points techniques à régler plus tard
 - **Étape 4 — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
 - **Étape 3 — réglages posés à l'étape 2, à rendre modifiables sur l'écran barber** : écart entre les créneaux (`barbers.slot_step_minutes`, 30 par défaut), délai minimum avant un RDV (`barbers.min_booking_notice_minutes`, 60 par défaut), adresse du salon (`salons.address`, affichée dans « C'est calé ✅ »). Les noms de prestation de plus de 24 caractères sont coupés dans les listes WhatsApp : limiter la saisie.
+- **Étape 3 — fiche du salon modifiable** (champs de `salons`, tous optionnels) : adresse (150 caractères max), accès (120), moyens de paiement (120), tarifs affichés (300), âge minimum enfant (1 à 17 ans), règle en cas de retard (200), lien d'avis Google (`https://…`, 300), interrupteur du PS avis (`review_ps_enabled`). Les longueurs sont plafonnées en base pour que la fiche tienne dans un message court. **Mode loueur** : ses clients ne voient que l'adresse et l'accès du salon ; prévoir sa propre fiche (tarifs, paiement, âge, retard), réglée par lui seul (§5).
+- **Étape 3 ou 4 — RDV honorés** : rien n'augmente encore `clients.honored_count` (ni `no_show_count`). Il faudra marquer les RDV honorés et les lapins (écran barber, ou automatiquement après l'heure sauf lapin signalé). D'ici là, le PS avis Google n'apparaît pour aucun client, et la règle des habitués fiables (§4.3) ne peut pas s'appliquer.
 - **Étape 3 — bloquer un créneau** : les blocages (`time_blocks`) ne font pas partie de la contrainte anti double réservation. Au moment de bloquer, vérifier qu'aucun RDV n'existe sur la plage (et proposer de prévenir les clients concernés).
 - **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
 - **Étape 5 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 5 devra trier.
+- **Étape 5 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur, mêmes limites que la fiche (adresse et accès seulement).
 - **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. Préférer des notifications sur l'écran barber (page web + notifications du navigateur) et garder WhatsApp en secours. **À trancher à l'étape 3.**
 
 ---
@@ -202,3 +206,20 @@ L'étape 2 a été menée en parallèle, **uniquement en mode simulation** (`WHA
 - Quand tu n'es pas sûr d'un comportement de l'API Meta, **va lire la documentation officielle** au lieu de supposer.
 - Les textes envoyés aux clients sont centralisés dans un seul fichier (`src/messages/fr.ts`) pour être relus et modifiés facilement.
 - Explique tes choix simplement : le porteur du projet n'est pas développeur à plein temps.
+
+---
+
+## 11. Checklist d'installation d'un salon
+
+À dérouler avec le gérant (mode salon) ou avec chaque barber (mode loueur), avant de brancher le bot.
+
+1. **Numéro WhatsApp de chaque barber** : numéro pro en coexistence ou SIM dédiée, branché sur son barber (`npm run db:seed` en attendant l'écran barber).
+2. **Plages horaires par jour, pauses incluses** : une plage par morceau de journée (ex. mardi 10h-13h et 14h-19h). **Vendredi : prévoir la pause de la prière** (ex. 10h-12h30 et 14h-19h). Aucun créneau n'est proposé pendant une pause, et une prestation qui déborderait dessus n'est pas proposée (testé). Noter aussi les jours off et les congés déjà prévus.
+3. **Prestations** : nom court (24 caractères visibles dans les listes WhatsApp), durée, prix.
+4. **Fiche du salon** (ligne « ℹ️ Infos du salon » du 1er menu) : adresse et accès (métro, étage, code), moyens de paiement, tarifs affichés, âge minimum pour un enfant, règle en cas de retard. Tout est optionnel ; seuls les champs remplis s'affichent. En mode loueur, tarifs, paiement, âge et retard sont ceux du loueur, pas ceux du salon.
+5. **Lien d'avis Google** du salon (lien « demander des avis » de sa fiche Google). Il sert au PS de « C'est calé » (voir §6) ; le PS peut être désactivé pour le salon.
+6. **Raccourci « rdv »** que le barber tape pour envoyer son lien WhatsApp (`https://wa.me/<numéro>`) avec une phrase courte :
+   - dans les **réponses enregistrées d'Instagram** ;
+   - dans les **réponses rapides de WhatsApp Business** (numéro perso ou ancien numéro pro du barber).
+   C'est le barber qui envoie, à la main : aucune automatisation sur Instagram (§8).
+7. **Lien WhatsApp dans les profils Snap et Insta** du salon et de chaque barber.
