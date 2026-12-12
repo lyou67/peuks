@@ -13,7 +13,8 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "db:seed-agenda": "tsx src/db/seed-agenda.ts",
-    "simulate": "tsx scripts/simulate.ts"
+    "simulate": "tsx scripts/simulate.ts",
+    "meta:check": "tsx scripts/meta-check.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -32,6 +33,6 @@
   },
   "private": "true",
   "engines": {
-    "node": ">=24"
+    "node": "26.x"
   }
 }

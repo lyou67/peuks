@@ -4,7 +4,7 @@ Bot WhatsApp de prise de RDV pour barbershops. Le cahier des charges est dans [C
 
 ## Démarrer en local
 
-Il faut Node.js 24 ou plus récent.
+Il faut Node.js 26 (la même version que sur Railway, fixée dans `package.json`).
 
 ```powershell
 npm install
@@ -93,6 +93,7 @@ Le PS « Un avis Google aide beaucoup le salon → lien » n'apparaît pas encor
 | `npm run db:seed -- --phone-number-id … --display "…" --barber Karim --salon "…"` | Branche un numéro WhatsApp sur un barber |
 | `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"] [--avis "https://…"] [--sans-fiche]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) et la fiche du salon de démo |
 | `npm run simulate -- texte "…"` / `choix 2` | Envoie un faux webhook signé au serveur local |
+| `npm run meta:check -- --phone-number-id …` | Vérifie le token Meta du `.env` (lecture seule : aucun message envoyé, aucun accès à la base) |
 
 ## Les deux URL Supabase
 
@@ -102,6 +103,30 @@ Le PS « Un avis Google aide beaucoup le salon → lien » n'apparaît pas encor
 | `DATABASE_URL_MIGRATIONS` | Pooler, mode **session** | 5432 | `db:migrate`, `db:seed` et `db:seed-agenda` uniquement. |
 
 La connexion « directe » de Supabase passe uniquement en IPv6, et beaucoup de box et de serveurs ne l'atteignent pas. C'est pour ça qu'on passe par le pooler.
+
+## Déploiement sur Railway
+
+Le serveur tourne sur Railway, branché sur le dépôt GitHub privé `peuks` : **chaque `git push` sur `main` redéploie tout seul**. Railway installe les dépendances, lance `npm run build`, puis démarre le serveur. La version de Node est celle de `engines.node` dans `package.json`.
+
+Réglages du service, faits dans le tableau de bord Railway (pas de fichier de config dans le repo : ce format est abandonné par Railway au 1er janvier 2027) :
+
+| Réglage | Valeur | Pourquoi |
+|---|---|---|
+| Région | EU West (Amsterdam) | La plus proche de Supabase (Paris) |
+| Custom Start Command | `node dist/server.js` | Sans `npm` au milieu, le signal d'arrêt arrive directement au serveur, qui finit ses traitements avant de couper |
+| Healthcheck Path | `/health` | Railway ne bascule sur la nouvelle version que si elle répond |
+| Public Networking | domaine `….up.railway.app` | URL du webhook à mettre chez Meta : `https://<domaine>/webhook` |
+
+Variables (onglet **Variables**) :
+
+- les mêmes que dans `.env`, **sauf** `PORT` (Railway le fournit) et `DATABASE_URL_MIGRATIONS` (les migrations se lancent depuis le PC) ;
+- `NODE_ENV=production` ;
+- `WHATSAPP_DRY_RUN=true` tant qu'on reste en simulation ;
+- `RAILWAY_DEPLOYMENT_DRAINING_SECONDS=15` : temps laissé à l'ancienne version pour finir ses traitements lors d'un redéploiement.
+
+Les **migrations ne sont jamais lancées par Railway**. Quand une modification en demande une : `npm run db:migrate` depuis le PC, **avant** de pousser le code qui en a besoin.
+
+Logs : service > **Deployments** > **View logs**. En simulation, les réponses du bot s'y affichent (destinataire masqué).
 
 ## Organisation du code
 
