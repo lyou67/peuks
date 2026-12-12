@@ -44,6 +44,24 @@ describe('créneaux d’un jour', () => {
     ]);
   });
 
+  it('vendredi 10h-12h30 et 14h-19h (prière du vendredi) : rien entre 12h30 et 14h, et la coupe + barbe de 45 min jamais à 12h', () => {
+    const VENDREDI = '2026-12-18';
+    const plages: WorkingRange[] = [
+      { weekday: 5, startTime: '10:00:00', endTime: '12:30:00' },
+      { weekday: 5, startTime: '14:00:00', endTime: '19:00:00' },
+    ];
+    const pendantLaPause = (h: string) => h >= '12:30' && h < '14:00';
+
+    const coupe = heures(computeDaySlots(VENDREDI, rules({ workingHours: plages, durationMinutes: 30 })));
+    expect(coupe.filter(pendantLaPause)).toEqual([]);
+    expect(coupe.slice(0, 6)).toEqual(['10:00', '10:30', '11:00', '11:30', '12:00', '14:00']); // 12h-12h30 tient
+
+    const coupeBarbe = heures(computeDaySlots(VENDREDI, rules({ workingHours: plages, durationMinutes: 45 })));
+    expect(coupeBarbe.filter(pendantLaPause)).toEqual([]);
+    expect(coupeBarbe).not.toContain('12:00'); // 12h + 45 min = 12h45 : déborderait sur la pause
+    expect(coupeBarbe.slice(0, 5)).toEqual(['10:00', '10:30', '11:00', '11:30', '14:00']); // 11h30 → 12h15 : OK
+  });
+
   it('les instants sont bien en UTC (10h Paris l’hiver = 9h UTC)', () => {
     expect(computeDaySlots(MARDI, rules())[0]!.toISOString()).toBe('2026-12-15T09:00:00.000Z');
   });
