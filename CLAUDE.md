@@ -170,7 +170,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 |---|---|---|
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
-| 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (en simulation, 13/12/2026) |
+| 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
 | 4 | Rappel J-1, liste d'attente à 3, cascade des retards, retard client. Modèles soumis à Meta. | à faire |
 | 5 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 | 6 | Bilan du dimanche + suivi du coût Meta par RDV. | à faire |
@@ -179,14 +179,14 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 **Étape 1 terminée le 13/12/2026** : bot déployé sur Railway, `WHATSAPP_DRY_RUN=false`, vrai message reçu et vraie réponse reçue sur un téléphone (numéro de test Meta). L'étape 2 a été faite en parallèle, en simulation ; il reste à la rejouer avec un vrai téléphone (voir « Ce qui reste », point 2).
 
-### Étape 3 : ce qui est fait (13/12/2026, en simulation)
+### Étape 3 : ce qui est fait (13/12/2026, en ligne)
 - Accès par **lien secret personnel** (`/b/<code>`, empreinte SHA-256 en base, session signée 30 jours). Couper un lien ferme aussitôt ses sessions. Le gérant coupe / recrée les liens de ses salariés et le sien ; ceux d'un loueur seulement par `npm run access:link`.
 - **Permissions** (`src/web/permissions.ts`, testées) : le gérant ne voit d'un loueur que l'occupation du fauteuil ; un salarié gère sa journée mais pas ses horaires ni ses prix ; un loueur règle tout chez lui, fiche comprise (colonnes de `barbers`, utilisées par le bot).
 - Planning du jour, **retards** (cascade, trou qui absorbe, seuil > 10 min, jamais « viens plus tôt » imposé), **imprévu** (plage fermée tout de suite, RDV annulé seulement quand le barber coche « prévenu »), bloquer (refusé s'il y a un RDV), venu / lapin (compteurs `honored_count` / `no_show_count`).
 - Pas d'envoi WhatsApp depuis l'écran : bouton « Ouvrir WhatsApp » (lien `wa.me`, message pré-rempli de `fr.ts`) + case « prévenu ».
 - **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4.
 - Migration `0005_ecran_barber` **appliquée sur Supabase le 13/12/2026** (table `access_links` avec RLS, colonnes vérifiées). 183 tests (`npm test`).
-- **Reste** : ajouter `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, créer le lien du gérant, essayer l'écran sur un vrai téléphone.
+- **En ligne et testé sur un vrai téléphone le 13/12/2026** : `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, lien du gérant de « Salon de test » créé (`npm run access:link -- --gerant`).
 
 **Prochaine étape : l'étape 4.**
 
