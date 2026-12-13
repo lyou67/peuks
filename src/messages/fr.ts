@@ -169,6 +169,8 @@ export const fr = {
   jourPlein: 'Plus de place ce jour-là 😕',
   relanceBoutons: "Pour l'instant je marche seulement avec les boutons 🙂",
   plusAJour: "Ce message n'est plus à jour 🙂",
+  /** « Non, je garde » cliqué après « Oui, j'annule » (on ne peut pas griser un bouton déjà envoyé). */
+  tropTardAnnule: "Trop tard, ton RDV est déjà annulé 🙂\nTu veux en reprendre un ?",
 
   /** Plafond de messages du bot atteint pour ce RDV : on passe la main au barber. */
   plafond: (barber: string) => `Je te laisse voir directement avec ${barber} 🙂`,

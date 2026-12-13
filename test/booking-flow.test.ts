@@ -622,6 +622,46 @@ describe('annuler', () => {
     expect((await allAppointments())[0]!.status).toBe('confirme');
   });
 
+  it('« Non, je garde » cliqué APRÈS « Oui, j’annule » : « Trop tard », et on repropose de réserver', async () => {
+    const sami = client('33600000001');
+    await reserver(sami);
+    await sami.texte('Salut');
+    await sami.choix('Annuler mon RDV');
+    const confirmation = sami.last();
+    await sami.choix("Oui, j'annule", confirmation);
+
+    // Le bouton est toujours cliquable dans WhatsApp (impossible de le griser).
+    await sami.choix('Non, je garde', confirmation);
+    expect(sami.body()).toBe("Trop tard, ton RDV est déjà annulé 🙂\nTu veux en reprendre un ?\nChoisis ta prestation 👇");
+    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
+    expect((await allAppointments())[0]!.status).toBe('annule');
+
+    // Et on peut directement reprendre un RDV depuis cette liste.
+    await sami.choix('Coupe');
+    expect(sami.body()).toBe('Coupe : choisis ton jour 👇');
+  });
+
+  it('ancien bouton « Non, je garde » (sans code) hors confirmation : « plus à jour » + menu', async () => {
+    const sami = client('33600000001');
+    await reserver(sami);
+    await post(buttonWebhook({ from: '33600000001', id: 'annul_non', title: 'Non, je garde', wamid: `wamid.IN.${++seq}` }));
+    expect(sami.body()).toBe(
+      "Ce message n'est plus à jour 🙂\nSalut ! Ici le WhatsApp de Karim ✂️\n📅 Tu as déjà un RDV mardi 15 déc. à 14h.\nTu veux faire quoi ?",
+    );
+    expect((await allAppointments())[0]!.status).toBe('confirme');
+  });
+
+  it('ancien bouton « Non, je garde » (sans code) pendant la confirmation : RDV gardé, aucun message', async () => {
+    const sami = client('33600000001');
+    await reserver(sami);
+    await sami.texte('Salut');
+    await sami.choix('Annuler mon RDV');
+    const n = meta.sent.length;
+    await post(buttonWebhook({ from: '33600000001', id: 'annul_non', title: 'Non, je garde', wamid: `wamid.IN.${++seq}` }));
+    expect(meta.sent.length).toBe(n);
+    expect((await allAppointments())[0]!.status).toBe('confirme');
+  });
+
   it('double clic sur « Oui, j’annule » : une seule annulation, un seul message', async () => {
     const sami = client('33600000001');
     await reserver(sami);

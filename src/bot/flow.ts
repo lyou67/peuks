@@ -65,6 +65,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const P = {
   relance: { tag: 'relance', text: fr.relanceBoutons },
   plusAJour: { tag: 'plus_a_jour', text: fr.plusAJour },
+  tropTard: { tag: 'trop_tard_annule', text: fr.tropTardAnnule },
   creneauPris: { tag: 'creneau_pris', text: fr.creneauPris },
   jourPlein: { tag: 'jour_plein', text: fr.jourPlein },
   aucunRdv: { tag: 'aucun_rdv', text: fr.aucunRdv },
@@ -293,7 +294,8 @@ class BookingFlow {
     if (id === I.annuler) return this.startManage('annuler');
     if (id === I.autrePrestation) return this.showServices(0);
     if (id === I.autreJour || id === I.changer) return this.showDays();
-    if (id === I.annulerNon) return this.keepAppointment();
+    if (id === I.annulerNonAncien) return this.keepAppointment(null);
+    if ((v = arg(I.annulerNon)) !== null) return this.keepAppointment(v);
     if (id === I.infos) return this.showWelcome(undefined, true);
     if ((v = arg(I.pagePrestations)) !== null) return this.showServices(Number(v) || 0);
     if ((v = arg(I.prestation)) !== null) return this.chooseService(v);
@@ -575,8 +577,18 @@ class BookingFlow {
     this.finishFlow(token);
   }
 
-  /** « Non, je garde » : rien ne change, et aucun message (pas d'accusé inutile). */
-  private keepAppointment(): void {
-    if (this.state.step === 'confirmation_annulation') this.go('aucune', { ...EMPTY_FLOW });
+  /**
+   * « Non, je garde ». Un bouton déjà envoyé ne peut pas être grisé : il reste cliquable.
+   * - Pendant la confirmation : rien ne change, et aucun message (pas d'accusé inutile).
+   * - Après « Oui, j'annule » sur ce même message : « Trop tard », et on repropose de réserver.
+   * - Vieux message sans rapport (ou ancien bouton sans code) : « plus à jour » + menu.
+   */
+  private async keepAppointment(token: string | null): Promise<void> {
+    if (this.state.step === 'confirmation_annulation' && (token === null || token === this.state.pendingToken)) {
+      this.go('aucune', { ...EMPTY_FLOW });
+      return;
+    }
+    if (token !== null && token === this.state.doneToken) return this.showServices(0, 'reserver', P.tropTard);
+    return this.showWelcome(P.plusAJour);
   }
 }

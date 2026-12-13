@@ -28,7 +28,10 @@ export const IDS = {
   changer: 'changer',
   rdv: 'rdv:',
   annulerOui: 'annul_oui:',
-  annulerNon: 'annul_non',
+  /** « Non, je garde » porte le même code que « Oui, j'annule » (pour savoir si c'est trop tard). */
+  annulerNon: 'annul_non:',
+  /** Ancien « Non, je garde », sans code (messages envoyés avant le 13/12/2026). */
+  annulerNonAncien: 'annul_non',
   infos: 'infos',
 } as const;
 
@@ -404,7 +407,7 @@ export function confirmCancelScreen(appt: UpcomingAppointment, token: string, pr
       body: body(prefix, fr.confirmerAnnulation(appt.startsAt, appt.serviceName)),
       buttons: [
         { id: `${IDS.annulerOui}${token}`, title: fr.ouiAnnuler },
-        { id: IDS.annulerNon, title: fr.nonGarder },
+        { id: `${IDS.annulerNon}${token}`, title: fr.nonGarder },
       ],
     },
   };
