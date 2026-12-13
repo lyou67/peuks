@@ -3,6 +3,8 @@
  * (protection contre l'injection de code via un prénom de client, un nom de prestation…),
  * sauf ce qui vient déjà d'un html`…`.
  */
+import { CLIENT_JS, CSS, THEME_BOOT } from './theme.js';
+
 export class Raw {
   constructor(readonly s: string) {}
   toString() {
@@ -31,28 +33,25 @@ export function html(strings: TemplateStringsArray, ...values: Value[]): Raw {
   return new Raw(out);
 }
 
-const CSS = `
-*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,-apple-system,sans-serif;background:#f4f4f5;color:#18181b}
-main{max-width:560px;margin:0 auto;padding:12px}h1{font-size:20px;margin:8px 0}h2{font-size:16px;margin:0 0 8px}
-.card{background:#fff;border-radius:12px;padding:12px;margin:10px 0;box-shadow:0 1px 2px #0001}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}.muted{color:#71717a;font-size:14px}
-button,.btn{font:inherit;border:0;border-radius:10px;padding:10px 12px;background:#18181b;color:#fff;text-decoration:none;display:inline-block;cursor:pointer}
-.btn.light,button.light{background:#e4e4e7;color:#18181b}.btn.green,button.green{background:#15803d}.btn.red,button.red{background:#b91c1c}
-.big{font-size:22px;font-weight:700}input,select{font:inherit;padding:8px;border:1px solid #d4d4d8;border-radius:8px;max-width:100%}
-input[type=text],input[type=url]{width:100%}label{display:block;margin:6px 0}form.inline{display:inline}
-.ok{background:#dcfce7}.err{background:#fee2e2}.badge{font-size:12px;padding:2px 6px;border-radius:6px;background:#e4e4e7}
-.appt{border-top:1px solid #e4e4e7;padding:8px 0}.appt:first-child{border-top:0}.late{color:#b45309;font-weight:600}
-nav a{margin-right:12px}
-`;
-
-export function page(title: string, body: Raw): string {
-  return `<!doctype html><html lang="fr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>${escapeHtml(title)}</title><style>${CSS}</style></head><body><main>${body.s}</main></body></html>`;
+export interface Header {
+  title: string;
+  left?: Raw | null;
+  right?: Raw | null;
 }
 
-/** Bouton qui envoie un petit formulaire POST (champs cachés). */
-export function postButton(action: string, label: string, fields: Record<string, string> = {}, cls = ''): Raw {
+export function page(title: string, body: Raw, header: Header = { title }): string {
+  return `<!doctype html><html lang="fr" data-theme="dark"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
+<meta name="referrer" content="same-origin">
+<title>${escapeHtml(title)}</title><script>${THEME_BOOT}</script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700&display=swap">
+<style>${CSS}</style></head><body>
+<header class="top">${header.left?.s ?? ''}<h1>${escapeHtml(header.title)}</h1>${header.right?.s ?? ''}<button type="button" id="theme" class="hbtn" aria-label="Thème clair ou sombre">☀️</button></header>
+<main>${body.s}</main><script>${CLIENT_JS}</script></body></html>`;
+}
+
+/** Bouton qui envoie un petit formulaire POST (champs cachés). `confirm` : question posée avant l'envoi. */
+export function postButton(action: string, label: string, fields: Record<string, string> = {}, cls = '', confirm?: string): Raw {
   const hidden = Object.entries(fields).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`);
-  return html`<form class="inline" method="post" action="${action}">${hidden}<button class="${cls}">${label}</button></form>`;
+  return html`<form class="inline" method="post" action="${action}" ${confirm ? html`data-confirm="${confirm}"` : null}>${hidden}<button class="${cls}">${label}</button></form>`;
 }

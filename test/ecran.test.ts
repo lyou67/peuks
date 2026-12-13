@@ -197,6 +197,18 @@ describe('planning du jour', () => {
   });
 });
 
+describe('vue semaine', () => {
+  it('affiche les RDV de la semaine (lundi → dimanche), pas ceux d’à côté', async () => {
+    await addAppt(karim.id, 16, 0, 'Nadir');
+    const cookie = await asBarber(karim.id);
+    // DAY est un samedi : sa semaine commence le lundi 14.
+    const week = (await get(`/ecran/barber/${karim.id}?jour=2026-12-14`, cookie)).body;
+    expect(week).toContain('Semaine du 14/12');
+    expect(week).toContain('Nadir');
+    expect((await get(`/ecran/barber/${karim.id}?jour=2026-12-21`, cookie)).body).not.toContain('Nadir');
+  });
+});
+
 describe('fiche du salon', () => {
   it('le gérant la modifie, un barber non', async () => {
     const cookie = await asBarber(karim.id);

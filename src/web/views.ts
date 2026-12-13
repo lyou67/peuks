@@ -6,7 +6,7 @@
 import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
 import type { Shift } from '../agenda/delays.js';
 import { formatRanges, SERVICE_NAME_MAX, SLOT_STEPS } from '../agenda/settings.js';
-import { parisParts } from '../agenda/time.js';
+import { addDays, parisParts } from '../agenda/time.js';
 import { fr, heure, jourLong, majuscule, prix } from '../messages/fr.js';
 import { html, page, postButton } from './html.js';
 
@@ -30,7 +30,15 @@ export const OK_MESSAGES: Record<string, string> = {
   lien_coupe: 'Lien coupé : il ne marche plus.',
 };
 
-const flashBox = (f: Flash | null) => (f ? html`<div class="card ${f.kind}">${f.text}</div>` : null);
+const flashBox = (f: Flash | null) =>
+  !f ? null : f.kind === 'ok' ? html`<div class="toast" role="status">✓ Enregistré</div>` : html`<div class="banner err" role="alert">${f.text}</div>`;
+
+const pill = (href: string, label: string, aria = label) => html`<a class="hbtn" href="${href}" aria-label="${aria}">${label}</a>`;
+
+const tabs = (name: string, list: [string, string][], force?: string) =>
+  html`<div class="seg" role="tablist" data-tabs="${name}" ${force ? html`data-force="${force}"` : null}>${list.map(
+    ([id, label]) => html`<button type="button" role="tab" data-tab="${id}">${label}</button>`,
+  )}</div>`;
 
 const waLink = (waId: string | null, text: string) =>
   waId ? html`<a class="btn green" target="_blank" rel="noopener" href="${`https://wa.me/${waId}?text=${encodeURIComponent(text)}`}">Ouvrir WhatsApp</a>` : html`<span class="muted">numéro inconnu</span>`;
@@ -40,18 +48,9 @@ const hhmm = (d: Date) => {
   return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  confirme: '',
-  non_confirme: 'non confirmé',
-  honore: 'venu ✓',
-  lapin: 'lapin',
-  annule: 'annulé',
-};
-
 const BLOCK_LABEL = { bloque: 'Bloqué', jour_off: 'Jour off', imprevu: 'Imprévu' } as const;
 
-export const errorPage = (title: string, text: string) =>
-  page(title, html`<h1>${title}</h1><div class="card">${text}</div>`);
+export const errorPage = (title: string, text: string) => page(title, html`<div class="card">${text}</div>`);
 
 // ---------------------------------------------------------------------------
 // Planning du jour
@@ -74,6 +73,109 @@ export interface PlanningView {
   blocks: PlanningBlock[];
   defaults: { imprevuStart: string; imprevuEnd: string };
   flash: Flash | null;
+  week: WeekView;
+}
+
+export interface WeekView {
+  today: string;
+  nowMinutes: number;
+  days: { day: string; hours: { startTime: string; endTime: string }[]; appts: PlanningAppt[]; blocks: PlanningBlock[] }[];
+}
+
+/** Minutes depuis minuit (heure de Paris) de cet instant, bornées à la journée `day`. */
+const minutesIn = (d: Date, day: string) => {
+  const date = parisDateOf(d);
+  if (date < day) return 0;
+  if (date > day) return 1440;
+  const p = parisParts(d);
+  return p.hour * 60 + p.minute;
+};
+const clockMinutes = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const clockLabel = (m: number) => `${Math.floor(m / 60)}h${m % 60 === 0 ? '' : String(m % 60).padStart(2, '0')}`;
+const shortDay = (day: string) => `${Number(day.slice(8))}/${day.slice(5, 7)}`;
+/** Pixels par minute dans la grille de la semaine (30 min = 48 px). */
+const PX = 1.6;
+
+function weekPanel(base: string, w: WeekView) {
+  const monday = w.days[0]!.day;
+  const shown = (d: WeekView['days'][number]) => d.appts.filter((a) => a.status !== 'annule');
+  const spans = w.days.flatMap((d) => [
+    ...d.hours.map((h): [number, number] => [clockMinutes(h.startTime), clockMinutes(h.endTime)]),
+    ...shown(d).map((a): [number, number] => [minutesIn(a.startsAt, d.day), minutesIn(a.endsAt, d.day)]),
+  ]);
+  const min = Math.floor((spans.length ? Math.min(...spans.map((x) => x[0])) : 540) / 60) * 60;
+  const max = Math.ceil((spans.length ? Math.max(...spans.map((x) => x[1])) : 1140) / 60) * 60;
+  const box = (from: number, to: number) => {
+    const a = Math.max(from, min);
+    const b = Math.min(to, max);
+    return b > a ? `top:${(a - min) * PX}px;height:${(b - a) * PX}px` : null;
+  };
+  const height = `height:${(max - min) * PX}px`;
+  const hourMarks = Array.from({ length: (max - min) / 60 }, (_, i) => min + i * 60);
+  const href = (day: string) => `${base}?jour=${day}`;
+
+  return html`<div class="datebar"><a class="btn light" href="${href(addDays(monday, -7))}" aria-label="Semaine précédente">◂</a>
+    <div class="mid"><b class="ub">Semaine du ${shortDay(monday)}</b></div>
+    <a class="btn light" href="${href(addDays(monday, 7))}" aria-label="Semaine suivante">▸</a></div>
+    ${w.days.some((d) => d.day === w.today) ? null : html`<p><a class="btn light full" href="${base}">Cette semaine</a></p>`}
+    <div class="week"><div class="wgrid"><div class="wh wc"></div>
+      ${w.days.map(
+        (d, i) => html`<a class="wh ${d.day === w.today ? 'today' : ''}" href="${href(d.day)}" data-goto="jour">${WEEKDAYS[i]!.slice(0, 3)}<span>${shortDay(d.day)}</span></a>`,
+      )}
+      <div class="wt" style="${height}">${hourMarks.map((m) => html`<span style="top:${(m - min) * PX}px">${clockLabel(m)}</span>`)}</div>
+      ${w.days.map(
+        (d) => html`<div class="wd ${d.day === w.today ? 'today' : ''}" style="${height}">
+          ${d.hours.map((h) => {
+            const st = box(clockMinutes(h.startTime), clockMinutes(h.endTime));
+            return st ? html`<div class="open" style="${st}"></div>` : null;
+          })}
+          ${d.blocks.map((b) => {
+            const st = box(minutesIn(b.startsAt, d.day), minutesIn(b.endsAt, d.day));
+            return st
+              ? html`<a class="ev block" style="${st}" href="${href(d.day)}" data-goto="jour"><span><b>${BLOCK_LABEL[b.kind]}</b></span>${b.kind === 'jour_off' ? null : html`<span>${heure(b.startsAt)}–${heure(b.endsAt)}</span>`}</a>`
+              : null;
+          })}
+          ${shown(d).map((a) => {
+            const st = box(minutesIn(a.startsAt, d.day), minutesIn(a.endsAt, d.day));
+            const cls = a.status === 'non_confirme' ? 'warn' : a.status === 'lapin' ? 'block' : '';
+            return st
+              ? html`<a class="ev ${cls}" style="${st}" href="${href(d.day)}" data-goto="jour"><span><b>${heure(a.startsAt)}</b> ${a.clientFirstName ?? 'Client'}</span><span>${a.serviceName ?? ''}</span></a>`
+              : null;
+          })}
+          ${d.day === w.today && w.nowMinutes >= min && w.nowMinutes <= max ? html`<div class="now" style="top:${(w.nowMinutes - min) * PX}px"></div>` : null}
+        </div>`,
+      )}
+    </div></div>`;
+}
+
+/** Trous d'au moins 15 min dans les horaires du jour (ni RDV ni blocage). */
+function freeGaps(v: PlanningView): { from: number; to: number }[] {
+  const busy = [...v.appts.map((x) => x.appt), ...v.blocks]
+    .map((x): [number, number] => [minutesIn(x.startsAt, v.day), minutesIn(x.endsAt, v.day)])
+    .sort((a, b) => a[0] - b[0]);
+  return v.hours.flatMap((h) => {
+    const out: { from: number; to: number }[] = [];
+    let at = clockMinutes(h.startTime);
+    const end = clockMinutes(h.endTime);
+    for (const [s, e] of busy) {
+      if (e <= at || s >= end) continue;
+      if (s - at >= 15) out.push({ from: at, to: s });
+      at = Math.max(at, e);
+    }
+    if (end - at >= 15) out.push({ from: at, to: end });
+    return out;
+  });
+}
+
+function statusPill(status: string) {
+  const [cls, label] =
+    status === 'confirme' ? ['ok', 'confirmé']
+    : status === 'non_confirme' ? ['warn', 'non confirmé']
+    : status === 'honore' ? ['ok', 'venu ✓']
+    : status === 'lapin' ? ['bad', 'lapin']
+    : status === 'annule' ? ['bad', 'annulé']
+    : ['', 'en attente'];
+  return html`<span class="badge ${cls!}">${label!}</span>`;
 }
 
 export function planningPage(v: PlanningView): string {
@@ -82,98 +184,123 @@ export function planningPage(v: PlanningView): string {
   const name = (a: PlanningAppt) => a.clientFirstName ?? 'Client';
 
   const delayCard = v.delay
-    ? html`<div class="card"><div class="row"><div class="grow"><h2>Retard</h2>
-        <div class="big ${v.delay.currentMinutes > 0 ? 'late' : ''}">${v.delay.currentMinutes > 0 ? `${v.delay.currentMinutes} min` : "À l'heure"}</div>
+    ? html`<div class="card ${v.delay.currentMinutes > 0 ? 'warn' : ''}"><h2>Retard</h2>
+        <div class="delay ub ${v.delay.currentMinutes > 0 ? 'late' : ''}">${v.delay.currentMinutes > 0 ? `${v.delay.currentMinutes} min` : "À l'heure"}</div>
         ${v.delay.declaredMinutes > 0 && v.delay.currentMinutes === 0 ? html`<div class="muted">Les ${v.delay.declaredMinutes} min déclarées ont été absorbées par un trou du planning.</div>` : null}
-        </div></div>
-        <div class="row" style="margin-top:8px">
-          ${postButton(`${base}/retard`, '+10', { kind: 'plus_10' })}
-          ${postButton(`${base}/retard`, '+20', { kind: 'plus_20' })}
+        <div class="delaybtns">
+          ${postButton(`${base}/retard`, '+10', { kind: 'plus_10' }, 'amber')}
+          ${postButton(`${base}/retard`, '+20', { kind: 'plus_20' }, 'amber')}
           ${postButton(`${base}/retard`, '−10', { kind: 'moins_10' }, 'light')}
-          ${postButton(`${base}/retard`, "À l'heure", { kind: 'a_l_heure' }, 'light')}
+          ${postButton(`${base}/retard`, "À l'heure", { kind: 'a_l_heure' }, 'light text')}
         </div></div>`
     : null;
 
   const noticeCard =
     v.delayNotices.length + v.earlier.length > 0
-      ? html`<div class="card"><h2>À prévenir (retard de plus de 10 min)</h2>
+      ? html`<div class="card warn"><h2>À prévenir (retard de plus de 10 min)</h2>
         <p class="muted">Pour l'instant, c'est toi qui préviens : ouvre WhatsApp (le message est prêt), envoie, puis coche « Prévenu ».</p>
         ${v.delayNotices.map(
-          ({ appt, shift }) => html`<div class="appt"><div><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></div>
+          ({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p>
             <div class="row">${waLink(appt.clientWaId, fr.barberEcrit.retard(appt.clientFirstName, appt.startsAt, shift.newStartsAt))}
             ${postButton(`${base}/retard/prevenu`, '✓ Prévenu', q({ rdv: appt.id }), 'light')}</div></div>`,
         )}
         ${v.earlier.map(
-          ({ appt, at }) => html`<div class="appt"><div><b>${name(appt)}</b> peut venir à ${heure(at)} <span class="muted">(prévenu +${appt.notifiedShiftMinutes} min, pas d'obligation)</span></div>
+          ({ appt, at }) => html`<div class="item"><p><b>${name(appt)}</b> peut venir à ${heure(at)} <span class="muted">(prévenu +${appt.notifiedShiftMinutes} min, pas d'obligation)</span></p>
             <div class="row">${waLink(appt.clientWaId, fr.barberEcrit.plusTot(appt.clientFirstName, at))}</div></div>`,
         )}</div>`
       : null;
 
+  const imprevuList = v.imprevu.map(
+    (a) => html`<div class="item"><p><b>${name(a)}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p>
+      ${
+        a.imprevuNotifiedAt
+          ? html`<div class="muted">✓ prévenu, RDV annulé</div>`
+          : html`<div class="row">${waLink(a.clientWaId, fr.barberEcrit.imprevu(a.clientFirstName, a.startsAt, v.isToday))}
+            ${postButton(`${base}/imprevu/prevenu`, '✓ Prévenu (annule le RDV)', q({ rdv: a.id }), 'red')}</div>`
+      }</div>`,
+  );
   const imprevuCard =
-    v.imprevu.length > 0
-      ? html`<div class="card"><h2>Imprévu : clients à prévenir</h2>
-        <p class="muted">Le RDV reste valable tant que tu n'as pas coché « Prévenu ». Cocher annule le RDV.</p>
-        ${v.imprevu.map(
-          (a) => html`<div class="appt"><div><b>${name(a)}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</div>
-            ${
-              a.imprevuNotifiedAt
-                ? html`<div class="muted">✓ prévenu, RDV annulé</div>`
-                : html`<div class="row">${waLink(a.clientWaId, fr.barberEcrit.imprevu(a.clientFirstName, a.startsAt, v.isToday))}
-                  ${postButton(`${base}/imprevu/prevenu`, '✓ Prévenu (annule le RDV)', q({ rdv: a.id }), 'red')}</div>`
-            }</div>`,
-        )}</div>`
-      : null;
+    v.imprevu.length === 0
+      ? null
+      : v.imprevu.some((a) => !a.imprevuNotifiedAt)
+        ? html`<div class="card warn"><h2>⚡ Imprévu : clients à prévenir</h2>
+          <p class="muted">Le RDV reste valable tant que tu n'as pas coché « Prévenu ». Cocher annule le RDV.</p>${imprevuList}</div>`
+        : html`<details class="card"><summary class="muted">✓ Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
 
-  const apptList = html`<div class="card"><h2>RDV</h2>
-    ${v.appts.length === 0 ? html`<div class="muted">Aucun RDV.</div>` : null}
-    ${v.appts.map(({ appt, shift, canMark }) => {
-      const shifted = shift && shift.shiftMinutes > 0;
-      return html`<div class="appt"><div class="row"><div class="grow">
-        <b>${heure(appt.startsAt)}</b>${shifted ? html` → <span class="late">${heure(shift.newStartsAt)}</span>` : null}
-        · ${name(appt)}${appt.serviceName ? ` · ${appt.serviceName}` : ''} <span class="muted">${prix(appt.priceCents)}</span>
-        ${STATUS_LABEL[appt.status] ? html` <span class="badge">${STATUS_LABEL[appt.status]}</span>` : null}</div></div>
-        ${
-          canMark
-            ? html`<div class="row" style="margin-top:4px">
-              ${postButton(`${base}/presence`, 'Venu', q({ rdv: appt.id, resultat: 'honore' }), appt.status === 'honore' ? 'green' : 'light')}
-              ${postButton(`${base}/presence`, 'Lapin', q({ rdv: appt.id, resultat: 'lapin' }), appt.status === 'lapin' ? 'red' : 'light')}</div>`
-            : null
-        }</div>`;
-    })}</div>`;
+  const apptCard = ({ appt, shift, canMark }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
+      <div class="when">${
+        shift && shift.shiftMinutes > 0 ? html`<s>${heure(appt.startsAt)}</s><small>${heure(shift.newStartsAt)}</small>` : heure(appt.startsAt)
+      }</div>
+      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${appt.serviceName} · ` : ''}${prix(appt.priceCents)}</div>${statusPill(appt.status)}</div></div>
+      ${
+        canMark
+          ? html`<div class="row" style="margin-top:12px">
+            ${postButton(`${base}/presence`, 'Venu', q({ rdv: appt.id, resultat: 'honore' }), appt.status === 'honore' ? 'green' : 'light')}
+            ${postButton(`${base}/presence`, 'Lapin', q({ rdv: appt.id, resultat: 'lapin' }), appt.status === 'lapin' ? 'red' : 'light')}</div>`
+          : null
+      }</div>`;
 
-  const blocksCard = html`<div class="card"><h2>Bloquer</h2>
-    ${v.blocks.map(
-      (b) => html`<div class="appt row"><div class="grow">${BLOCK_LABEL[b.kind]} · ${b.kind === 'jour_off' ? 'toute la journée' : `${heure(b.startsAt)} – ${heure(b.endsAt)}`}${b.reason ? html` <span class="muted">(${b.reason})</span>` : null}</div>
-        ${postButton(`${base}/debloquer`, 'Supprimer', q({ bloc: b.id }), 'light')}</div>`,
-    )}
-    <form method="post" action="${`${base}/bloquer`}">
-      <input type="hidden" name="jour" value="${v.day}">
-      <div class="row"><label>De <input type="time" name="debut" step="300"></label><label>à <input type="time" name="fin" step="300"></label></div>
-      <label><input type="checkbox" name="journee"> Toute la journée (jour off)</label>
-      <input type="text" name="raison" maxlength="100" placeholder="Raison (facultatif, pour toi)">
-      <div style="margin-top:8px"><button>Bloquer</button></div>
-      <p class="muted">Impossible s'il y a déjà un RDV : utilise alors « Imprévu ».</p>
-    </form></div>`;
+  const timeline = [
+    ...v.appts.map((x) => ({ at: minutesIn(x.appt.startsAt, v.day), node: apptCard(x) })),
+    ...freeGaps(v).map((g) => ({ at: g.from, node: html`<div class="gap">Libre ${clockLabel(g.from)} – ${clockLabel(g.to)}</div>` })),
+  ].sort((a, b) => a.at - b.at);
 
-  const imprevuForm = html`<div class="card"><h2>Imprévu</h2>
-    <form method="post" action="${`${base}/imprevu`}">
-      <input type="hidden" name="jour" value="${v.day}">
-      <div class="row"><label>De <input type="time" name="debut" step="300" value="${v.defaults.imprevuStart}" required></label>
-      <label>à <input type="time" name="fin" step="300" value="${v.defaults.imprevuEnd}" required></label></div>
-      <p class="muted">Plus personne ne pourra réserver sur cette plage. Les clients déjà pris s'affichent pour que tu les préviennes.</p>
-      <button class="red">Déclarer un imprévu</button>
-    </form></div>`;
+  const apptList =
+    v.appts.length === 0
+      ? html`<div class="card muted" style="text-align:center">✂️ Aucun RDV ce jour-là.</div>`
+      : timeline.map((t) => t.node);
+
+  const blocksBanner = v.blocks.map(
+    (b) => html`<div class="banner row"><div class="grow">⛔ ${BLOCK_LABEL[b.kind]} · ${b.kind === 'jour_off' ? 'toute la journée' : `${heure(b.startsAt)} – ${heure(b.endsAt)}`}${b.reason ? html` <span class="muted">(${b.reason})</span>` : null}</div>
+      ${postButton(`${base}/debloquer`, 'Supprimer', q({ bloc: b.id }), 'light')}</div>`,
+  );
+
+  const timeFields = (start: string, end: string, required: boolean) =>
+    html`<div class="times">${[
+      { name: 'debut', label: 'De', value: start },
+      { name: 'fin', label: 'à', value: end },
+    ].map(
+      (f) => html`<label class="tf">${f.label}<span class="tfw"><input type="time" name="${f.name}" step="300" value="${f.value}" ${required ? html`required` : null}></span></label>`,
+    )}</div>`;
+
+  const panels = html`<div class="actions">
+      <button type="button" class="light" data-open="p-bloquer" aria-expanded="false">+ Bloquer un créneau</button>
+      <button type="button" class="light" data-open="p-imprevu" aria-expanded="false">⚡ Déclarer un imprévu</button></div>
+    <div class="card" id="p-bloquer" hidden><h2>Bloquer</h2>
+      <form method="post" action="${`${base}/bloquer`}" class="stack">
+        <input type="hidden" name="jour" value="${v.day}">
+        ${timeFields('', '', false)}
+        <label class="sw"><input type="checkbox" name="journee"> Toute la journée (jour off)</label>
+        <label>Raison (facultatif, pour toi)<input type="text" name="raison" maxlength="100" placeholder="Ex. rendez-vous perso"></label>
+        <button class="full">Bloquer</button>
+        <div class="muted">Impossible s'il y a déjà un RDV : utilise alors « Imprévu ».</div>
+      </form></div>
+    <div class="card" id="p-imprevu" hidden><h2>Imprévu</h2>
+      <form method="post" action="${`${base}/imprevu`}" class="stack">
+        <input type="hidden" name="jour" value="${v.day}">
+        ${timeFields(v.defaults.imprevuStart, v.defaults.imprevuEnd, true)}
+        <div class="muted">Plus personne ne pourra réserver sur cette plage. Les clients déjà pris s'affichent pour que tu les préviennes.</div>
+        <button class="red full">Déclarer un imprévu</button>
+      </form></div>`;
+
+  const dayPanel = html`<div class="datebar"><a class="btn light" href="${`${base}?jour=${v.prevDay}`}" aria-label="Jour précédent">◂</a>
+      <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
+      <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">▸</a></div>
+    ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
+    ${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${panels}`;
 
   return page(
     `${v.barber.firstName} · planning`,
-    html`<nav class="row">${v.viewerIsManager ? html`<a href="/ecran">← Salon</a>` : null}<a href="${`${base}/reglages`}">Réglages</a>
-      ${v.viewerIsManager ? null : postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'light')}</nav>
-    <h1>${v.barber.firstName} · ${majuscule(jourLong(v.day))}</h1>
-    <div class="row"><a class="btn light" href="${`${base}?jour=${v.prevDay}`}">◂</a>
-      ${v.isToday ? null : html`<a class="btn light" href="${base}">Aujourd'hui</a>`}
-      <a class="btn light" href="${`${base}?jour=${v.nextDay}`}">▸</a>
-      <span class="muted">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
-    ${flashBox(v.flash)}${delayCard}${noticeCard}${imprevuCard}${apptList}${blocksCard}${imprevuForm}`,
+    html`${tabs('planning', [['jour', 'Jour'], ['semaine', 'Semaine']], v.flash ? 'jour' : undefined)}
+    ${flashBox(v.flash)}
+    <div data-panel="jour">${dayPanel}</div>
+    <div data-panel="semaine" hidden>${weekPanel(base, v.week)}</div>
+    ${v.viewerIsManager ? null : html`<div class="full" style="margin-top:24px">${postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'outline-red', 'Te déconnecter de cet écran ?')}</div>`}`,
+    {
+      title: `Peuks · ${v.barber.firstName}`,
+      left: v.viewerIsManager ? pill('/ecran', '‹ Salon', 'Retour au salon') : null,
+      right: pill(`${base}/reglages`, '⚙ Réglages', 'Réglages'),
+    },
   );
 }
 
@@ -206,57 +333,78 @@ export function settingsPage(v: SettingsView): string {
   const dayValue = (wd: number) => v.hoursInput?.[wd] ?? formatRanges(v.hours.filter((h) => h.weekday === wd));
   const ro = !v.canEditSchedule;
 
-  const hoursCard = html`<div class="card"><h2>Horaires</h2>
-    <p class="muted">Une plage par morceau de journée, la coupure = la pause. Ex. <b>10h-13h, 14h-19h</b>. Vendredi : pense à la pause de la prière. Vide = fermé.</p>
+  const hoursCard = html`<p class="muted" style="margin-top:12px">La coupure = la pause. Vendredi : pense à la pause de la prière.</p>
     <form method="post" action="${`${base}/horaires`}">
-      ${WEEKDAYS.map((label, i) => html`<label>${label}<input type="text" name="${`j${i + 1}`}" value="${dayValue(i + 1)}" ${ro ? html`disabled` : null}></label>`)}
-      ${ro ? null : html`<button>Enregistrer les horaires</button>`}
-    </form></div>`;
-
-  const bookingCard = html`<div class="card"><h2>Créneaux proposés</h2>
-    <form method="post" action="${`${base}/reglages`}">
-      <label>Un créneau toutes les
-        <select name="ecart" ${ro ? html`disabled` : null}>${SLOT_STEPS.map((s) => html`<option value="${s}" ${s === v.barber.slotStepMinutes ? html`selected` : null}>${s} min</option>`)}</select></label>
-      <label>Pas de RDV dans les
-        <select name="delai" ${ro ? html`disabled` : null}>${[...new Set([...NOTICE_CHOICES, v.barber.minBookingNoticeMinutes])].sort((a, b) => a - b).map(
-          (s) => html`<option value="${s}" ${s === v.barber.minBookingNoticeMinutes ? html`selected` : null}>${s === 0 ? '0 min' : s % 60 === 0 ? `${s / 60} h` : `${s} min`}</option>`,
-        )}</select> qui viennent</label>
-      ${ro ? null : html`<button>Enregistrer</button>`}
-    </form></div>`;
-
-  const serviceForm = (s: SettingsView['services'][number] | null) => html`<form method="post" action="${`${base}/prestations`}" class="appt">
-      ${s ? html`<input type="hidden" name="id" value="${s.id}">` : null}
-      <input type="text" name="nom" maxlength="${SERVICE_NAME_MAX}" value="${s?.name ?? ''}" placeholder="Nom (ex. Coupe + barbe)" ${ro ? html`disabled` : null} required>
-      <div class="row"><label>Durée <input type="number" name="duree" min="5" max="480" step="5" value="${s?.durationMinutes ?? 30}" style="width:80px" ${ro ? html`disabled` : null}> min</label>
-      <label>Prix <input type="text" inputmode="decimal" name="prix" value="${s ? euros(s.priceCents) : ''}" style="width:80px" ${ro ? html`disabled` : null} required> €</label>
-      ${s ? html`<label><input type="checkbox" name="actif" ${s.active ? html`checked` : null} ${ro ? html`disabled` : null}> proposée</label>` : html`<input type="hidden" name="actif" value="on">`}</div>
-      ${ro ? null : html`<button class="${s ? 'light' : ''}">${s ? 'Enregistrer' : 'Ajouter'}</button>`}
+      ${WEEKDAYS.map(
+        (label, i) => html`<div class="card day"><div class="row"><h2 class="grow" style="margin:0">${label}</h2>
+          <span class="ui" hidden><label class="sw"><span class="state muted"></span><input type="checkbox" class="open-sw" aria-label="${`${label} ouvert`}" ${ro ? html`disabled` : null}></label></span></div>
+          <input type="text" name="${`j${i + 1}`}" value="${dayValue(i + 1)}" placeholder="Ex. 10h-13h, 14h-19h (vide = fermé)" aria-label="${label}" ${ro ? html`disabled` : null}>
+          <div class="ranges"></div><button type="button" class="light pause" hidden style="margin-bottom:12px">+ Pause</button></div>`,
+      )}
+      ${ro ? null : html`<button class="full">Enregistrer les horaires</button>`}
     </form>`;
 
-  const servicesCard = html`<div class="card"><h2>Prestations</h2>
-    <p class="muted">${SERVICE_NAME_MAX} caractères max (sinon WhatsApp coupe le nom).</p>
-    ${v.services.map((s) => serviceForm(s))}${ro ? null : serviceForm(null)}</div>`;
+  const delays = [...new Set([...NOTICE_CHOICES, v.barber.minBookingNoticeMinutes])].sort((a, b) => a - b);
+  const choice = (name: string, value: number, label: string, on: boolean) =>
+    html`<label><input type="radio" name="${name}" value="${value}" ${on ? html`checked` : null} ${ro ? html`disabled` : null}><span>${label}</span></label>`;
+  const bookingCard = html`<div class="card"><h2>Créneaux proposés</h2>
+    <form method="post" action="${`${base}/reglages`}" id="booking">
+      <div>Un créneau toutes les</div>
+      <div class="chips">${SLOT_STEPS.map((s) => choice('ecart', s, `${s} min`, s === v.barber.slotStepMinutes))}</div>
+      <div>Délai minimum avant un RDV</div>
+      <div class="chips">${delays.map((s) => choice('delai', s, s === 0 ? '0 min' : s % 60 === 0 ? `${s / 60} h` : `${s} min`, s === v.barber.minBookingNoticeMinutes))}</div>
+      <p class="banner" id="preview" aria-live="polite"></p>
+      ${ro ? null : html`<button class="full">Enregistrer</button>`}
+    </form></div>`;
+
+  const serviceForm = (s: SettingsView['services'][number] | null) => html`<form method="post" action="${`${base}/prestations`}" class="svcform stack" id="${`svc-${s?.id ?? 'new'}`}">
+      ${s ? html`<input type="hidden" name="id" value="${s.id}">` : html`<input type="hidden" name="actif" value="on">`}
+      <label>Nom <span class="count"></span><input type="text" name="nom" maxlength="${SERVICE_NAME_MAX}" value="${s?.name ?? ''}" placeholder="Ex. Coupe + barbe" ${ro ? html`disabled` : null} required></label>
+      <div><div class="chips">${[15, 20, 30, 45, 60].map((m) => html`<button type="button" class="chip" data-min="${m}" ${ro ? html`disabled` : null}>${m} min</button>`)}</div>
+      <label>Durée (min)<input type="number" inputmode="numeric" name="duree" min="5" max="480" step="5" value="${s?.durationMinutes ?? 30}" ${ro ? html`disabled` : null}></label></div>
+      <label>Prix<span class="euro"><input type="text" inputmode="decimal" name="prix" value="${s ? euros(s.priceCents) : ''}" ${ro ? html`disabled` : null} required> €</span></label>
+      ${ro ? null : html`<button class="full">${s ? 'Enregistrer' : 'Ajouter'}</button>`}
+    </form>`;
+
+  const servicesCard = html`
+    ${v.services.length > 0 && v.services.every((s) => !s.active) ? html`<div class="banner warn">⚠️ Toutes les prestations sont masquées : tes clients ne peuvent plus réserver.</div>` : null}
+    ${v.services.map(
+      (s) => html`<div class="card svc ${s.active ? '' : 'off'}"><details><summary>${s.name} · ${s.durationMinutes} min · ${euros(s.priceCents)} €</summary>${serviceForm(s)}</details>
+        <label class="sw"><input type="checkbox" name="actif" form="${`svc-${s.id}`}" aria-label="${`Proposer ${s.name}`}" ${s.active ? html`checked` : null} ${ro ? html`disabled` : null}></label></div>`,
+    )}
+    ${ro ? null : html`<details class="card"><summary><b>+ Nouvelle prestation</b></summary>${serviceForm(null)}</details>`}`;
 
   const renterCard = v.canEditRenterProfile
     ? html`<div class="card"><h2>Ta fiche (vue par tes clients)</h2>
       <p class="muted">L'adresse et l'accès viennent du salon. Le reste est à toi. Tout est facultatif.</p>
-      <form method="post" action="${`${base}/fiche`}">
-        <label>Moyens de paiement <input type="text" name="paiement" maxlength="120" value="${v.renter.paymentMethods ?? ''}"></label>
-        <label>Tarifs affichés <input type="text" name="tarifs" maxlength="300" value="${v.renter.displayedPrices ?? ''}"></label>
-        <label>Âge minimum enfant <input type="number" name="age" min="1" max="17" value="${v.renter.childMinAge ?? ''}" style="width:80px"> ans</label>
-        <label>Règle en cas de retard <input type="text" name="retard" maxlength="200" value="${v.renter.latePolicy ?? ''}"></label>
-        <button>Enregistrer ma fiche</button>
+      <form method="post" action="${`${base}/fiche`}" class="stack">
+        <label>Moyens de paiement<input type="text" id="paiement" name="paiement" maxlength="120" value="${v.renter.paymentMethods ?? ''}"></label>
+        ${payChips()}
+        <label>Tarifs affichés<input type="text" name="tarifs" maxlength="300" value="${v.renter.displayedPrices ?? ''}"></label>
+        <label>Âge minimum enfant (ans)<input type="number" inputmode="numeric" name="age" min="1" max="17" value="${v.renter.childMinAge ?? ''}"></label>
+        <label>Règle en cas de retard<input type="text" name="retard" maxlength="200" value="${v.renter.latePolicy ?? ''}"></label>
+        <button class="full">Enregistrer ma fiche</button>
       </form></div>`
     : null;
 
   return page(
     `${v.barber.firstName} · réglages`,
-    html`<nav class="row">${v.viewerIsManager ? html`<a href="/ecran">← Salon</a>` : null}<a href="${base}">← Planning</a></nav>
-      <h1>Réglages de ${v.barber.firstName}</h1>
-      ${ro ? html`<div class="card muted">Tes horaires, prestations et prix sont réglés par le gérant du salon.</div>` : null}
-      ${flashBox(v.flash)}${hoursCard}${bookingCard}${servicesCard}${renterCard}`,
+    html`${tabs('reglages', [['horaires', 'Horaires'], ['prestations', 'Prestations'], ['rdv', 'RDV']])}
+      ${ro ? html`<div class="banner muted">Tes horaires, prestations et prix sont réglés par le gérant du salon.</div>` : null}
+      ${flashBox(v.flash)}
+      <div data-panel="horaires">${hoursCard}</div>
+      <div data-panel="prestations" hidden>${servicesCard}</div>
+      <div data-panel="rdv" hidden>${bookingCard}${renterCard}</div>`,
+    {
+      title: `Réglages · ${v.barber.firstName}`,
+      left: pill(base, '‹ Planning', 'Retour au planning'),
+      right: v.viewerIsManager ? pill('/ecran', 'Salon') : null,
+    },
   );
 }
+
+const payChips = () =>
+  html`<div class="chips" style="margin:0">${['CB', 'Espèces', 'Apple Pay', 'Wero'].map((p) => html`<button type="button" class="chip" data-pay="${p}">${p}</button>`)}</div>`;
 
 // ---------------------------------------------------------------------------
 // Écran du gérant
@@ -293,40 +441,58 @@ const parisDateOf = (d: Date) => {
 export function salonPage(v: SalonView): string {
   const s = v.salon;
   const occ = (p: number | null) => (p === null ? 'pas d’horaires' : `${p} % sur 7 jours`);
+  const meter = (p: number | null) => html`<div class="meter"><i style="width:${p ?? 0}%"></i></div>`;
 
-  const team = html`<div class="card"><h2>Équipe</h2>
-    ${v.team.map((b) =>
-      b.status === 'loueur'
-        ? html`<div class="appt"><b>${b.firstName}</b> <span class="badge">loueur</span><div class="muted">Fauteuil occupé : ${occ(b.occupancyPercent)}. Son agenda, ses horaires et ses prix sont à lui.</div></div>`
-        : html`<div class="appt"><div class="row"><b class="grow">${b.firstName}</b>
-            <a class="btn light" href="${`/ecran/barber/${b.id}`}">Planning</a><a class="btn light" href="${`/ecran/barber/${b.id}/reglages`}">Réglages</a></div>
-            <div class="muted">Occupation : ${occ(b.occupancyPercent)} · Lien : ${b.link?.active ? lastUse(b.link.lastUsedAt) : 'aucun lien actif'}</div>
-            <div class="row" style="margin-top:4px">
-              ${b.link?.active ? postButton('/ecran/salon/liens', 'Couper son lien', { barber: b.id, action: 'couper' }, 'light') : null}
-              ${postButton('/ecran/salon/liens', b.link?.active ? 'Nouveau lien (coupe l’ancien)' : 'Créer son lien', { barber: b.id, action: 'nouveau' })}
-            </div></div>`,
-    )}</div>`;
+  const team = v.team.map((b) =>
+    b.status === 'loueur'
+      ? html`<div class="card"><div class="row"><span class="name grow">${b.firstName}</span><span class="badge">loueur</span></div>
+          <p class="muted" style="margin:8px 0 0">Fauteuil occupé : ${occ(b.occupancyPercent)}. Son agenda, ses horaires et ses prix sont à lui.</p>${meter(b.occupancyPercent)}</div>`
+      : html`<div class="card"><div class="row"><span class="name grow">${b.firstName}</span><span class="badge ${b.link?.active ? 'ok' : ''}">${b.link?.active ? 'lien actif' : 'aucun lien'}</span></div>
+          <div class="muted" style="margin-top:8px">Occupation : ${occ(b.occupancyPercent)}</div>${meter(b.occupancyPercent)}
+          <div class="actions"><a class="btn green" href="${`/ecran/barber/${b.id}`}">Planning</a><a class="btn light" href="${`/ecran/barber/${b.id}/reglages`}">Réglages</a></div>
+          <details><summary class="muted">${b.link?.active ? 'Gérer son lien' : 'Créer son lien'}</summary>
+            <p class="muted">${b.link?.active ? `Lien ${lastUse(b.link.lastUsedAt)}` : 'Aucun lien actif.'}</p>
+            <div class="stack full">
+              ${b.link?.active ? postButton('/ecran/salon/liens', 'Couper son lien', { barber: b.id, action: 'couper' }, 'outline-red', `Couper le lien de ${b.firstName} ?`) : null}
+              ${postButton(
+                '/ecran/salon/liens',
+                b.link?.active ? 'Nouveau lien (coupe l’ancien)' : 'Créer son lien',
+                { barber: b.id, action: 'nouveau' },
+                'accent',
+                b.link?.active ? `Remplacer le lien de ${b.firstName} ? L’ancien ne marchera plus.` : `Créer un lien pour ${b.firstName} ?`,
+              )}
+            </div></details></div>`,
+  );
 
+  const field = (label: string, name: string, max: number, value: string | null) =>
+    html`<label>${label}<input type="text" name="${name}" ${name === 'paiement' ? html`id="paiement"` : null} maxlength="${max}" value="${value ?? ''}"></label>`;
   const fiche = html`<div class="card"><h2>Fiche du salon</h2>
     <p class="muted">Ce que voient les clients dans « ℹ️ Infos du salon ». Tout est facultatif.</p>
-    <form method="post" action="/ecran/salon/fiche">
-      <label>Adresse <input type="text" name="adresse" maxlength="150" value="${s.address ?? ''}"></label>
-      <label>Accès (métro, étage, code) <input type="text" name="acces" maxlength="120" value="${s.accessInfo ?? ''}"></label>
-      <label>Moyens de paiement <input type="text" name="paiement" maxlength="120" value="${s.paymentMethods ?? ''}"></label>
-      <label>Tarifs affichés <input type="text" name="tarifs" maxlength="300" value="${s.displayedPrices ?? ''}"></label>
-      <label>Âge minimum enfant <input type="number" name="age" min="1" max="17" value="${s.childMinAge ?? ''}" style="width:80px"> ans</label>
-      <label>Règle en cas de retard <input type="text" name="retard" maxlength="200" value="${s.latePolicy ?? ''}"></label>
-      <label>Lien d'avis Google <input type="url" name="avis" maxlength="300" value="${s.googleReviewUrl ?? ''}" placeholder="https://…"></label>
-      <label><input type="checkbox" name="ps_avis" ${s.reviewPsEnabled ? html`checked` : null}> Ajouter « Un avis Google aide beaucoup le salon » en bas de « C'est calé »</label>
-      <button>Enregistrer la fiche</button>
+    <form method="post" action="/ecran/salon/fiche" class="stack">
+      ${field('Adresse', 'adresse', 150, s.address)}
+      ${field('Accès (métro, étage, code)', 'acces', 120, s.accessInfo)}
+      ${field('Moyens de paiement', 'paiement', 120, s.paymentMethods)}
+      ${payChips()}
+      ${field('Tarifs affichés', 'tarifs', 300, s.displayedPrices)}
+      <label>Âge minimum enfant (ans)<input type="number" inputmode="numeric" name="age" min="1" max="17" value="${s.childMinAge ?? ''}"></label>
+      ${field('Règle en cas de retard', 'retard', 200, s.latePolicy)}
+      <label>Lien d'avis Google<input type="url" name="avis" maxlength="300" value="${s.googleReviewUrl ?? ''}" placeholder="https://…"></label>
+      <label class="sw"><input type="checkbox" name="ps_avis" ${s.reviewPsEnabled ? html`checked` : null}> Ajouter « Un avis Google aide beaucoup le salon » en bas de « C'est calé »</label>
+      <button class="full">Enregistrer la fiche</button>
     </form></div>`;
 
-  const me = html`<div class="card"><h2>Ton accès</h2>
+  const me = html`<div class="card"><h2>🔒 Ton accès</h2>
     <p class="muted">Téléphone perdu ou lien transféré ? Crée un nouveau lien : l'ancien ne marchera plus nulle part.</p>
-    <div class="row">${postButton('/ecran/salon/liens', 'Nouveau lien pour moi', { action: 'moi' }, 'light')}
-    ${postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'light')}</div></div>`;
+    <div class="stack full">${postButton('/ecran/salon/liens', 'Nouveau lien pour moi', { action: 'moi' }, 'accent', 'Créer un nouveau lien ? L’ancien ne marchera plus.')}
+    ${postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'outline-red', 'Te déconnecter de cet écran ?')}</div></div>`;
 
-  return page(s.name, html`<h1>${s.name}</h1>${flashBox(v.flash)}${team}${fiche}${me}`);
+  return page(
+    s.name,
+    html`${tabs('salon', [['equipe', 'Équipe'], ['fiche', 'Fiche salon'], ['acces', 'Mon accès']])}${flashBox(v.flash)}
+      <div data-panel="equipe">${team}</div>
+      <div data-panel="fiche" hidden>${fiche}</div>
+      <div data-panel="acces" hidden>${me}</div>`,
+  );
 }
 
 /** Le lien n'est montré qu'une fois, juste après sa création. */
@@ -337,14 +503,11 @@ export function newLinkPage(opts: { who: string; url: string; personalPhone: str
     : `https://wa.me/?text=${encodeURIComponent(text)}`;
   return page(
     'Nouveau lien',
-    html`<h1>Nouveau lien pour ${opts.who}</h1>
-    <div class="card"><p>L'ancien lien ne marche plus. <b>Ce lien ne sera plus affiché</b> : envoie-le maintenant.</p>
+    html`<div class="card stack"><h2>Nouveau lien pour ${opts.who}</h2><div>L'ancien lien ne marche plus. <b>Ce lien ne sera plus affiché</b> : envoie-le maintenant.</div>
       <input type="text" id="lien" readonly value="${opts.url}">
-      <div class="row" style="margin-top:8px">
-        <button type="button" class="light" onclick="navigator.clipboard.writeText(document.getElementById('lien').value);this.textContent='Copié ✓'">Copier</button>
-        <a class="btn green" target="_blank" rel="noopener" href="${share}">Envoyer par WhatsApp</a>
-      </div></div>
-    <a class="btn light" href="${opts.backHref}">Retour</a>`,
+      <button type="button" class="light" onclick="navigator.clipboard.writeText(document.getElementById('lien').value);this.textContent='Copié ✓'">Copier</button>
+      <a class="btn green" target="_blank" rel="noopener" href="${share}">Envoyer par WhatsApp</a></div>
+    <a class="btn light full" href="${opts.backHref}">Retour</a>`,
+    { title: 'Nouveau lien', left: pill(opts.backHref, '‹ Retour') },
   );
 }
-

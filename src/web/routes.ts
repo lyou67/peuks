@@ -29,7 +29,7 @@ import {
   updateSalonProfile,
   type Range,
 } from '../agenda/settings.js';
-import { addDays, parisDate, parisDateTime, timeToMinutes } from '../agenda/time.js';
+import { addDays, isoWeekday, parisDate, parisDateTime, timeToMinutes } from '../agenda/time.js';
 import type { Db } from '../db/client.js';
 import { accessLinks, barbers, salons } from '../db/schema.js';
 import {
@@ -185,7 +185,14 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const today = parisDate(now);
     const day = validDay(dayRaw) ? dayRaw : today;
     const isToday = day === today;
-    const [{ appts, blocks, hours }, delay] = await Promise.all([loadPlanning(db, b.id, day), loadDayDelay(db, b.id, day, now)]);
+    // Semaine affichée (lundi → dimanche) : lecture seule, pour l'onglet « Semaine ».
+    const monday = addDays(day, 1 - isoWeekday(day));
+    const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+    const [{ appts, blocks, hours }, delay, week] = await Promise.all([
+      loadPlanning(db, b.id, day),
+      loadDayDelay(db, b.id, day, now),
+      Promise.all(weekDays.map(async (d) => ({ day: d, ...(await loadPlanning(db, b.id, d)) }))),
+    ]);
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
     const showShifts = isToday && delay.declaredMinutes > 0;
     const lastEnd = hours.length ? hours[hours.length - 1]!.endTime.slice(0, 5) : '19:00';
@@ -222,6 +229,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       blocks,
       defaults: { imprevuStart: isToday && nowClock < lastEnd ? nowClock : (hours[0]?.startTime.slice(0, 5) ?? '10:00'), imprevuEnd: lastEnd },
       flash,
+      week: { today, nowMinutes: timeToMinutes(timeInput(now)), days: week },
     });
   }
 
