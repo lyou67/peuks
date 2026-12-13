@@ -7,13 +7,15 @@
  * - Le RDV n'est écrit en base qu'au clic « Oui » (code unique dans le bouton, pris une seule fois).
  * - Où en est le client est enregistré dans `conversations` AVANT chaque envoi : un redémarrage
  *   du serveur ne fait rien perdre.
- * - Texte libre au milieu du parcours : on renvoie l'étape en cours une fois, puis on se tait.
+ * - Texte libre au milieu du parcours : on renvoie l'étape en cours une fois, puis on se tait
+ *   (sauf si notre dernier message a été refusé par Meta : le client ne l'a pas reçu).
+ * - Un message refusé par Meta ne compte pas dans le plafond.
  * - Plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING) : au-delà, on passe la main au barber.
  * - « ℹ️ Infos du salon » : la fiche et le menu, dans un seul message.
  * - PS avis Google en bas de « C'est calé » : habitués seulement, au plus une fois tous les 60 jours.
  */
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, gte, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNull, lte, or } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   cancelAppointment,
@@ -145,8 +147,9 @@ class BookingFlow {
       messageKey: toSend.key,
       content: toSend.content,
     });
-    this.set({ botMessages: this.state.botMessages + 1 });
-    if (!result.ok) this.ctx.log.error({ outboundId: result.outboundId, error: result.error }, `Envoi échoué (${toSend.key})`);
+    // Un message refusé par Meta n'a pas été reçu : il ne compte pas dans le plafond.
+    if (result.ok) this.set({ botMessages: this.state.botMessages + 1 });
+    else this.ctx.log.error({ outboundId: result.outboundId, error: result.error }, `Envoi échoué (${toSend.key})`);
     return capReached ? null : result;
   }
 
@@ -197,6 +200,17 @@ class BookingFlow {
       )
       .returning({ id: clients.id });
     return claimed.length > 0 ? googleReviewUrl : null;
+  }
+
+  /** Le dernier message du bot à ce client, sur ce numéro, a-t-il été refusé par Meta ? */
+  private async lastSendFailed(): Promise<boolean> {
+    const [last] = await this.ctx.db
+      .select({ status: outboundMessages.status })
+      .from(outboundMessages)
+      .where(and(eq(outboundMessages.clientId, this.ctx.client.id), eq(outboundMessages.whatsappNumberId, this.ctx.number.id)))
+      .orderBy(desc(outboundMessages.createdAt))
+      .limit(1);
+    return last?.status === 'failed';
   }
 
   private upcoming(): Promise<UpcomingAppointment[]> {
@@ -257,8 +271,13 @@ class BookingFlow {
     const step = this.state.step;
     if (step === 'aucune' || step === 'validation') return this.showWelcome();
     if (this.state.nudged) {
-      this.ctx.log.info('Texte libre : client déjà ramené aux boutons à cette étape, pas de réponse');
-      return;
+      // La relance n'est « déjà faite » que si le client l'a reçue : si notre dernier message a été
+      // refusé par Meta (panne, mauvais token…), le client n'a rien vu, on renvoie l'étape.
+      if (!(await this.lastSendFailed())) {
+        this.ctx.log.info('Texte libre : client déjà ramené aux boutons à cette étape, pas de réponse');
+        return;
+      }
+      this.ctx.log.info("Texte libre : notre dernier message n'est pas parti, on renvoie l'étape en cours");
     }
     await this.resendCurrent(P.relance);
     this.set({ nudged: true });

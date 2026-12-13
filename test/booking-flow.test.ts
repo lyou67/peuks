@@ -428,6 +428,29 @@ describe('texte libre et mémoire du parcours', () => {
     expect(sami.body()).toBe("Pour l'instant je marche seulement avec les boutons 🙂\nSamedi 19 déc. · Coupe\nChoisis ton heure 👇");
   });
 
+  it('relance refusée par Meta : le client n’a rien reçu, le texte suivant la renvoie (puis silence)', async () => {
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    const avant = meta.sent.length;
+
+    // La relance part chez Meta, qui la refuse (panne, mauvais token…) : rien n'arrive au client.
+    meta.failNextSend();
+    await sami.texte('Salut');
+    expect(meta.sent.length).toBe(avant);
+    const echecs = await db.select().from(outboundMessages).where(eq(outboundMessages.status, 'failed'));
+    expect(echecs).toHaveLength(1);
+
+    // Le client réécrit : il n'a jamais vu la relance, on la renvoie au lieu de se taire.
+    await sami.texte('Salut ?');
+    expect(meta.sent.length).toBe(avant + 1);
+    // (La phrase RGPD est partie avec le 1er message : elle ne revient pas.)
+    expect(sami.body()).toBe("Pour l'instant je marche seulement avec les boutons 🙂\nSalut ! Ici le WhatsApp de Karim ✂️\nChoisis ta prestation pour réserver 👇");
+
+    // Cette fois la relance est bien arrivée : la règle « une seule relance » reprend.
+    await sami.texte('allo ?');
+    expect(meta.sent.length).toBe(avant + 1);
+  });
+
   it('REDÉMARRAGE du serveur au milieu du parcours : rien n’est perdu', async () => {
     const sami = client('33600000001');
     await sami.texte('Salut');
@@ -470,6 +493,21 @@ describe('plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING)', () => {
     now = new Date(LUNDI_9H.getTime() + 25 * 3600 * 1000);
     await sami.texte('Salut');
     expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'ℹ️ Infos du salon']);
+  });
+
+  it('un message refusé par Meta ne compte pas dans le plafond', async () => {
+    maxMessages = 3;
+    await app.close();
+    app = makeApp();
+    const sami = client('33600000001');
+    await sami.texte('Salut'); // 1
+    const accueil = sami.last();
+    meta.failNextSend();
+    await sami.choix('Coupe', accueil); // refusé par Meta : ne compte pas
+    await sami.choix('Coupe', accueil); // 2 (sans la correction, ce serait déjà le message de plafond)
+    expect(sami.body()).toBe('Coupe : choisis ton jour 👇');
+    await sami.choix('Mardi 15 déc.'); // 3 = message de plafond
+    expect(sami.body()).toBe('Je te laisse voir directement avec Karim 🙂');
   });
 
   it('le plafond ne bloque jamais la confirmation d’un RDV', async () => {

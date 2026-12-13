@@ -177,7 +177,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
-**Étape en cours : l'étape 1** (il ne lui manque que ce qui demande Meta et Railway). L'étape 2 a été faite en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Prochaine étape après l'étape 1 : l'étape 3.
+**Étape en cours : l'étape 1** (il ne lui manque que le vrai test d'envoi, `WHATSAPP_DRY_RUN=false`). L'étape 2 a été faite en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Prochaine étape après l'étape 1 : l'étape 3.
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -190,9 +190,10 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 ### Ce qui reste
 **1. Pour finir l'étape 1 (priorité)**
-- **Déploiement sur Railway** (service web + variables d'environnement).
-- **Token d'accès Meta permanent** (utilisateur système), à la place du token temporaire de 24 h.
-- **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false`) après validation de l'app par Meta.
+- ✅ **Déploiement sur Railway** (service web + variables d'environnement) : fait le 13/12/2026.
+- ✅ **Token d'accès Meta permanent** (utilisateur système `fade-bot`) : fait le 13/12/2026 (`npm run meta:check` OK).
+- ✅ **Webhook validé par Meta** (URL Railway `/webhook`, abonné à `messages`) et **vrai message reçu** depuis un téléphone, traité en simulation : fait le 13/12/2026.
+- **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false`) : déclarer le téléphone comme destinataire du numéro de test Meta (5 au maximum), puis passer `WHATSAPP_DRY_RUN=false` sur Railway.
 
 **2. Pour sortir l'étape 2 de la simulation** (après l'étape 1)
 - Rejouer la checklist du README avec un vrai téléphone (numéro de test Meta : 5 numéros déclarés au maximum) et vérifier le rendu réel des listes et des boutons.
