@@ -188,11 +188,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     // Semaine affichée (lundi → dimanche) : lecture seule, pour l'onglet « Semaine ».
     const monday = addDays(day, 1 - isoWeekday(day));
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-    const [{ appts, blocks, hours }, delay, week] = await Promise.all([
-      loadPlanning(db, b.id, day),
-      loadDayDelay(db, b.id, day, now),
-      Promise.all(weekDays.map(async (d) => ({ day: d, ...(await loadPlanning(db, b.id, d)) }))),
-    ]);
+    const [{ appts, blocks, hours }, delay] = await Promise.all([loadPlanning(db, b.id, day), loadDayDelay(db, b.id, day, now)]);
+    // Un jour après l'autre : une vingtaine de requêtes d'un coup bloque le pooler Supabase.
+    const week: ({ day: string } & Awaited<ReturnType<typeof loadPlanning>>)[] = [];
+    for (const d of weekDays) week.push({ day: d, ...(await loadPlanning(db, b.id, d)) });
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
     const showShifts = isToday && delay.declaredMinutes > 0;
     const lastEnd = hours.length ? hours[hours.length - 1]!.endTime.slice(0, 5) : '19:00';
