@@ -132,6 +132,12 @@ document.addEventListener('submit',function(e){var m=e.target.dataset.confirm;if
 
 if(/[?&]ok=/.test(location.search)&&history.replaceState){var u=new URL(location.href);u.searchParams.delete('ok');history.replaceState(null,'',u)}
 
+/* Réglages ouverts depuis le salon : le bouton retour ramène au salon (et « Planning » passe à droite) */
+var back=$('header .hbtn[data-back]');
+if(back){var from='';try{var ref=new URL(document.referrer).pathname;if(ref==='/ecran')from='salon';else if(/^\/ecran\/barber\/[^\/]+$/.test(ref))from='planning';if(from)sessionStorage.setItem('peuks_from',from);else from=sessionStorage.getItem('peuks_from')}catch(e){}
+  var alt=$('header .hbtn[data-alt]');
+  if(from==='salon'&&alt){var h=back.getAttribute('href');back.href='/ecran';back.textContent='‹ Salon';back.setAttribute('aria-label','Retour au salon');alt.href=h;alt.textContent='Planning'}}
+
 /* Accordéons Bloquer / Imprévu */
 $$('[data-open]').forEach(function(b){b.addEventListener('click',function(){
   var p=document.getElementById(b.dataset.open),open=p.hidden;

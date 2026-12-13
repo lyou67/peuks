@@ -223,7 +223,7 @@ export function planningPage(v: PlanningView): string {
     v.imprevu.length === 0
       ? null
       : v.imprevu.some((a) => !a.imprevuNotifiedAt)
-        ? html`<div class="card warn"><h2>⚡ Imprévu : clients à prévenir</h2>
+        ? html`<div class="card warn"><h2>Imprévu : clients à prévenir</h2>
           <p class="muted">Le RDV reste valable tant que tu n'as pas coché « Prévenu ». Cocher annule le RDV.</p>${imprevuList}</div>`
         : html`<details class="card"><summary class="muted">✓ Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
 
@@ -265,7 +265,7 @@ export function planningPage(v: PlanningView): string {
 
   const panels = html`<div class="actions">
       <button type="button" class="light" data-open="p-bloquer" aria-expanded="false">+ Bloquer un créneau</button>
-      <button type="button" class="light" data-open="p-imprevu" aria-expanded="false">⚡ Déclarer un imprévu</button></div>
+      <button type="button" class="light" data-open="p-imprevu" aria-expanded="false">Déclarer un imprévu</button></div>
     <div class="card" id="p-bloquer" hidden><h2>Bloquer</h2>
       <form method="post" action="${`${base}/bloquer`}" class="stack">
         <input type="hidden" name="jour" value="${v.day}">
@@ -397,8 +397,8 @@ export function settingsPage(v: SettingsView): string {
       <div data-panel="rdv" hidden>${bookingCard}${renterCard}</div>`,
     {
       title: `Réglages · ${v.barber.firstName}`,
-      left: pill(base, '‹ Planning', 'Retour au planning'),
-      right: v.viewerIsManager ? pill('/ecran', 'Salon') : null,
+      left: html`<a class="hbtn" data-back href="${base}" aria-label="Retour au planning">‹ Planning</a>`,
+      right: v.viewerIsManager ? html`<a class="hbtn" data-alt href="/ecran">Salon</a>` : null,
     },
   );
 }
@@ -449,7 +449,7 @@ export function salonPage(v: SalonView): string {
           <p class="muted" style="margin:8px 0 0">Fauteuil occupé : ${occ(b.occupancyPercent)}. Son agenda, ses horaires et ses prix sont à lui.</p>${meter(b.occupancyPercent)}</div>`
       : html`<div class="card"><div class="row"><span class="name grow">${b.firstName}</span><span class="badge ${b.link?.active ? 'ok' : ''}">${b.link?.active ? 'lien actif' : 'aucun lien'}</span></div>
           <div class="muted" style="margin-top:8px">Occupation : ${occ(b.occupancyPercent)}</div>${meter(b.occupancyPercent)}
-          <div class="actions"><a class="btn green" href="${`/ecran/barber/${b.id}`}">Planning</a><a class="btn light" href="${`/ecran/barber/${b.id}/reglages`}">Réglages</a></div>
+          <div class="actions"><a class="btn light" href="${`/ecran/barber/${b.id}`}">Planning</a><a class="btn light" href="${`/ecran/barber/${b.id}/reglages`}">Réglages</a></div>
           <details><summary class="muted">${b.link?.active ? 'Gérer son lien' : 'Créer son lien'}</summary>
             <p class="muted">${b.link?.active ? `Lien ${lastUse(b.link.lastUsedAt)}` : 'Aucun lien actif.'}</p>
             <div class="stack full">
