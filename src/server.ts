@@ -33,7 +33,11 @@ const app = buildApp({
   whatsappVerifyToken: config.whatsappVerifyToken,
   logLevel: config.logLevel,
   maxBotMessagesPerBooking: config.maxBotMessagesPerBooking,
+  ...(config.sessionSecret ? { sessionSecret: config.sessionSecret } : {}),
+  ...(config.publicBaseUrl ? { publicBaseUrl: config.publicBaseUrl } : {}),
+  secureCookies: config.isProduction,
 });
+if (!config.sessionSecret) app.log.warn('SESSION_SECRET absent : écran barber désactivé (le bot marche).');
 
 // Arrêt propre (redéploiement Railway) : on finit les traitements en cours avant de couper.
 let stopping = false;

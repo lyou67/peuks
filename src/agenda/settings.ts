@@ -1,0 +1,243 @@
+/**
+ * Réglages modifiables depuis l'écran barber : horaires (pauses comprises), écart entre créneaux,
+ * délai minimum, prestations, fiche du salon, fiche du loueur.
+ * Chaque saisie est vérifiée ici avant d'aller en base (la base a aussi ses propres limites).
+ */
+import { and, asc, eq } from 'drizzle-orm';
+import type { Db } from '../db/client.js';
+import { barbers, salons, services, workingHours } from '../db/schema.js';
+
+export type Check<T> = { ok: true; value: T } | { ok: false; error: string };
+
+// ---------------------------------------------------------------------------
+// Horaires
+// ---------------------------------------------------------------------------
+
+export interface Range {
+  start: string; // « 10:00 »
+  end: string;
+}
+
+function parseClock(raw: string): number | null {
+  const m = /^(\d{1,2})(?:[h:](\d{2})?)?$/.exec(raw.trim().toLowerCase());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = m[2] ? Number(m[2]) : 0;
+  if (h > 23 || min > 59) return null;
+  return h * 60 + min;
+}
+
+const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/**
+ * « 10h-13h, 14h-19h » (ou « 10:00-13:00 14:00-19:00 », « 10h-13h et 14h-19h ») → plages.
+ * Vide = jour non travaillé. Les plages doivent être dans l'ordre et ne pas se chevaucher :
+ * l'espace entre deux plages est une pause (aucun créneau proposé dedans).
+ */
+export function parseRanges(input: string): Check<Range[]> {
+  const text = input
+    .trim()
+    .toLowerCase()
+    .replace(/\bet\b/g, ',')
+    .replace(/\s+à\s+/g, '-')
+    .replace(/\s*[-–]\s*/g, '-');
+  if (!text) return { ok: true, value: [] };
+  const pieces = text.split(/[\s,;/]+/).filter(Boolean);
+  const out: Range[] = [];
+  let lastEnd = -1;
+  for (const piece of pieces) {
+    const m = /^(.+?)-(.+)$/.exec(piece);
+    const start = m ? parseClock(m[1]!) : null;
+    const end = m ? parseClock(m[2]!) : null;
+    if (start === null || end === null) return { ok: false, error: `« ${piece} » : écris par exemple 10h-13h` };
+    if (start >= end) return { ok: false, error: `« ${piece} » : la fin doit être après le début` };
+    if (start < lastEnd) return { ok: false, error: 'Les plages se chevauchent ou ne sont pas dans l’ordre' };
+    lastEnd = end;
+    out.push({ start: clock(start), end: clock(end) });
+  }
+  if (out.length > 6) return { ok: false, error: '6 plages au maximum par jour' };
+  return { ok: true, value: out };
+}
+
+/** « 10h-13h, 14h-19h » (pour pré-remplir le champ). */
+export function formatRanges(ranges: { startTime: string; endTime: string }[]): string {
+  const short = (t: string) => {
+    const [h, m] = t.split(':') as [string, string];
+    return m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`;
+  };
+  return ranges.map((r) => `${short(r.startTime)}-${short(r.endTime)}`).join(', ');
+}
+
+export async function loadWeekHours(db: Db, barberId: string) {
+  return db
+    .select({ weekday: workingHours.weekday, startTime: workingHours.startTime, endTime: workingHours.endTime })
+    .from(workingHours)
+    .where(eq(workingHours.barberId, barberId))
+    .orderBy(asc(workingHours.weekday), asc(workingHours.startTime));
+}
+
+/** Remplace les horaires de toute la semaine (clé = jour ISO 1…7). Tout ou rien. */
+export async function setWeekHours(db: Db, barberId: string, week: Map<number, Range[]>): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx.delete(workingHours).where(eq(workingHours.barberId, barberId));
+    const rows = [...week.entries()].flatMap(([weekday, ranges]) =>
+      ranges.map((r) => ({ barberId, weekday, startTime: r.start, endTime: r.end })),
+    );
+    if (rows.length > 0) await tx.insert(workingHours).values(rows);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Réglages des créneaux
+// ---------------------------------------------------------------------------
+
+export const SLOT_STEPS = [10, 15, 20, 30, 45, 60] as const;
+
+export function checkBookingSettings(stepRaw: string, noticeRaw: string): Check<{ slotStepMinutes: number; minBookingNoticeMinutes: number }> {
+  const step = Number(stepRaw);
+  const notice = Number(noticeRaw);
+  if (!(SLOT_STEPS as readonly number[]).includes(step)) return { ok: false, error: 'Écart entre créneaux invalide' };
+  if (!Number.isInteger(notice) || notice < 0 || notice > 10080) return { ok: false, error: 'Délai minimum invalide' };
+  return { ok: true, value: { slotStepMinutes: step, minBookingNoticeMinutes: notice } };
+}
+
+export async function updateBookingSettings(db: Db, barberId: string, v: { slotStepMinutes: number; minBookingNoticeMinutes: number }) {
+  await db.update(barbers).set(v).where(eq(barbers.id, barberId));
+}
+
+// ---------------------------------------------------------------------------
+// Prestations
+// ---------------------------------------------------------------------------
+
+/** Au-delà, WhatsApp coupe le nom dans les listes. */
+export const SERVICE_NAME_MAX = 24;
+
+/** « 20 », « 20,50 », « 20.5 », « 20 € » → centimes. */
+export function parsePrice(raw: string): number | null {
+  const m = /^(\d{1,4})(?:[.,](\d{1,2}))?$/.exec(raw.replace(/€/g, '').trim());
+  if (!m) return null;
+  return Number(m[1]) * 100 + (m[2] ? Number(m[2].padEnd(2, '0')) : 0);
+}
+
+export interface ServiceInput {
+  name: string;
+  durationMinutes: number;
+  priceCents: number;
+}
+
+export function checkService(nameRaw: string, durationRaw: string, priceRaw: string): Check<ServiceInput> {
+  const name = nameRaw.trim().replace(/\s+/g, ' ');
+  if (!name) return { ok: false, error: 'Donne un nom à la prestation' };
+  if ([...name].length > SERVICE_NAME_MAX) return { ok: false, error: `Nom trop long (${SERVICE_NAME_MAX} caractères max)` };
+  const durationMinutes = Number(durationRaw);
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 5 || durationMinutes > 480 || durationMinutes % 5 !== 0) {
+    return { ok: false, error: 'Durée invalide (de 5 à 480 min, par 5 min)' };
+  }
+  const priceCents = parsePrice(priceRaw);
+  if (priceCents === null) return { ok: false, error: 'Prix invalide (ex. 20 ou 20,50)' };
+  return { ok: true, value: { name, durationMinutes, priceCents } };
+}
+
+export async function listServices(db: Db, barberId: string) {
+  return db
+    .select()
+    .from(services)
+    .where(eq(services.barberId, barberId))
+    .orderBy(asc(services.sortOrder), asc(services.createdAt));
+}
+
+/** Ajoute (sans `serviceId`) ou modifie une prestation de ce barber. */
+export async function saveService(
+  db: Db,
+  barberId: string,
+  input: ServiceInput & { serviceId?: string | null; active: boolean },
+): Promise<boolean> {
+  const values = { name: input.name, durationMinutes: input.durationMinutes, priceCents: input.priceCents, active: input.active };
+  if (input.serviceId) {
+    const rows = await db
+      .update(services)
+      .set(values)
+      .where(and(eq(services.id, input.serviceId), eq(services.barberId, barberId)))
+      .returning({ id: services.id });
+    return rows.length > 0;
+  }
+  const existing = await listServices(db, barberId);
+  const sortOrder = existing.reduce((m, s) => Math.max(m, s.sortOrder), 0) + 1;
+  await db.insert(services).values({ ...values, barberId, sortOrder });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Fiches (salon, loueur)
+// ---------------------------------------------------------------------------
+
+/** Champ texte facultatif : vide → null, sinon limité à `max` caractères. */
+function optText(raw: string | undefined, max: number, label: string): Check<string | null> {
+  const v = (raw ?? '').trim().replace(/\s+/g, ' ');
+  if (!v) return { ok: true, value: null };
+  if ([...v].length > max) return { ok: false, error: `${label} : ${max} caractères max` };
+  return { ok: true, value: v };
+}
+
+function optAge(raw: string | undefined): Check<number | null> {
+  const v = (raw ?? '').trim();
+  if (!v) return { ok: true, value: null };
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 17) return { ok: false, error: 'Âge minimum : de 1 à 17 ans' };
+  return { ok: true, value: n };
+}
+
+export interface RenterProfile {
+  paymentMethods: string | null;
+  displayedPrices: string | null;
+  childMinAge: number | null;
+  latePolicy: string | null;
+}
+
+export interface SalonProfileInput extends RenterProfile {
+  address: string | null;
+  accessInfo: string | null;
+  googleReviewUrl: string | null;
+  reviewPsEnabled: boolean;
+}
+
+function collect<T extends object>(checks: { [K in keyof T]: Check<T[K]> }): Check<T> {
+  const value = {} as T;
+  for (const key of Object.keys(checks) as (keyof T)[]) {
+    const c = checks[key];
+    if (!c.ok) return c;
+    value[key] = c.value;
+  }
+  return { ok: true, value };
+}
+
+export function checkRenterProfile(f: Record<string, string | undefined>): Check<RenterProfile> {
+  return collect<RenterProfile>({
+    paymentMethods: optText(f.paiement, 120, 'Moyens de paiement'),
+    displayedPrices: optText(f.tarifs, 300, 'Tarifs'),
+    childMinAge: optAge(f.age),
+    latePolicy: optText(f.retard, 200, 'Règle de retard'),
+  });
+}
+
+export function checkSalonProfile(f: Record<string, string | undefined>): Check<SalonProfileInput> {
+  const renter = checkRenterProfile(f);
+  if (!renter.ok) return renter;
+  const url = optText(f.avis, 300, 'Lien d’avis');
+  if (url.ok && url.value && !/^https:\/\/\S+$/.test(url.value)) return { ok: false, error: 'Le lien d’avis doit commencer par https://' };
+  const rest = collect<Omit<SalonProfileInput, keyof RenterProfile | 'reviewPsEnabled'>>({
+    address: optText(f.adresse, 150, 'Adresse'),
+    accessInfo: optText(f.acces, 120, 'Accès'),
+    googleReviewUrl: url,
+  });
+  if (!rest.ok) return rest;
+  return { ok: true, value: { ...renter.value, ...rest.value, reviewPsEnabled: f.ps_avis === 'on' } };
+}
+
+export async function updateSalonProfile(db: Db, salonId: string, v: SalonProfileInput) {
+  await db.update(salons).set(v).where(eq(salons.id, salonId));
+}
+
+export async function updateRenterProfile(db: Db, barberId: string, v: RenterProfile) {
+  await db.update(barbers).set(v).where(eq(barbers.id, barberId));
+}

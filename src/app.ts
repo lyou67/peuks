@@ -8,6 +8,7 @@ import { handleEvent, type HandlerDeps } from './bot/handle-event.js';
 import type { Db } from './db/client.js';
 import { parseWebhook } from './whatsapp/parse.js';
 import type { Sender } from './whatsapp/sender.js';
+import { webRoutes } from './web/routes.js';
 import { isValidSignature } from './whatsapp/signature.js';
 
 export interface AppDeps {
@@ -20,6 +21,12 @@ export interface AppDeps {
   now?: () => Date;
   /** MAX_BOT_MESSAGES_PER_BOOKING */
   maxBotMessagesPerBooking?: number;
+  /** SESSION_SECRET de l'écran barber. Absent : l'écran répond « pas configuré », le bot marche. */
+  sessionSecret?: string;
+  /** PUBLIC_BASE_URL : adresse publique, pour fabriquer les liens d'accès. */
+  publicBaseUrl?: string;
+  /** Cookies « Secure » (HTTPS seulement) : vrai en production. */
+  secureCookies?: boolean;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -117,6 +124,15 @@ export function buildApp(deps: AppDeps) {
       }
       return reply;
     });
+  });
+
+  // Écran barber (pages web). Sous-contexte : il a son propre lecteur de formulaires.
+  app.register(webRoutes, {
+    db: deps.db,
+    sessionSecret: deps.sessionSecret,
+    publicBaseUrl: deps.publicBaseUrl,
+    secureCookies: deps.secureCookies ?? false,
+    now: deps.now ?? (() => new Date()),
   });
 
   return Object.assign(app, {

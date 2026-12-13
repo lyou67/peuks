@@ -17,6 +17,10 @@ export interface Config {
   whatsappDryRun: boolean;
   /** Plafond de messages envoyés par le bot pour un même RDV (au-delà : on passe la main au barber). */
   maxBotMessagesPerBooking: number;
+  /** Clé qui signe les cookies de l'écran barber (32 caractères min.). Absente : écran désactivé. */
+  sessionSecret: string | undefined;
+  /** Adresse publique du serveur (ex. https://peuks-production.up.railway.app), pour les liens d'accès. */
+  publicBaseUrl: string | undefined;
 }
 
 function readBoolean(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -55,6 +59,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     whatsappVerifyToken: required(env, 'WHATSAPP_VERIFY_TOKEN', missing),
     whatsappDryRun,
     maxBotMessagesPerBooking: Number(env.MAX_BOT_MESSAGES_PER_BOOKING?.trim() || 15),
+    sessionSecret: env.SESSION_SECRET?.trim() || undefined,
+    publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
   };
   if (missing.length > 0) {
     throw new Error(`Variables d'environnement manquantes : ${missing.join(', ')} (voir .env.example)`);
@@ -64,6 +70,12 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   if (!Number.isInteger(config.maxBotMessagesPerBooking) || config.maxBotMessagesPerBooking < 3) {
     throw new Error(`MAX_BOT_MESSAGES_PER_BOOKING doit être un entier ≥ 3 (reçu : "${env.MAX_BOT_MESSAGES_PER_BOOKING}")`);
+  }
+  if (config.sessionSecret !== undefined && config.sessionSecret.length < 32) {
+    throw new Error('SESSION_SECRET doit faire au moins 32 caractères');
+  }
+  if (config.publicBaseUrl !== undefined && !/^https?:\/\/[^\s/]+$/.test(config.publicBaseUrl)) {
+    throw new Error(`PUBLIC_BASE_URL doit ressembler à "https://mon-app.up.railway.app" (reçu : "${config.publicBaseUrl}")`);
   }
   if (!Number.isInteger(config.port) || config.port <= 0) {
     throw new Error(`PORT invalide : "${env.PORT}"`);

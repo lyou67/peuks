@@ -759,6 +759,20 @@ describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
     await sami.texte('Salut');
     expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
   });
+
+  it('barber loueur : sa propre fiche (réglée sur son écran) remplace celle du salon', async () => {
+    await db.update(salons).set(FICHE).where(eq(salons.id, karim.salon.id));
+    await db
+      .update(barbers)
+      .set({ status: 'loueur', paymentMethods: 'Espèces seulement', latePolicy: 'au-delà de 5 min, RDV perdu.' })
+      .where(eq(barbers.id, karim.barber.id));
+    const sami = client('33600000001');
+    await sami.texte('Salut');
+    await sami.choix('ℹ️ Infos du salon');
+    expect(sami.body()).toContain('Espèces seulement');
+    expect(sami.body()).toContain('au-delà de 5 min, RDV perdu.');
+    expect(sami.body()).not.toContain(FICHE.paymentMethods!);
+  });
 });
 
 describe('PS avis Google dans « C’est calé »', () => {

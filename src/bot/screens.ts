@@ -105,6 +105,10 @@ export interface SalonProfile {
   latePolicy: string | null;
 }
 
+/** Fiche propre d'un barber loueur (réglée sur son écran). */
+export type RenterOwnProfile = Pick<SalonProfile, 'paymentMethods' | 'displayedPrices' | 'childMinAge' | 'latePolicy'>;
+export const EMPTY_RENTER_PROFILE: RenterOwnProfile = { paymentMethods: null, displayedPrices: null, childMinAge: null, latePolicy: null };
+
 const filled = (v: string | null | undefined): string | null => {
   const t = v?.trim();
   return t ? t : null;
@@ -112,16 +116,18 @@ const filled = (v: string | null | undefined): string | null => {
 
 /**
  * Texte de la fiche du salon, seulement avec les champs remplis. null si rien à montrer (la ligne
- * « ℹ️ Infos du salon » n'apparaît alors pas). Aux clients d'un barber loueur, seuls l'adresse
- * et l'accès viennent du salon : ses prix, paiements et règles sont les siens (CLAUDE.md §5).
+ * « ℹ️ Infos du salon » n'apparaît alors pas). Aux clients d'un barber loueur (`renter` non nul),
+ * seuls l'adresse et l'accès viennent du salon : prix, paiements et règles viennent de sa propre
+ * fiche (CLAUDE.md §5).
  */
-export function salonInfoText(salon: SalonProfile, barberIsRenter: boolean): string | null {
+export function salonInfoText(salon: SalonProfile, renter: RenterOwnProfile | null): string | null {
+  const own = renter ?? salon;
   const address = filled(salon.address);
   const access = filled(salon.accessInfo);
-  const payment = barberIsRenter ? null : filled(salon.paymentMethods);
-  const prices = barberIsRenter ? null : filled(salon.displayedPrices);
-  const age = barberIsRenter ? null : salon.childMinAge;
-  const late = barberIsRenter ? null : filled(salon.latePolicy);
+  const payment = filled(own.paymentMethods);
+  const prices = filled(own.displayedPrices);
+  const age = own.childMinAge;
+  const late = filled(own.latePolicy);
   const lines = [
     address || access ? fr.fiche.adresse(address, access) : null,
     payment ? fr.fiche.paiement(payment) : null,

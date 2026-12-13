@@ -1,0 +1,315 @@
+/**
+ * La journée d'un barber vue depuis son écran : planning, blocages, imprévu, venu / lapin,
+ * occupation du fauteuil.
+ */
+import { and, asc, eq, gt, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
+import type { Db } from '../db/client.js';
+import { isOverlapError } from '../db/errors.js';
+import { appointments, clients, services, timeBlocks, workingHours } from '../db/schema.js';
+import { BUSY_STATUSES } from './availability.js';
+import { UPCOMING_STATUSES } from './appointments.js';
+import { addDays, isoWeekday, parisDateTime, timeToMinutes } from './time.js';
+
+const dayBounds = (day: string) => ({ from: parisDateTime(day, 0), to: parisDateTime(addDays(day, 1), 0) });
+
+export interface PlanningAppt {
+  id: string;
+  startsAt: Date;
+  endsAt: Date;
+  status: (typeof appointments.$inferSelect)['status'];
+  serviceName: string | null;
+  priceCents: number;
+  clientFirstName: string | null;
+  clientWaId: string | null;
+  notifiedShiftMinutes: number;
+  imprevuNotifiedAt: Date | null;
+}
+
+export interface PlanningBlock {
+  id: string;
+  kind: 'bloque' | 'jour_off' | 'imprevu';
+  startsAt: Date;
+  endsAt: Date;
+  reason: string | null;
+}
+
+/** RDV du jour (actifs, venus, lapins, et annulés pour imprévu), blocages et horaires du jour. */
+export async function loadPlanning(db: Db, barberId: string, day: string) {
+  const { from, to } = dayBounds(day);
+  const [appts, blocks, hours] = await Promise.all([
+    db
+      .select({
+        id: appointments.id,
+        startsAt: appointments.startsAt,
+        endsAt: appointments.endsAt,
+        status: appointments.status,
+        serviceName: services.name,
+        priceCents: appointments.priceCents,
+        clientFirstName: clients.firstName,
+        clientWaId: clients.waId,
+        notifiedShiftMinutes: appointments.notifiedShiftMinutes,
+        imprevuNotifiedAt: appointments.imprevuNotifiedAt,
+      })
+      .from(appointments)
+      .leftJoin(services, eq(services.id, appointments.serviceId))
+      .leftJoin(clients, eq(clients.id, appointments.clientId))
+      .where(
+        and(
+          eq(appointments.barberId, barberId),
+          lt(appointments.startsAt, to),
+          gt(appointments.endsAt, from),
+          or(
+            inArray(appointments.status, [...BUSY_STATUSES, 'lapin']),
+            isNotNull(appointments.imprevuNotifiedAt),
+          ),
+        ),
+      )
+      .orderBy(asc(appointments.startsAt)),
+    db
+      .select({ id: timeBlocks.id, kind: timeBlocks.kind, startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt, reason: timeBlocks.reason })
+      .from(timeBlocks)
+      .where(and(eq(timeBlocks.barberId, barberId), lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from)))
+      .orderBy(asc(timeBlocks.startsAt)),
+    db
+      .select({ startTime: workingHours.startTime, endTime: workingHours.endTime })
+      .from(workingHours)
+      .where(and(eq(workingHours.barberId, barberId), eq(workingHours.weekday, isoWeekday(day))))
+      .orderBy(asc(workingHours.startTime)),
+  ]);
+  return { appts: appts as PlanningAppt[], blocks: blocks as PlanningBlock[], hours };
+}
+
+/** Clients touchés par un imprévu : RDV qui chevauchent une plage « imprévu » du jour. */
+export function imprevuAffected(appts: PlanningAppt[], blocks: PlanningBlock[]): PlanningAppt[] {
+  const imprevus = blocks.filter((b) => b.kind === 'imprevu');
+  return appts.filter(
+    (a) =>
+      (UPCOMING_STATUSES as readonly string[]).includes(a.status) || a.imprevuNotifiedAt !== null
+        ? imprevus.some((b) => a.startsAt < b.endsAt && a.endsAt > b.startsAt)
+        : false,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Blocages et imprévu
+// ---------------------------------------------------------------------------
+
+export type BlockResult = { ok: true } | { ok: false; reason: 'plage_invalide' } | { ok: false; reason: 'rdv_existants'; count: number };
+
+async function countActiveOverlaps(db: Db, barberId: string, start: Date, end: Date): Promise<number> {
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(appointments)
+    .where(
+      and(
+        eq(appointments.barberId, barberId),
+        inArray(appointments.status, [...UPCOMING_STATUSES]),
+        lt(appointments.startsAt, end),
+        gt(appointments.endsAt, start),
+      ),
+    );
+  return row?.n ?? 0;
+}
+
+/**
+ * Bloquer un créneau ou poser un jour off. Refusé s'il y a déjà un RDV sur la plage : le barber
+ * doit alors passer par « Imprévu », qui lui montre les clients à prévenir.
+ * (Les blocages ne font pas partie de la contrainte anti double réservation : d'où ce contrôle.)
+ */
+export async function blockRange(
+  db: Db,
+  opts: { barberId: string; kind: 'bloque' | 'jour_off'; start: Date; end: Date; reason?: string | null },
+): Promise<BlockResult> {
+  if (!(opts.start < opts.end)) return { ok: false, reason: 'plage_invalide' };
+  const count = await countActiveOverlaps(db, opts.barberId, opts.start, opts.end);
+  if (count > 0) return { ok: false, reason: 'rdv_existants', count };
+  await db.insert(timeBlocks).values({
+    barberId: opts.barberId,
+    kind: opts.kind,
+    startsAt: opts.start,
+    endsAt: opts.end,
+    reason: opts.reason?.trim().slice(0, 100) || null,
+  });
+  return { ok: true };
+}
+
+/**
+ * Imprévu : la plage est bloquée tout de suite (plus aucune réservation dessus). Les RDV déjà
+ * pris restent valables tant que le barber n'a pas prévenu le client : c'est en cochant
+ * « prévenu » qu'il annule le RDV.
+ */
+export async function declareImprevu(
+  db: Db,
+  opts: { barberId: string; start: Date; end: Date; reason?: string | null },
+): Promise<{ ok: true; affected: number } | { ok: false; reason: 'plage_invalide' }> {
+  if (!(opts.start < opts.end)) return { ok: false, reason: 'plage_invalide' };
+  await db.insert(timeBlocks).values({
+    barberId: opts.barberId,
+    kind: 'imprevu',
+    startsAt: opts.start,
+    endsAt: opts.end,
+    reason: opts.reason?.trim().slice(0, 100) || null,
+  });
+  return { ok: true, affected: await countActiveOverlaps(db, opts.barberId, opts.start, opts.end) };
+}
+
+/** Supprime un blocage (créneau bloqué, jour off ou imprévu) de ce barber. */
+export async function removeBlock(db: Db, opts: { barberId: string; blockId: string }): Promise<boolean> {
+  const rows = await db
+    .delete(timeBlocks)
+    .where(and(eq(timeBlocks.id, opts.blockId), eq(timeBlocks.barberId, opts.barberId)))
+    .returning({ id: timeBlocks.id });
+  return rows.length > 0;
+}
+
+/**
+ * Case « prévenu » d'un client touché par un imprévu : le RDV est annulé (par le barber) et
+ * la date est notée. Seulement pour un RDV actif de ce barber qui chevauche un imprévu.
+ */
+export async function markImprevuNotified(db: Db, opts: { barberId: string; appointmentId: string }): Promise<boolean> {
+  const rows = await db
+    .update(appointments)
+    .set({ status: 'annule', cancelledAt: sql`now()`, cancelledBy: 'barber', imprevuNotifiedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(appointments.id, opts.appointmentId),
+        eq(appointments.barberId, opts.barberId),
+        inArray(appointments.status, [...UPCOMING_STATUSES]),
+        sql`exists (select 1 from ${timeBlocks} where ${timeBlocks.barberId} = ${opts.barberId}
+              and ${timeBlocks.kind} = 'imprevu'
+              and ${timeBlocks.startsAt} < ${appointments.endsAt} and ${timeBlocks.endsAt} > ${appointments.startsAt})`,
+      ),
+    )
+    .returning({ id: appointments.id });
+  return rows.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Venu / lapin
+// ---------------------------------------------------------------------------
+
+export type Attendance = 'honore' | 'lapin';
+
+/**
+ * Le client est venu (honoré) ou n'est pas venu (lapin). Possible seulement une fois l'heure du
+ * RDV passée. On peut corriger (venu ↔ lapin) : les compteurs du client suivent.
+ * Ces compteurs servent au PS avis Google (3 RDV honorés) et aux habitués fiables (étape 4).
+ */
+export async function setAttendance(
+  db: Db,
+  opts: { barberId: string; appointmentId: string; outcome: Attendance; now: Date },
+): Promise<'ok' | 'introuvable' | 'trop_tot' | 'conflit'> {
+  try {
+    return await db.transaction(async (tx) => {
+      const [a] = await tx
+        .select({ status: appointments.status, startsAt: appointments.startsAt, clientId: appointments.clientId })
+        .from(appointments)
+        .where(and(eq(appointments.id, opts.appointmentId), eq(appointments.barberId, opts.barberId)))
+        .for('update');
+      if (!a || !['confirme', 'non_confirme', 'honore', 'lapin'].includes(a.status)) return 'introuvable';
+      if (a.startsAt > opts.now) return 'trop_tot';
+      if (a.status === opts.outcome) return 'ok';
+      await tx
+        .update(appointments)
+        .set({ status: opts.outcome, updatedAt: sql`now()` })
+        .where(eq(appointments.id, opts.appointmentId));
+      if (a.clientId) {
+        const honored = (opts.outcome === 'honore' ? 1 : 0) - (a.status === 'honore' ? 1 : 0);
+        const noShow = (opts.outcome === 'lapin' ? 1 : 0) - (a.status === 'lapin' ? 1 : 0);
+        await tx
+          .update(clients)
+          .set({
+            honoredCount: sql`greatest(0, ${clients.honoredCount} + ${honored})`,
+            noShowCount: sql`greatest(0, ${clients.noShowCount} + ${noShow})`,
+          })
+          .where(eq(clients.id, a.clientId));
+      }
+      return 'ok';
+    });
+  } catch (err) {
+    // Lapin → venu alors qu'un autre RDV a été pris entre-temps sur la place libérée.
+    if (isOverlapError(err)) return 'conflit';
+    throw err;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Occupation du fauteuil (seule chose que le gérant voit d'un loueur)
+// ---------------------------------------------------------------------------
+
+type Interval = [number, number];
+
+function merge(intervals: Interval[]): Interval[] {
+  const sorted = [...intervals].sort((a, b) => a[0] - b[0]);
+  const out: Interval[] = [];
+  for (const [s, e] of sorted) {
+    const last = out[out.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else out.push([s, e]);
+  }
+  return out;
+}
+
+function subtract(base: Interval[], minus: Interval[]): Interval[] {
+  let out = base;
+  for (const [ms, me] of merge(minus)) {
+    out = out.flatMap(([s, e]): Interval[] => {
+      if (me <= s || ms >= e) return [[s, e]];
+      const parts: Interval[] = [];
+      if (ms > s) parts.push([s, ms]);
+      if (me < e) parts.push([me, e]);
+      return parts;
+    });
+  }
+  return out;
+}
+
+const total = (xs: Interval[]) => xs.reduce((n, [s, e]) => n + (e - s), 0);
+const clip = (xs: Interval[], within: Interval[]) =>
+  within.flatMap(([ws, we]) => xs.map(([s, e]): Interval => [Math.max(s, ws), Math.min(e, we)]).filter(([s, e]) => s < e));
+
+/**
+ * Occupation sur `days` jours à partir de `fromDay` : minutes ouvertes (horaires moins
+ * blocages) et minutes réservées dedans. Aucune donnée client.
+ */
+export async function occupancy(
+  db: Db,
+  opts: { barberId: string; fromDay: string; days: number },
+): Promise<{ openMinutes: number; bookedMinutes: number; percent: number | null }> {
+  const from = parisDateTime(opts.fromDay, 0);
+  const to = parisDateTime(addDays(opts.fromDay, opts.days), 0);
+  const [hours, blocks, appts] = await Promise.all([
+    db.select().from(workingHours).where(eq(workingHours.barberId, opts.barberId)),
+    db
+      .select({ s: timeBlocks.startsAt, e: timeBlocks.endsAt })
+      .from(timeBlocks)
+      .where(and(eq(timeBlocks.barberId, opts.barberId), lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from))),
+    db
+      .select({ s: appointments.startsAt, e: appointments.endsAt })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.barberId, opts.barberId),
+          inArray(appointments.status, [...BUSY_STATUSES]),
+          lt(appointments.startsAt, to),
+          gt(appointments.endsAt, from),
+        ),
+      ),
+  ]);
+  const open: Interval[] = [];
+  for (let i = 0; i < opts.days; i++) {
+    const day = addDays(opts.fromDay, i);
+    for (const h of hours.filter((x) => x.weekday === isoWeekday(day))) {
+      open.push([
+        parisDateTime(day, timeToMinutes(h.startTime)).getTime(),
+        parisDateTime(day, timeToMinutes(h.endTime)).getTime(),
+      ]);
+    }
+  }
+  const available = subtract(merge(open), blocks.map((b): Interval => [b.s.getTime(), b.e.getTime()]));
+  const booked = clip(merge(appts.map((a): Interval => [a.s.getTime(), a.e.getTime()])), available);
+  const openMinutes = Math.round(total(available) / 60_000);
+  const bookedMinutes = Math.round(total(booked) / 60_000);
+  return { openMinutes, bookedMinutes, percent: openMinutes > 0 ? Math.round((bookedMinutes * 100) / openMinutes) : null };
+}
+

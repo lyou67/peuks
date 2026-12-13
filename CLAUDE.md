@@ -170,14 +170,25 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 |---|---|---|
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
-| 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | à faire |
+| 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (en simulation, 13/12/2026) |
 | 4 | Rappel J-1, liste d'attente à 3, cascade des retards, retard client. Modèles soumis à Meta. | à faire |
 | 5 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 | 6 | Bilan du dimanche + suivi du coût Meta par RDV. | à faire |
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
-**Étape 1 terminée le 13/12/2026** : bot déployé sur Railway, `WHATSAPP_DRY_RUN=false`, vrai message reçu et vraie réponse reçue sur un téléphone (numéro de test Meta). L'étape 2 a été faite en parallèle, en simulation ; il reste à la rejouer avec un vrai téléphone (voir « Ce qui reste », point 2). **Prochaine étape : l'étape 3.**
+**Étape 1 terminée le 13/12/2026** : bot déployé sur Railway, `WHATSAPP_DRY_RUN=false`, vrai message reçu et vraie réponse reçue sur un téléphone (numéro de test Meta). L'étape 2 a été faite en parallèle, en simulation ; il reste à la rejouer avec un vrai téléphone (voir « Ce qui reste », point 2).
+
+### Étape 3 : ce qui est fait (13/12/2026, en simulation)
+- Accès par **lien secret personnel** (`/b/<code>`, empreinte SHA-256 en base, session signée 30 jours). Couper un lien ferme aussitôt ses sessions. Le gérant coupe / recrée les liens de ses salariés et le sien ; ceux d'un loueur seulement par `npm run access:link`.
+- **Permissions** (`src/web/permissions.ts`, testées) : le gérant ne voit d'un loueur que l'occupation du fauteuil ; un salarié gère sa journée mais pas ses horaires ni ses prix ; un loueur règle tout chez lui, fiche comprise (colonnes de `barbers`, utilisées par le bot).
+- Planning du jour, **retards** (cascade, trou qui absorbe, seuil > 10 min, jamais « viens plus tôt » imposé), **imprévu** (plage fermée tout de suite, RDV annulé seulement quand le barber coche « prévenu »), bloquer (refusé s'il y a un RDV), venu / lapin (compteurs `honored_count` / `no_show_count`).
+- Pas d'envoi WhatsApp depuis l'écran : bouton « Ouvrir WhatsApp » (lien `wa.me`, message pré-rempli de `fr.ts`) + case « prévenu ».
+- **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4.
+- Migration `0005_ecran_barber` **pas encore appliquée sur Supabase**. 183 tests (`npm test`).
+- **Reste** : appliquer 0005, ajouter `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, créer le lien du gérant, essayer l'écran sur un vrai téléphone.
+
+**Prochaine étape : l'étape 4.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -205,14 +216,13 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 ### Points techniques à régler plus tard
 - **Étape 4 — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
-- **Étape 3 — réglages posés à l'étape 2, à rendre modifiables sur l'écran barber** : écart entre les créneaux (`barbers.slot_step_minutes`, 30 par défaut), délai minimum avant un RDV (`barbers.min_booking_notice_minutes`, 60 par défaut), adresse du salon (`salons.address`, affichée dans « C'est calé ✅ »). Les noms de prestation de plus de 24 caractères sont coupés dans les listes WhatsApp : limiter la saisie.
-- **Étape 3 — fiche du salon modifiable** (champs de `salons`, tous optionnels) : adresse (150 caractères max), accès (120), moyens de paiement (120), tarifs affichés (300), âge minimum enfant (1 à 17 ans), règle en cas de retard (200), lien d'avis Google (`https://…`, 300), interrupteur du PS avis (`review_ps_enabled`). Les longueurs sont plafonnées en base pour que la fiche tienne dans un message court. **Mode loueur** : ses clients ne voient que l'adresse et l'accès du salon ; prévoir sa propre fiche (tarifs, paiement, âge, retard), réglée par lui seul (§5).
-- **Étape 3 ou 4 — RDV honorés** : rien n'augmente encore `clients.honored_count` (ni `no_show_count`). Il faudra marquer les RDV honorés et les lapins (écran barber, ou automatiquement après l'heure sauf lapin signalé). D'ici là, le PS avis Google n'apparaît pour aucun client, et la règle des habitués fiables (§4.3) ne peut pas s'appliquer.
-- **Étape 3 — bloquer un créneau** : les blocages (`time_blocks`) ne font pas partie de la contrainte anti double réservation. Au moment de bloquer, vérifier qu'aucun RDV n'existe sur la plage (et proposer de prévenir les clients concernés).
+- **Fait à l'étape 3** : réglages des créneaux, fiche du salon et fiche du loueur modifiables sur l'écran (noms de prestation limités à 24 caractères).
+- **Bloquer un créneau** (fait à l'étape 3) : refusé s'il y a un RDV, avec renvoi vers « Imprévu ». Petite fenêtre de course restante : un client qui valide son « Oui » pendant le clic « Bloquer » (les blocages ne sont pas dans la contrainte d'exclusion).
+- **Étape 4 — RDV honorés automatiquement** : l'écran permet « venu / lapin » ; à l'étape 4, marquer « honoré » automatiquement après l'heure (sauf lapin signalé) pour que les compteurs servent aux rappels.
 - **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
 - **Étape 5 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 5 devra trier.
-- **Étape 5 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur, mêmes limites que la fiche (adresse et accès seulement).
-- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. Préférer des notifications sur l'écran barber (page web + notifications du navigateur) et garder WhatsApp en secours. **À trancher à l'étape 3.**
+- **Étape 5 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur : adresse et accès du salon, plus sa propre fiche.
+- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. **Tranché à l'étape 3** : écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4.
 
 ---
 

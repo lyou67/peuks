@@ -50,7 +50,7 @@ export interface FlowContext {
   now: Date;
   maxBotMessages: number;
   number: { id: string; phoneNumberId: string };
-  barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur' };
+  barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur'; ownProfile?: S.RenterOwnProfile };
   salon: S.SalonProfile & { googleReviewUrl: string | null; reviewPsEnabled: boolean };
   client: { id: string; waId: string; rgpdNoticeSentAt: Date | null };
 }
@@ -177,7 +177,8 @@ class BookingFlow {
 
   /** Fiche du salon telle que la voit ce client (null si rien à montrer). */
   private salonInfo(): string | null {
-    return S.salonInfoText(this.ctx.salon, this.ctx.barber.status === 'loueur');
+    const { status, ownProfile } = this.ctx.barber;
+    return S.salonInfoText(this.ctx.salon, status === 'loueur' ? (ownProfile ?? S.EMPTY_RENTER_PROFILE) : null);
   }
 
   /**

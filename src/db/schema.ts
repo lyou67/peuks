@@ -87,6 +87,8 @@ export const conversationStepEnum = pgEnum('conversation_step', [
   'validation',
 ]);
 export const conversationIntentEnum = pgEnum('conversation_intent', ['reserver', 'modifier', 'annuler']);
+/** Qui ouvre l'écran barber : un barber (son agenda) ou le gérant (le salon). */
+export const accessRoleEnum = pgEnum('access_role', ['barber', 'gerant']);
 
 // ---------------------------------------------------------------------------
 // Organisation
@@ -177,12 +179,22 @@ export const barbers = pgTable(
     slotStepMinutes: integer('slot_step_minutes').notNull().default(30),
     /** Délai minimum avant un RDV : pas de créneau proposé dans les N minutes qui viennent. */
     minBookingNoticeMinutes: integer('min_booking_notice_minutes').notNull().default(60),
+    // Fiche propre d'un barber LOUEUR (réglée par lui seul, CLAUDE.md §5). Ignorée pour un salarié :
+    // ses clients voient la fiche du salon. Mêmes plafonds que la fiche du salon.
+    paymentMethods: text('payment_methods'),
+    displayedPrices: text('displayed_prices'),
+    childMinAge: smallint('child_min_age'),
+    latePolicy: text('late_policy'),
     createdAt: createdAt(),
   },
   (t) => [
     index('barbers_salon_idx').on(t.salonId),
     check('barbers_slot_step_ck', sql`${t.slotStepMinutes} between 5 and 240`),
     check('barbers_min_notice_ck', sql`${t.minBookingNoticeMinutes} between 0 and 10080`),
+    check('barbers_payment_methods_len_ck', sql`char_length(${t.paymentMethods}) <= 120`),
+    check('barbers_displayed_prices_len_ck', sql`char_length(${t.displayedPrices}) <= 300`),
+    check('barbers_child_min_age_ck', sql`${t.childMinAge} between 1 and 17`),
+    check('barbers_late_policy_len_ck', sql`char_length(${t.latePolicy}) <= 200`),
   ],
 );
 
@@ -337,6 +349,8 @@ export const appointments = pgTable(
     clientLateDecidedAt: tstz('client_late_decided_at'),
     /** Décalage (retard du barber) déjà annoncé au client. Ne redescend jamais. */
     notifiedShiftMinutes: integer('notified_shift_minutes').notNull().default(0),
+    /** Imprévu du barber : date où il a prévenu lui-même le client (le RDV est alors annulé). */
+    imprevuNotifiedAt: tstz('imprevu_notified_at'),
     createdAt: createdAt(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
@@ -517,3 +531,37 @@ export const conversations = pgTable('conversations', {
   lastInboundAt: tstz('last_inbound_at').notNull().defaultNow(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Accès à l'écran barber
+// ---------------------------------------------------------------------------
+
+/**
+ * Lien secret personnel vers l'écran barber (https://…/b/<code>). Seule l'empreinte SHA-256 du
+ * code est stockée : la base seule ne permet pas d'ouvrir l'écran. Un lien coupé (`revoked_at`)
+ * ferme aussitôt toutes les sessions ouvertes avec lui.
+ * - rôle `barber` : l'agenda de CE barber (`barber_id` obligatoire) ;
+ * - rôle `gerant` : le salon (`barber_id` vide). Il ne voit jamais l'agenda d'un loueur (§5).
+ */
+export const accessLinks = pgTable(
+  'access_links',
+  {
+    id: id(),
+    salonId: uuid('salon_id')
+      .notNull()
+      .references(() => salons.id, { onDelete: 'cascade' }),
+    barberId: uuid('barber_id').references(() => barbers.id, { onDelete: 'cascade' }),
+    role: accessRoleEnum('role').notNull(),
+    tokenHash: text('token_hash').notNull().unique(),
+    createdAt: createdAt(),
+    lastUsedAt: tstz('last_used_at'),
+    revokedAt: tstz('revoked_at'),
+  },
+  (t) => [
+    check(
+      'access_links_role_ck',
+      sql`(${t.role} = 'barber' and ${t.barberId} is not null) or (${t.role} = 'gerant' and ${t.barberId} is null)`,
+    ),
+    index('access_links_salon_idx').on(t.salonId),
+  ],
+);

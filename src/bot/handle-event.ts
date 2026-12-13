@@ -45,6 +45,12 @@ async function findNumber(db: Db, phoneNumberId: string) {
       barberStatus: barbers.status,
       slotStepMinutes: barbers.slotStepMinutes,
       minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
+      own: {
+        paymentMethods: barbers.paymentMethods,
+        displayedPrices: barbers.displayedPrices,
+        childMinAge: barbers.childMinAge,
+        latePolicy: barbers.latePolicy,
+      },
       salon: {
         name: salons.name,
         address: salons.address,
@@ -191,6 +197,12 @@ async function handleMessage(
         status: number.barberStatus,
         slotStepMinutes: number.slotStepMinutes,
         minBookingNoticeMinutes: number.minBookingNoticeMinutes,
+        ownProfile: {
+          paymentMethods: number.own?.paymentMethods ?? null,
+          displayedPrices: number.own?.displayedPrices ?? null,
+          childMinAge: number.own?.childMinAge ?? null,
+          latePolicy: number.own?.latePolicy ?? null,
+        },
       },
       salon: {
         name: number.salon?.name ?? '',

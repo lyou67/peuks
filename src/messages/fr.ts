@@ -174,4 +174,18 @@ export const fr = {
 
   /** Plafond de messages du bot atteint pour ce RDV : on passe la main au barber. */
   plafond: (barber: string) => `Je te laisse voir directement avec ${barber} 🙂`,
+
+  // Messages PRÉ-REMPLIS dans un lien wa.me, envoyés à la main par le barber depuis son écran
+  // (étape 3 : le bot n'envoie encore ni alerte de retard ni imprévu). Aucun coût Meta.
+  barberEcrit: {
+    imprevu: (prenom: string | null, debut: Date, memeJour: boolean) =>
+      `Salut${prenom ? ` ${prenom}` : ''}, imprévu ${memeJour ? "aujourd'hui" : 'de mon côté'} : ton RDV de ${
+        memeJour ? heure(debut) : quand(debut)
+      } est annulé. Réponds-moi pour en reprendre un.`,
+    retard: (prenom: string | null, debut: Date, nouveau: Date) =>
+      `Salut${prenom ? ` ${prenom}` : ''}, j'ai un peu de retard : ton RDV de ${heure(debut)} passe à ${heure(nouveau)}. Désolé !`,
+    /** Jamais d'obligation de venir plus tôt (CLAUDE.md §4.5). */
+    plusTot: (prenom: string | null, possible: Date) =>
+      `Salut${prenom ? ` ${prenom}` : ''}, ça avance mieux que prévu : tu peux venir à ${heure(possible)} si t'es dispo. Sinon pas de souci, viens à l'heure que je t'ai dite.`,
+  },
 } as const;

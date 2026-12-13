@@ -91,7 +91,7 @@ describe('limites de Meta', () => {
 
   it('1er message, pire cas : il reste court', () => {
     const upcoming = [rdv('2026-12-19T13:00:00Z'), rdv('2026-12-23T09:30:00Z')];
-    const fiche = salonInfoText(FICHE_PLEINE, false)!;
+    const fiche = salonInfoText(FICHE_PLEINE, null)!;
     for (const services of [SERVICES.slice(0, 7), SERVICES.slice(0, 8), SERVICES.slice(0, 9), SERVICES.slice(0, 10), SERVICES, []]) {
       for (const u of [[], upcoming]) {
         for (const salonInfo of [null, fiche]) {
@@ -108,7 +108,7 @@ describe('limites de Meta', () => {
   });
 
   it('fiche du salon : remplie au maximum, elle reste sous 1 100 caractères', () => {
-    expect(salonInfoText(FICHE_PLEINE, false)!.length).toBeLessThan(1100);
+    expect(salonInfoText(FICHE_PLEINE, null)!.length).toBeLessThan(1100);
   });
 
   it('prestations : 10 lignes maximum, pages au-delà', () => {

@@ -14,7 +14,8 @@
     "db:seed": "tsx src/db/seed.ts",
     "db:seed-agenda": "tsx src/db/seed-agenda.ts",
     "simulate": "tsx scripts/simulate.ts",
-    "meta:check": "tsx scripts/meta-check.ts"
+    "meta:check": "tsx scripts/meta-check.ts",
+    "access:link": "tsx scripts/access-link.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

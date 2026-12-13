@@ -1,0 +1,208 @@
+/**
+ * Écran barber de bout en bout : vraie app Fastify + Postgres en mémoire, connexion par lien.
+ */
+import { eq } from 'drizzle-orm';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp, type App } from '../src/app.js';
+import { parisDateTime } from '../src/agenda/time.js';
+import type { Db } from '../src/db/client.js';
+import { appointments, barbers, clients, salons, services, workingHours } from '../src/db/schema.js';
+import { createAccessLink } from '../src/web/access.js';
+import { createSender } from '../src/whatsapp/sender.js';
+import { createTestDb, fakeGraphApi, seedBarber } from './helpers.js';
+
+const SECRET = 'une-cle-de-session-de-test-assez-longue-pour-passer';
+const DAY = '2026-12-19';
+const NOW = parisDateTime(DAY, 14 * 60 + 5);
+
+let db: Db;
+let app: App;
+let salonId: string;
+let karim: { id: string; numberId: string };
+let yanis: string; // loueur
+
+beforeEach(async () => {
+  ({ db } = await createTestDb());
+  const k = await seedBarber(db, { phoneNumberId: 'k', firstName: 'Karim' });
+  salonId = k.salon.id;
+  karim = { id: k.barber.id, numberId: k.number.id };
+  const [y] = await db.insert(barbers).values({ salonId, firstName: 'Yanis', status: 'loueur' }).returning();
+  yanis = y!.id;
+  app = buildApp({
+    db,
+    sender: createSender(db, fakeGraphApi().api),
+    metaAppSecret: 'x',
+    whatsappVerifyToken: 'y',
+    logLevel: 'silent',
+    now: () => NOW,
+    sessionSecret: SECRET,
+    publicBaseUrl: 'https://fade.test',
+  });
+});
+
+afterEach(async () => {
+  await app.close();
+});
+
+/** Ouvre un lien et renvoie le cookie de session. */
+async function login(token: string): Promise<string> {
+  const res = await app.inject({ method: 'GET', url: `/b/${token}` });
+  expect(res.statusCode).toBe(303);
+  const set = String(res.headers['set-cookie']);
+  expect(set).toContain('HttpOnly');
+  expect(set).toContain('SameSite=Lax');
+  return set.split(';')[0]!;
+}
+
+const asGerant = async () => login((await createAccessLink(db, { role: 'gerant', salonId })).token);
+const asBarber = async (barberId: string) => login((await createAccessLink(db, { role: 'barber', salonId, barberId })).token);
+
+const get = (url: string, cookie?: string) => app.inject({ method: 'GET', url, headers: cookie ? { cookie } : {} });
+const post = (url: string, form: Record<string, string>, cookie?: string, extra: Record<string, string> = {}) =>
+  app.inject({
+    method: 'POST',
+    url,
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie } : {}), ...extra },
+    payload: new URLSearchParams(form).toString(),
+  });
+
+/** Messages pré-remplis des liens wa.me de la page, décodés. */
+const waTexts = (page: string) => [...page.matchAll(/wa\.me\/\d+\?text=([^"]+)/g)].map((m) => decodeURIComponent(m[1]!).replace(/&#39;/g, "'"));
+
+async function addAppt(barberId: string, h: number, m: number, firstName = 'Sami', waId = '33600000001') {
+  const [c] = await db.insert(clients).values({ whatsappNumberId: karim.numberId, waId, firstName }).returning();
+  const [a] = await db
+    .insert(appointments)
+    .values({ barberId, clientId: c!.id, startsAt: parisDateTime(DAY, h * 60 + m), endsAt: parisDateTime(DAY, h * 60 + m + 30), status: 'confirme' })
+    .returning();
+  return a!;
+}
+
+describe('connexion', () => {
+  it('sans session : page de connexion ; lien inconnu : 404 ; écran sans SESSION_SECRET : 503', async () => {
+    expect((await get('/ecran')).statusCode).toBe(401);
+    expect((await get('/b/inconnu-inconnu-inconnu-inconnu')).statusCode).toBe(404);
+    const off = buildApp({ db, sender: createSender(db, fakeGraphApi().api), metaAppSecret: 'x', whatsappVerifyToken: 'y', logLevel: 'silent' });
+    expect((await off.inject({ method: 'GET', url: '/ecran' })).statusCode).toBe(503);
+    await off.close();
+  });
+
+  it('un barber arrive sur SON planning ; un cookie trafiqué est refusé', async () => {
+    const cookie = await asBarber(karim.id);
+    const res = await get('/ecran', cookie);
+    expect(res.headers.location).toBe(`/ecran/barber/${karim.id}`);
+    expect((await get(`/ecran/barber/${karim.id}`, cookie)).statusCode).toBe(200);
+    expect((await get(`/ecran/barber/${karim.id}`, cookie.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')))).statusCode).toBe(401);
+  });
+
+  it('couper un lien ferme aussitôt la session ouverte avec lui', async () => {
+    const gerant = await asGerant();
+    const cookie = await asBarber(karim.id);
+    expect((await post('/ecran/salon/liens', { barber: karim.id, action: 'couper' }, gerant)).statusCode).toBe(303);
+    expect((await get(`/ecran/barber/${karim.id}`, cookie)).statusCode).toBe(401);
+  });
+
+  it('nouveau lien : l’ancien ne marche plus, le nouveau oui (affiché une seule fois)', async () => {
+    const gerant = await asGerant();
+    const old = await createAccessLink(db, { role: 'barber', salonId, barberId: karim.id });
+    const res = await post('/ecran/salon/liens', { barber: karim.id, action: 'nouveau' }, gerant);
+    const url = /https:\/\/fade\.test\/b\/([A-Za-z0-9_-]+)/.exec(res.body)![1]!;
+    expect((await get(`/b/${old.token}`)).statusCode).toBe(404);
+    expect((await get(`/b/${url}`)).statusCode).toBe(303);
+  });
+
+  it('formulaire envoyé depuis un autre site : refusé', async () => {
+    const cookie = await asBarber(karim.id);
+    const res = await post(`/ecran/barber/${karim.id}/retard`, { kind: 'plus_10' }, cookie, { origin: 'https://pirate.example', host: 'fade.test' });
+    expect(res.statusCode).toBe(403);
+  });
+});
+
+describe('mode loueur : le gérant ne voit que l’occupation', () => {
+  it('planning, réglages, actions et liens d’un loueur : refusés au gérant', async () => {
+    const gerant = await asGerant();
+    expect((await get(`/ecran/barber/${yanis}`, gerant)).statusCode).toBe(403);
+    expect((await get(`/ecran/barber/${yanis}/reglages`, gerant)).statusCode).toBe(403);
+    expect((await post(`/ecran/barber/${yanis}/horaires`, { j1: '10h-19h' }, gerant)).statusCode).toBe(403);
+    expect((await post(`/ecran/barber/${yanis}/retard`, { kind: 'plus_10' }, gerant)).statusCode).toBe(403);
+    expect((await post('/ecran/salon/liens', { barber: yanis, action: 'nouveau' }, gerant)).statusCode).toBe(403);
+    const home = await get('/ecran', gerant);
+    expect(home.body).toContain('Fauteuil occupé');
+    expect(home.body).not.toContain(`/ecran/barber/${yanis}`);
+  });
+
+  it('le loueur règle ses horaires et sa fiche ; le bot montre SA fiche à ses clients', async () => {
+    const cookie = await asBarber(yanis);
+    expect((await post(`/ecran/barber/${yanis}/horaires`, { j6: '10h-13h, 14h-19h' }, cookie)).statusCode).toBe(303);
+    expect(await db.select().from(workingHours).where(eq(workingHours.barberId, yanis))).toHaveLength(2);
+    expect((await post(`/ecran/barber/${yanis}/fiche`, { paiement: 'Espèces seulement' }, cookie)).statusCode).toBe(303);
+    expect((await db.select().from(barbers).where(eq(barbers.id, yanis)))[0]!.paymentMethods).toBe('Espèces seulement');
+  });
+
+  it('un salarié ne modifie pas ses horaires ni ses prestations (réglés par le gérant)', async () => {
+    const cookie = await asBarber(karim.id);
+    expect((await post(`/ecran/barber/${karim.id}/horaires`, { j6: '10h-19h' }, cookie)).statusCode).toBe(403);
+    expect((await post(`/ecran/barber/${karim.id}/prestations`, { nom: 'Coupe', duree: '30', prix: '20' }, cookie)).statusCode).toBe(403);
+    const gerant = await asGerant();
+    expect((await post(`/ecran/barber/${karim.id}/prestations`, { nom: 'Coupe', duree: '30', prix: '20', actif: 'on' }, gerant)).statusCode).toBe(303);
+    expect(await db.select().from(services).where(eq(services.barberId, karim.id))).toHaveLength(1);
+  });
+});
+
+describe('planning du jour', () => {
+  it('retard : les clients décalés de plus de 10 min apparaissent avec un lien WhatsApp pré-rempli', async () => {
+    await addAppt(karim.id, 14, 0, 'Ali', '33600000001');
+    await addAppt(karim.id, 14, 30, 'Sami', '33600000002');
+    const cookie = await asBarber(karim.id);
+    await post(`/ecran/barber/${karim.id}/retard`, { kind: 'plus_20' }, cookie);
+    const page = (await get(`/ecran/barber/${karim.id}`, cookie)).body;
+    expect(page).toContain('20 min');
+    expect(page).toContain('https://wa.me/33600000002?text=');
+    expect(waTexts(page).join()).toContain('ton RDV de 14h30 passe à 14h50');
+    // Ali est déjà installé (14h) : pas à prévenir.
+    expect(page).not.toContain('https://wa.me/33600000001');
+  });
+
+  it('imprévu : lien WhatsApp « RDV annulé », puis « prévenu » annule le RDV', async () => {
+    const a = await addAppt(karim.id, 16, 0);
+    const cookie = await asBarber(karim.id);
+    expect((await post(`/ecran/barber/${karim.id}/imprevu`, { jour: DAY, debut: '15:00', fin: '19:00' }, cookie)).statusCode).toBe(303);
+    const page = (await get(`/ecran/barber/${karim.id}?jour=${DAY}`, cookie)).body;
+    expect(waTexts(page).join()).toContain("Salut Sami, imprévu aujourd'hui : ton RDV de 16h est annulé");
+    await post(`/ecran/barber/${karim.id}/imprevu/prevenu`, { jour: DAY, rdv: a.id }, cookie);
+    expect((await db.select().from(appointments).where(eq(appointments.id, a.id)))[0]!.status).toBe('annule');
+  });
+
+  it('bloquer une plage déjà prise : refusé avec un message clair', async () => {
+    await addAppt(karim.id, 16, 0);
+    const cookie = await asBarber(karim.id);
+    const res = await post(`/ecran/barber/${karim.id}/bloquer`, { jour: DAY, debut: '15:30', fin: '16:30' }, cookie);
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toContain('Utilise « Imprévu »');
+  });
+
+  it('un prénom de client piégé est affiché comme du texte, jamais exécuté', async () => {
+    await addAppt(karim.id, 16, 0, '<script>alert(1)</script>');
+    const cookie = await asBarber(karim.id);
+    const page = (await get(`/ecran/barber/${karim.id}`, cookie)).body;
+    expect(page).not.toContain('<script>alert(1)</script>');
+    expect(page).toContain('&lt;script&gt;');
+  });
+
+  it('venu : le compteur du client augmente (sert au PS avis Google)', async () => {
+    const a = await addAppt(karim.id, 14, 0);
+    const cookie = await asBarber(karim.id);
+    await post(`/ecran/barber/${karim.id}/presence`, { jour: DAY, rdv: a.id, resultat: 'honore' }, cookie);
+    expect((await db.select().from(clients))[0]!.honoredCount).toBe(1);
+  });
+});
+
+describe('fiche du salon', () => {
+  it('le gérant la modifie, un barber non', async () => {
+    const cookie = await asBarber(karim.id);
+    expect((await post('/ecran/salon/fiche', { adresse: 'x' }, cookie)).statusCode).toBe(403);
+    const gerant = await asGerant();
+    expect((await post('/ecran/salon/fiche', { adresse: '12 rue Oberkampf', ps_avis: 'on' }, gerant)).statusCode).toBe(303);
+    expect((await db.select().from(salons))[0]!.address).toBe('12 rue Oberkampf');
+  });
+});

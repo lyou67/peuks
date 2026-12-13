@@ -79,6 +79,17 @@ Les cas difficiles à jouer à la main (deux « Oui » à la même milliseconde,
 
 Le PS « Un avis Google aide beaucoup le salon → lien » n'apparaît pas encore pour un vrai client : il faut au moins 3 RDV honorés, et rien ne marque encore un RDV comme honoré (écran barber, étape 3).
 
+## Écran barber (étape 3)
+
+Page web pour mobile, ouverte par un **lien secret personnel** (`https://…/b/<code>`) qui pose une session de 30 jours. Variables : `SESSION_SECRET` (sans elle, l'écran est désactivé, le bot marche) et `PUBLIC_BASE_URL`.
+
+- **Barber** : planning du jour (◂ ▸), retard (+10, +20, −10, À l'heure), clients à prévenir avec un bouton « Ouvrir WhatsApp » (message pré-rempli) et « ✓ Prévenu », bloquer un créneau ou un jour off, « Imprévu », venu / lapin.
+- **Gérant** : équipe, fiche du salon, couper ou recréer le lien d'un salarié (et le sien). D'un **loueur**, il ne voit que l'occupation du fauteuil : ni agenda, ni horaires, ni prix, ni lien.
+- **Salarié** : ses horaires, prestations et prix sont réglés par le gérant. **Loueur** : il règle tout lui-même, y compris sa fiche (paiement, tarifs, âge, retard).
+- Rien ne part encore sur WhatsApp depuis l'écran : c'est le barber qui envoie (étape 4 = envois automatiques).
+
+Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché une seule fois). Ensuite, le gérant crée ceux de ses salariés depuis son écran.
+
 ## Scripts
 
 | Commande | Rôle |
@@ -94,6 +105,7 @@ Le PS « Un avis Google aide beaucoup le salon → lien » n'apparaît pas encor
 | `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"] [--avis "https://…"] [--sans-fiche]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) et la fiche du salon de démo |
 | `npm run simulate -- texte "…"` / `choix 2` | Envoie un faux webhook signé au serveur local |
 | `npm run meta:check -- --phone-number-id …` | Vérifie le token Meta du `.env` (lecture seule : aucun message envoyé, aucun accès à la base) |
+| `npm run access:link -- --barber Karim` / `--gerant --salon "…"` / `--liste` / `--couper` | Liens d'accès à l'écran barber (seul moyen pour un loueur) |
 
 ## Les deux URL Supabase
 
@@ -133,17 +145,18 @@ Logs : service > **Deployments** > **View logs**. En simulation, les réponses d
 ```
 src/
   server.ts            point d'entrée (lit la config, démarre Fastify)
-  app.ts               routes : /health, GET /webhook, POST /webhook
+  app.ts               routes : /health, GET /webhook, POST /webhook (+ écran barber)
+  web/                 écran barber : liens d'accès et sessions, permissions salon / loueur, routes, pages HTML
   config.ts            variables d'environnement
   bot/handle-event.ts  idempotence, statuts, client ; passe les messages au parcours
   bot/flow.ts          le parcours : réserver, modifier, annuler (étapes, récap, « Oui »)
   bot/screens.ts       construit chaque message (liste, boutons, texte)
   bot/conversation.ts  mémoire du parcours en base (table conversations)
-  agenda/              heure de Paris, calcul des créneaux libres, écriture des RDV
+  agenda/              heure de Paris, créneaux libres, RDV, retards (cascade), blocages / imprévu, réglages
   whatsapp/            signature, lecture des webhooks, envoi, limites Meta, outils de simulation
   messages/fr.ts       TOUS les textes envoyés aux clients
   db/                  schéma Drizzle, connexion, migrations, seeds
-drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon)
+drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon, 0005 = écran barber)
 test/                  tests Vitest
 ```
 
