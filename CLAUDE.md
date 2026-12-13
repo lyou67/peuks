@@ -185,8 +185,8 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 - Planning du jour, **retards** (cascade, trou qui absorbe, seuil > 10 min, jamais « viens plus tôt » imposé), **imprévu** (plage fermée tout de suite, RDV annulé seulement quand le barber coche « prévenu »), bloquer (refusé s'il y a un RDV), venu / lapin (compteurs `honored_count` / `no_show_count`).
 - Pas d'envoi WhatsApp depuis l'écran : bouton « Ouvrir WhatsApp » (lien `wa.me`, message pré-rempli de `fr.ts`) + case « prévenu ».
 - **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4.
-- Migration `0005_ecran_barber` **pas encore appliquée sur Supabase**. 183 tests (`npm test`).
-- **Reste** : appliquer 0005, ajouter `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, créer le lien du gérant, essayer l'écran sur un vrai téléphone.
+- Migration `0005_ecran_barber` **appliquée sur Supabase le 13/12/2026** (table `access_links` avec RLS, colonnes vérifiées). 183 tests (`npm test`).
+- **Reste** : ajouter `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, créer le lien du gérant, essayer l'écran sur un vrai téléphone.
 
 **Prochaine étape : l'étape 4.**
 
