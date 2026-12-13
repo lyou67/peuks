@@ -168,7 +168,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 | Étape | Contenu | Statut |
 |---|---|---|
-| 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **en cours** |
+| 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | à faire |
 | 4 | Rappel J-1, liste d'attente à 3, cascade des retards, retard client. Modèles soumis à Meta. | à faire |
@@ -177,7 +177,7 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
-**Étape en cours : l'étape 1** (il ne lui manque que le vrai test d'envoi, `WHATSAPP_DRY_RUN=false`). L'étape 2 a été faite en parallèle, **uniquement en mode simulation** (`WHATSAPP_DRY_RUN=true`), à la demande du porteur du projet. Prochaine étape après l'étape 1 : l'étape 3.
+**Étape 1 terminée le 13/12/2026** : bot déployé sur Railway, `WHATSAPP_DRY_RUN=false`, vrai message reçu et vraie réponse reçue sur un téléphone (numéro de test Meta). L'étape 2 a été faite en parallèle, en simulation ; il reste à la rejouer avec un vrai téléphone (voir « Ce qui reste », point 2). **Prochaine étape : l'étape 3.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -189,11 +189,12 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 - Supabase : migrations `0000` à `0004` appliquées ; agenda et fiche de démo de Karim installés (`npm run db:seed-agenda`). La checklist du README a été déroulée sur Supabase **avant** les ajouts fiche / PS / « ◂ Plus tôt » (clients et RDV de test supprimés ensuite).
 
 ### Ce qui reste
-**1. Pour finir l'étape 1 (priorité)**
+**1. Pour finir l'étape 1 : tout est fait**
 - ✅ **Déploiement sur Railway** (service web + variables d'environnement) : fait le 13/12/2026.
 - ✅ **Token d'accès Meta permanent** (utilisateur système `fade-bot`) : fait le 13/12/2026 (`npm run meta:check` OK).
 - ✅ **Webhook validé par Meta** (URL Railway `/webhook`, abonné à `messages`) et **vrai message reçu** depuis un téléphone, traité en simulation : fait le 13/12/2026.
-- **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false`) : déclarer le téléphone comme destinataire du numéro de test Meta (5 au maximum), puis passer `WHATSAPP_DRY_RUN=false` sur Railway.
+- ✅ **Vrai test d'envoi** (`WHATSAPP_DRY_RUN=false` sur Railway, téléphone déclaré comme destinataire du numéro de test, 5 au maximum) : le bot a répondu sur le téléphone le 13/12/2026. Ce test a révélé un défaut corrigé dans `2ac2823` : un message refusé par Meta bloquait le client dans le silence.
+- Attention : le token Meta (`WHATSAPP_ACCESS_TOKEN`) et le verify token (`WHATSAPP_VERIFY_TOKEN`) sont deux valeurs différentes ; le 13/12/2026, l'un avait écrasé l'autre (erreur « Authentication Error »). `npm run meta:check` vérifie le token.
 
 **2. Pour sortir l'étape 2 de la simulation** (après l'étape 1)
 - Rejouer la checklist du README avec un vrai téléphone (numéro de test Meta : 5 numéros déclarés au maximum) et vérifier le rendu réel des listes et des boutons.
