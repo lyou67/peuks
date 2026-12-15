@@ -14,7 +14,7 @@ import { createTestDb, fakeGraphApi, seedBarber } from './helpers.js';
 
 const NOW = new Date('2026-12-18T14:00:00Z');
 const H = 60 * 60_000;
-const LIMITS = { maxPaidTemplatesPerBooking: 3, maxOffersPerFreedSlot: 3 };
+const LIMITS = { maxTemplatesPerBooking: { rappel: 1, confirmation_matin: 1, alerte_retard: 2 }, maxOffersPerFreedSlot: 3 };
 
 describe('fenêtre de 24 h (règles pures)', () => {
   it('ouverte juste après un message du client, fermée après 24 h', () => {
@@ -37,12 +37,16 @@ describe('fenêtre de 24 h (règles pures)', () => {
     expect(chooseMode({ windowOpen: false, hasFree: true, hasTemplate: false })).toBeNull();
   });
 
-  it('plafond : bloque le 4e modèle payant d’un RDV, jamais un message libre, jamais l’imprévu', () => {
+  it('plafond PAR TYPE : 1 rappel, 1 message de 10h, 2 alertes ; jamais un message libre, jamais l’imprévu', () => {
     const at = (purpose: Purpose, mode: 'libre' | 'modele', paid: number, offers = 0) =>
-      capReason({ purpose, mode, paidTemplatesForBooking: paid, offersForSlot: offers }, LIMITS);
-    expect(at('rappel', 'modele', 2)).toBeNull();
-    expect(at('alerte_retard', 'modele', 3)).toBe('plafond_modeles');
+      capReason({ purpose, mode, paidTemplatesOfPurpose: paid, offersForSlot: offers }, LIMITS);
+    expect(at('rappel', 'modele', 0)).toBeNull();
+    expect(at('rappel', 'modele', 1)).toBe('plafond_modeles');
+    expect(at('confirmation_matin', 'modele', 1)).toBe('plafond_modeles');
+    expect(at('alerte_retard', 'modele', 1)).toBeNull();
+    expect(at('alerte_retard', 'modele', 2)).toBe('plafond_modeles');
     expect(at('alerte_retard', 'libre', 3)).toBeNull();
+    expect(at('rappel', 'libre', 5)).toBeNull();
     expect(at('imprevu', 'modele', 10)).toBeNull();
     expect(at('conversation', 'libre', 10)).toBeNull();
     expect(at('place_liberee', 'modele', 10, 2)).toBeNull();
@@ -156,12 +160,25 @@ describe('smartSend (avec la base)', () => {
     expect(r).toMatchObject({ outcome: 'envoye', mode: 'modele' });
   });
 
-  it('plafond : 3 modèles payants par RDV (1 rappel + 2 alertes), le 4e ne part pas', async () => {
+  it('plafond par type : 1 rappel, 2 alertes de retard ; le 2e rappel et la 3e alerte ne partent pas', async () => {
     expect(await sender.smartSend(req({ purpose: 'rappel', template: rappel }))).toMatchObject({ outcome: 'envoye' });
+    expect(await sender.smartSend(req({ purpose: 'rappel', template: rappel }))).toEqual({ outcome: 'non_envoye', reason: 'plafond_modeles' });
     expect(await sender.smartSend(req())).toMatchObject({ outcome: 'envoye' });
     expect(await sender.smartSend(req())).toMatchObject({ outcome: 'envoye' });
     expect(await sender.smartSend(req())).toEqual({ outcome: 'non_envoye', reason: 'plafond_modeles' });
     expect(meta.sent).toHaveLength(3);
+  });
+
+  it('les types ne se mangent pas entre eux : le rappel envoyé ne bloque ni le message de 10h ni les alertes', async () => {
+    const matin: TemplateMessage = {
+      def: TEMPLATES.confirmationMatin,
+      params: { heure: '14h', barber: 'Karim', heure_limite: '10h' },
+      buttonIds: ['rappel:oui', 'rappel:non'],
+    };
+    expect(await sender.smartSend(req({ purpose: 'rappel', template: rappel }))).toMatchObject({ outcome: 'envoye' });
+    expect(await sender.smartSend(req({ purpose: 'confirmation_matin', template: matin }))).toMatchObject({ outcome: 'envoye' });
+    expect(await sender.smartSend(req({ purpose: 'confirmation_matin', template: matin }))).toEqual({ outcome: 'non_envoye', reason: 'plafond_modeles' });
+    expect(await sender.smartSend(req())).toMatchObject({ outcome: 'envoye' });
   });
 
   it('plafond atteint : un message libre passe encore si la fenêtre est ouverte', async () => {
@@ -173,7 +190,8 @@ describe('smartSend (avec la base)', () => {
   it('un modèle refusé par Meta ne compte pas dans le plafond', async () => {
     meta.failNextSend();
     expect(await sender.smartSend(req())).toMatchObject({ outcome: 'echec' });
-    for (let i = 0; i < 3; i++) expect(await sender.smartSend(req())).toMatchObject({ outcome: 'envoye' });
+    for (let i = 0; i < 2; i++) expect(await sender.smartSend(req())).toMatchObject({ outcome: 'envoye' });
+    expect(await sender.smartSend(req())).toEqual({ outcome: 'non_envoye', reason: 'plafond_modeles' });
   });
 
   it('l’imprévu passe toujours, même plafond atteint', async () => {

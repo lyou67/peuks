@@ -21,10 +21,18 @@ export interface Config {
   sessionSecret: string | undefined;
   /** Adresse publique du serveur (ex. https://peuks-production.up.railway.app), pour les liens d'accès. */
   publicBaseUrl: string | undefined;
-  /** Plafond de modèles payants par RDV (1 rappel + 2 alertes de retard). */
-  maxPaidTemplatesPerBooking: number;
-  /** Offres maximum par créneau libéré (liste d'attente). */
+  /** Modèles payants au plus par RDV, PAR TYPE : 1 rappel de la veille, 1 message de 10h, 2 alertes de retard. */
+  maxReminderTemplatesPerBooking: number;
+  maxMorningTemplatesPerBooking: number;
+  maxDelayAlertsPerBooking: number;
+  /** Offres maximum par créneau libéré (liste d'attente), toutes vagues confondues (2 vagues de 3). */
   maxOffersPerFreedSlot: number;
+  /** Une annulation du client à moins de N heures du RDV est « tardive ». */
+  lateCancelHours: number;
+  /** Durée de validité d'une offre de place libérée (minutes). */
+  waitlistOfferMinutes: number;
+  /** Nombre de personnes qui reçoivent l'offre en même temps (par vague). */
+  waitlistWaveSize: number;
   /** Attente du worker entre deux tours quand il n'y a rien à faire (ms). */
   workerPollMs: number;
   /** Tarifs Meta par catégorie, en MILLIONIÈMES d'euro (0,0283 € → 28300). Absent = non renseigné. */
@@ -102,8 +110,13 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxBotMessagesPerBooking: Number(env.MAX_BOT_MESSAGES_PER_BOOKING?.trim() || 15),
     sessionSecret: env.SESSION_SECRET?.trim() || undefined,
     publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
-    maxPaidTemplatesPerBooking: readInt(env, 'MAX_PAID_TEMPLATES_PER_BOOKING', 3, 0),
-    maxOffersPerFreedSlot: readInt(env, 'MAX_OFFERS_PER_FREED_SLOT', 3, 1),
+    maxReminderTemplatesPerBooking: readInt(env, 'MAX_REMINDER_TEMPLATES_PER_BOOKING', 1, 0),
+    maxMorningTemplatesPerBooking: readInt(env, 'MAX_MORNING_TEMPLATES_PER_BOOKING', 1, 0),
+    maxDelayAlertsPerBooking: readInt(env, 'MAX_DELAY_ALERTS_PER_BOOKING', 2, 0),
+    maxOffersPerFreedSlot: readInt(env, 'MAX_OFFERS_PER_FREED_SLOT', 6, 1),
+    lateCancelHours: readInt(env, 'LATE_CANCEL_HOURS', 3, 0),
+    waitlistOfferMinutes: readInt(env, 'WAITLIST_OFFER_MINUTES', 30, 1),
+    waitlistWaveSize: readInt(env, 'WAITLIST_WAVE_SIZE', 3, 1),
     workerPollMs: readInt(env, 'WORKER_POLL_MS', 1000, 100),
     metaPrices: readMetaPrices(env),
   };

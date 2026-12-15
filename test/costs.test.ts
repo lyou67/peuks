@@ -58,8 +58,19 @@ describe('facturation (pricing Meta)', () => {
 
   it('la config a des valeurs par défaut pour les plafonds et refuse une valeur absurde', () => {
     const env = { DATABASE_URL: 'x', GRAPH_API_VERSION: 'v27.0', META_APP_SECRET: 's', WHATSAPP_VERIFY_TOKEN: 'v', WHATSAPP_DRY_RUN: 'true' };
-    expect(readConfig(env)).toMatchObject({ maxPaidTemplatesPerBooking: 3, maxOffersPerFreedSlot: 3, workerPollMs: 1000, metaPrices: {} });
-    expect(() => readConfig({ ...env, MAX_PAID_TEMPLATES_PER_BOOKING: '-1' })).toThrow(/MAX_PAID_TEMPLATES_PER_BOOKING/);
+    expect(readConfig(env)).toMatchObject({
+      maxReminderTemplatesPerBooking: 1,
+      maxMorningTemplatesPerBooking: 1,
+      maxDelayAlertsPerBooking: 2,
+      maxOffersPerFreedSlot: 6,
+      lateCancelHours: 3,
+      waitlistOfferMinutes: 30,
+      waitlistWaveSize: 3,
+      workerPollMs: 1000,
+      metaPrices: {},
+    });
+    expect(() => readConfig({ ...env, MAX_REMINDER_TEMPLATES_PER_BOOKING: '-1' })).toThrow(/MAX_REMINDER_TEMPLATES_PER_BOOKING/);
+    expect(() => readConfig({ ...env, LATE_CANCEL_HOURS: 'abc' })).toThrow(/LATE_CANCEL_HOURS/);
   });
 
   it('rapport : coût par RDV, par numéro, payants contre gratuits', () => {

@@ -39,14 +39,20 @@ export type Purpose =
   | 'barber';
 
 /**
- * Raisons comptées dans MAX_PAID_TEMPLATES_PER_BOOKING (1 rappel + 2 alertes de retard).
+ * Raisons dont les modèles payants sont plafonnés PAR TYPE et par RDV (CLAUDE.md §6) :
+ * 1 rappel de la veille, 1 message de 10h, 2 alertes de retard.
  * Jamais : l'imprévu, les réponses à un client, les messages au barber. Les places libérées sont
  * comptées à part (par créneau libéré).
  */
-export const CAPPED_PURPOSES: readonly Purpose[] = ['rappel', 'confirmation_matin', 'alerte_retard'];
+export const CAPPED_PURPOSES = ['rappel', 'confirmation_matin', 'alerte_retard'] as const satisfies readonly Purpose[];
+export type CappedPurpose = (typeof CAPPED_PURPOSES)[number];
+
+export const isCappedPurpose = (p: Purpose): p is CappedPurpose => (CAPPED_PURPOSES as readonly Purpose[]).includes(p);
 
 export interface CapLimits {
-  maxPaidTemplatesPerBooking: number;
+  /** Modèles payants au plus, par RDV, pour chaque type. */
+  maxTemplatesPerBooking: Record<CappedPurpose, number>;
+  /** Offres au plus par créneau libéré (toutes vagues confondues). */
   maxOffersPerFreedSlot: number;
 }
 
@@ -54,16 +60,17 @@ export type CapReason = 'plafond_modeles' | 'plafond_offres';
 
 /**
  * Le plafond bloque-t-il cet envoi ?
- * - place libérée : 3 offres au plus par créneau libéré (libres ou modèles) ;
- * - rappel / alerte : plafond de modèles PAYANTS par RDV. Un message libre (fenêtre ouverte)
- *   n'est jamais bloqué : « plafond atteint, message libre possible si la fenêtre est ouverte ».
+ * - place libérée : au plus `maxOffersPerFreedSlot` offres par créneau libéré (libres ou modèles) ;
+ * - rappel / message de 10h / alerte : plafond de modèles PAYANTS de CE type pour ce RDV. Un message
+ *   libre (fenêtre ouverte) n'est jamais bloqué : « plafond atteint, message libre possible si la
+ *   fenêtre est ouverte ».
  */
 export function capReason(
-  opts: { purpose: Purpose; mode: SendMode; paidTemplatesForBooking: number; offersForSlot: number },
+  opts: { purpose: Purpose; mode: SendMode; paidTemplatesOfPurpose: number; offersForSlot: number },
   limits: CapLimits,
 ): CapReason | null {
   if (opts.purpose === 'place_liberee' && opts.offersForSlot >= limits.maxOffersPerFreedSlot) return 'plafond_offres';
-  if (opts.mode === 'modele' && CAPPED_PURPOSES.includes(opts.purpose) && opts.paidTemplatesForBooking >= limits.maxPaidTemplatesPerBooking) {
+  if (opts.mode === 'modele' && isCappedPurpose(opts.purpose) && opts.paidTemplatesOfPurpose >= limits.maxTemplatesPerBooking[opts.purpose]) {
     return 'plafond_modeles';
   }
   return null;

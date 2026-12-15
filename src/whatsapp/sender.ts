@@ -2,18 +2,19 @@
  * LA porte de sortie de tous les messages WhatsApp de Peuks.
  *
  * - `send` : réponse à un message que le client vient d'envoyer (parcours de réservation).
- *   Toujours un message libre, jamais plafonnée par MAX_PAID_TEMPLATES_PER_BOOKING.
+ *   Toujours un message libre, jamais plafonnée.
  * - `smartSend` : tout le reste (rappels, retards, places libérées, imprévu, messages au barber).
  *   1. le numéro perso d'un barber n'est jamais traité comme un client ;
  *   2. fenêtre de 24 h du couple (numéro Peuks, contact) ouverte → message libre ; fermée → modèle ;
- *   3. plafonds : modèles payants par RDV, offres par créneau libéré (l'imprévu passe toujours) ;
+ *   3. plafonds : modèles payants par RDV et par type (rappel, message de 10h, alertes de retard),
+ *      offres par créneau libéré (l'imprévu passe toujours) ;
  *   4. idempotence : la clé d'envoi `sendKey` est unique en base, un 2e envoi est refusé.
  *
  * Chaque envoi laisse une ligne dans outbound_messages (même en cas d'échec) : numéro, client ou
  * barber, RDV, raison, type (libre ou modèle), catégorie, statut. Le texte n'est PAS stocké (RGPD).
  * En simulation (WHATSAPP_DRY_RUN=true), rien ne part : le message s'affiche dans le terminal.
  */
-import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { systemClock, type Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
 import { barberWindows, clients, outboundMessages } from '../db/schema.js';
@@ -21,13 +22,16 @@ import { findBarberByPersonalPhone } from './contacts.js';
 import { GraphApiError, type GraphApi } from './graph-api.js';
 import { buildPayload, type FreeContent, type OutboundContent } from './payloads.js';
 import { freeContent, templateContent, type TemplateMessage } from './templates.js';
-import { capReason, CAPPED_PURPOSES, chooseMode, isWindowOpen, type CapLimits, type Purpose, type SendMode } from './window.js';
+import { capReason, chooseMode, isCappedPurpose, isWindowOpen, type CapLimits, type Purpose, type SendMode } from './window.js';
 
 export type MessageCategory = 'service' | 'utility' | 'marketing';
 export type { Purpose } from './window.js';
 
 /** Valeurs par défaut des plafonds (CLAUDE.md §6). */
-export const DEFAULT_LIMITS: CapLimits = { maxPaidTemplatesPerBooking: 3, maxOffersPerFreedSlot: 3 };
+export const DEFAULT_LIMITS: CapLimits = {
+  maxTemplatesPerBooking: { rappel: 1, confirmation_matin: 1, alerte_retard: 2 },
+  maxOffersPerFreedSlot: 6,
+};
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 type OutboundInsert = typeof outboundMessages.$inferInsert;
@@ -98,7 +102,7 @@ export interface Sender {
 
 export interface SenderOptions {
   clock?: Clock;
-  limits?: Partial<CapLimits>;
+  limits?: { maxTemplatesPerBooking?: Partial<CapLimits['maxTemplatesPerBooking']>; maxOffersPerFreedSlot?: number };
   log?: SenderLog;
 }
 
@@ -106,7 +110,10 @@ const silentLog: SenderLog = { info() {}, error() {} };
 
 export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): Sender {
   const clock = opts.clock ?? systemClock;
-  const limits: CapLimits = { ...DEFAULT_LIMITS, ...opts.limits };
+  const limits: CapLimits = {
+    maxTemplatesPerBooking: { ...DEFAULT_LIMITS.maxTemplatesPerBooking, ...opts.limits?.maxTemplatesPerBooking },
+    maxOffersPerFreedSlot: opts.limits?.maxOffersPerFreedSlot ?? DEFAULT_LIMITS.maxOffersPerFreedSlot,
+  };
   const log = opts.log ?? silentLog;
 
   /**
@@ -233,12 +240,12 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
       const payload = buildPayload(req.to.waId, content);
 
       // 3. Plafonds, vérifiés dans la même transaction que la réservation.
-      const isCapped = CAPPED_PURPOSES.includes(req.purpose) && !!req.appointmentId;
+      const isCapped = isCappedPurpose(req.purpose) && !!req.appointmentId;
       const isOffer = req.purpose === 'place_liberee' && !!req.freedSlotKey;
       const guard =
         isCapped || isOffer
           ? async (tx: Tx): Promise<SkipReason | null> => {
-              let paidTemplatesForBooking = 0;
+              let paidTemplatesOfPurpose = 0;
               let offersForSlot = 0;
               if (isCapped) {
                 const [r] = await tx
@@ -248,11 +255,11 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
                     and(
                       eq(outboundMessages.appointmentId, req.appointmentId!),
                       eq(outboundMessages.type, 'template'),
-                      inArray(outboundMessages.purpose, [...CAPPED_PURPOSES]),
+                      eq(outboundMessages.purpose, req.purpose),
                       ne(outboundMessages.status, 'failed'),
                     ),
                   );
-                paidTemplatesForBooking = r?.n ?? 0;
+                paidTemplatesOfPurpose = r?.n ?? 0;
               }
               if (isOffer) {
                 const [r] = await tx
@@ -261,7 +268,7 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
                   .where(and(eq(outboundMessages.freedSlotKey, req.freedSlotKey!), ne(outboundMessages.status, 'failed')));
                 offersForSlot = r?.n ?? 0;
               }
-              return capReason({ purpose: req.purpose, mode, paidTemplatesForBooking, offersForSlot }, limits);
+              return capReason({ purpose: req.purpose, mode, paidTemplatesOfPurpose, offersForSlot }, limits);
             }
           : undefined;
 
