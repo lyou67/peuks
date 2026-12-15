@@ -59,7 +59,9 @@ export function templateProblems(t: TemplateDef): string[] {
   if (t.body.length > TEMPLATE_LIMITS.body) problems.push(`texte trop long (${t.body.length})`);
   const trimmed = t.body.trim();
   if (trimmed.startsWith('{{')) problems.push('le texte commence par une variable');
-  if (trimmed.endsWith('}}')) problems.push('le texte finit par une variable');
+  // Meta refuse aussi une variable suivie seulement d'une ponctuation (« … à {{heure}}. »),
+  // constaté à la soumission du 15/12/2026. Avec une parenthèse (« (RDV de {{heure}}). »), il accepte.
+  if (/\}\}[\s.,;:!?…]*$/.test(trimmed)) problems.push('le texte finit par une variable');
   const vars = templateVariables(t.body);
   for (const v of vars) if (!/^[a-z_]+$/.test(v)) problems.push(`variable invalide : {{${v}}}`);
   if (new Set(vars).size !== vars.length) problems.push('variable en double');

@@ -36,9 +36,9 @@ if (command !== 'verifier' && command !== 'soumettre' && command !== 'statut') {
 
 const all = Object.values(TEMPLATES);
 
-// 1. Contrôle local, toujours fait (même avant soumettre).
+// 1. Contrôle local (verifier et soumettre ; « statut » lit seulement l'état chez Meta).
 let bad = 0;
-for (const t of all) {
+for (const t of command === 'statut' ? [] : all) {
   const problems = templateProblems(t);
   if (problems.length > 0) {
     bad++;

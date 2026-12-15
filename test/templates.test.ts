@@ -18,6 +18,9 @@ describe('modèles de Peuks', () => {
     const base: TemplateDef = { ...TEMPLATES.alerteRetard };
     expect(templateProblems({ ...base, body: '{{barber}} a du retard.', examples: { barber: 'K' } })).toContain('le texte commence par une variable');
     expect(templateProblems({ ...base, body: 'Retard de {{barber}}', examples: { barber: 'K' } })).toContain('le texte finit par une variable');
+    // Refusé par Meta le 15/12/2026 : une simple ponctuation après la variable ne suffit pas.
+    expect(templateProblems({ ...base, body: 'Prochain client à {{barber}}.', examples: { barber: 'K' } })).toContain('le texte finit par une variable');
+    expect(templateProblems({ ...base, body: 'RDV de {{barber}}). Merci', examples: { barber: 'K' } })).not.toContain('le texte finit par une variable');
     expect(templateProblems({ ...base, body: 'Retard de {{Barber}} ok', examples: { Barber: 'K' } })).toContain('variable invalide : {{Barber}}');
     expect(templateProblems({ ...base, buttons: ['Un bouton beaucoup trop long'] })[0]).toMatch(/bouton trop long/);
   });

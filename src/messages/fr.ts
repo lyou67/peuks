@@ -196,7 +196,8 @@ export const fr = {
  * libre (gratuit dans le quota), avec les mêmes boutons.
  *
  * Règles Meta (doc officielle, vérifiée le 15/12/2026) :
- * - le texte ne doit ni COMMENCER ni FINIR par une variable ;
+ * - le texte ne doit ni COMMENCER ni FINIR par une variable (« … à {{heure}}. » est refusé :
+ *   un point ne suffit pas, constaté le 15/12/2026) ;
  * - variables nommées : minuscules et « _ » seulement, ex. {{heure_prevue}} ;
  * - pas trop de variables pour la longueur du texte ; 1024 caractères max ;
  * - bouton « réponse rapide » : 25 caractères max (et 20 pour la version message libre) ;
@@ -215,7 +216,7 @@ export const modeles = {
     exemples: { heure: '14h30', barber: 'Karim', heure_limite: '10h' },
   },
   alerteRetard: {
-    corps: "Info retard : {{barber}} a du retard aujourd'hui. Pour ton RDV de {{heure_prevue}}, viens plutôt vers {{nouvelle_heure}}.",
+    corps: "Info retard : {{barber}} a du retard aujourd'hui. Pour ton RDV de {{heure_prevue}}, viens plutôt vers {{nouvelle_heure}}. Désolé pour l'attente !",
     boutons: [],
     exemples: { barber: 'Karim', heure_prevue: '15h', nouvelle_heure: '15h20' },
   },
@@ -232,7 +233,7 @@ export const modeles = {
   },
   /** Au numéro perso du barber (CLAUDE.md §4.5). */
   verifRetard: {
-    corps: "T'es à l'heure ? Prochain client à {{heure}}.",
+    corps: "T'es à l'heure ? Prochain client à {{heure}}, réponds en un clic.",
     boutons: ['Oui', '+10', '+20'],
     exemples: { heure: '16h' },
   },
