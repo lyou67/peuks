@@ -43,6 +43,13 @@
       "when": 1797173520392,
       "tag": "0005_ecran_barber",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797353768859,
+      "tag": "0006_file_de_taches_et_couts",
+      "breakpoints": true
     }
   ]
 }

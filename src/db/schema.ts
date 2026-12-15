@@ -16,6 +16,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   smallint,
@@ -87,6 +88,29 @@ export const conversationStepEnum = pgEnum('conversation_step', [
   'validation',
 ]);
 export const conversationIntentEnum = pgEnum('conversation_intent', ['reserver', 'modifier', 'annuler']);
+/**
+ * Pourquoi le bot envoie ce message (sert au plafond de modèles payants et au suivi du coût) :
+ * conversation = réponse à un message du client (jamais plafonnée) ; rappel = rappel de la veille ;
+ * confirmation_matin = message de 10h ; alerte_retard = retard du barber ; place_liberee = offre à la
+ * liste d'attente (comptée à part, par créneau libéré) ; imprevu = annulation / déplacement par le
+ * barber (jamais plafonné) ; barber = message au numéro perso d'un barber (vérification de retard,
+ * retard d'un client…).
+ */
+export const outboundPurposeEnum = pgEnum('outbound_purpose', [
+  'conversation',
+  'rappel',
+  'confirmation_matin',
+  'alerte_retard',
+  'place_liberee',
+  'imprevu',
+  'barber',
+]);
+/**
+ * File de tâches : a_faire = en attente de son heure ; en_cours = prise par un worker ;
+ * fait = terminée ; ignore = devenue sans objet (RDV annulé ou déplacé entre-temps) ;
+ * echec = toutes les tentatives ont échoué (visible dans les logs).
+ */
+export const jobStatusEnum = pgEnum('job_status', ['a_faire', 'en_cours', 'fait', 'ignore', 'echec']);
 /** Qui ouvre l'écran barber : un barber (son agenda) ou le gérant (le salon). */
 export const accessRoleEnum = pgEnum('access_role', ['barber', 'gerant']);
 
@@ -453,15 +477,90 @@ export const outboundMessages = pgTable(
     wamid: text('wamid').unique(),
     status: outboundStatusEnum('status').notNull().default('en_cours'),
     errorCode: text('error_code'),
-    /** Infos de facturation renvoyées par Meta dans les statuts. */
+    /**
+     * Infos de facturation renvoyées par Meta dans les statuts (objet `pricing`).
+     * Source de vérité : `pricing_type` (regular = facturé ; free_customer_service, free_entry_point
+     * = gratuit) + `pricing_category` (le tarif). `billable` est gardé mais Meta l'annonce obsolète.
+     * `pricing_subtype` = free_tier quand le message est pris dans les 1 000 gratuits du mois.
+     */
     billable: boolean('billable'),
     pricingCategory: text('pricing_category'),
+    pricingType: text('pricing_type'),
+    pricingSubtype: text('pricing_subtype'),
+    /** Pourquoi ce message est parti (plafond de modèles payants, suivi du coût). */
+    purpose: outboundPurposeEnum('purpose').notNull().default('conversation'),
+    /**
+     * Clé d'idempotence de l'envoi : une tâche rejouée réutilise la même clé, et le 2e envoi est
+     * refusé par la contrainte d'unicité. Null pour les anciens messages.
+     */
+    sendKey: text('send_key').unique(),
+    /** Message envoyé au numéro perso d'un barber (et non à un client). */
+    barberRecipientId: uuid('barber_recipient_id').references(() => barbers.id, { onDelete: 'set null' }),
+    /** Créneau libéré proposé (« barberId@début ») : 3 offres au plus par créneau. */
+    freedSlotKey: text('freed_slot_key'),
     createdAt: createdAt(),
     statusUpdatedAt: tstz('status_updated_at'),
   },
   (t) => [
     index('outbound_number_created_idx').on(t.whatsappNumberId, t.createdAt),
     index('outbound_appointment_idx').on(t.appointmentId),
+    index('outbound_freed_slot_idx').on(t.freedSlotKey),
+  ],
+);
+
+/**
+ * Fenêtre de 24 h des BARBERS : date du dernier message reçu de son numéro perso, par couple
+ * (numéro WhatsApp Peuks, barber). Pour les clients, c'est `clients.last_message_at` (un client
+ * est déjà rattaché à un seul numéro Peuks). Un barber n'est jamais enregistré comme client.
+ */
+export const barberWindows = pgTable(
+  'barber_windows',
+  {
+    id: id(),
+    whatsappNumberId: uuid('whatsapp_number_id')
+      .notNull()
+      .references(() => whatsappNumbers.id, { onDelete: 'cascade' }),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    lastInboundAt: tstz('last_inbound_at').notNull(),
+  },
+  (t) => [unique('barber_windows_number_barber_uq').on(t.whatsappNumberId, t.barberId)],
+);
+
+// ---------------------------------------------------------------------------
+// File de tâches
+// ---------------------------------------------------------------------------
+
+/**
+ * Tâches planifiées, prises par le worker avec SELECT … FOR UPDATE SKIP LOCKED (src/jobs/).
+ * - `dedupe_key` : une même tâche n'est jamais planifiée deux fois (ex. « rappel:<rdv> »).
+ * - `appointment_id` + `appointment_starts_at` : heure du RDV au moment de la planification. Si le
+ *   RDV est annulé ou déplacé entre-temps, la tâche est ignorée.
+ * - `payload` : données de la tâche. Pour un message reçu, il contient le texte du client : il est
+ *   vidé dès que la tâche est terminée (RGPD).
+ */
+export const jobs = pgTable(
+  'jobs',
+  {
+    id: id(),
+    type: text('type').notNull(),
+    runAt: tstz('run_at').notNull(),
+    payload: jsonb('payload').notNull().default({}),
+    status: jobStatusEnum('status').notNull().default('a_faire'),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    lastError: text('last_error'),
+    dedupeKey: text('dedupe_key').unique(),
+    appointmentId: uuid('appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
+    appointmentStartsAt: tstz('appointment_starts_at'),
+    lockedAt: tstz('locked_at'),
+    finishedAt: tstz('finished_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('jobs_due_idx').on(t.status, t.runAt),
+    check('jobs_attempts_ck', sql`${t.attempts} >= 0 and ${t.maxAttempts} >= 1`),
   ],
 );
 
