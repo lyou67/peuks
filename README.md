@@ -39,6 +39,15 @@ npm run simulate -- texte "Salut" --doublon   # le même webhook envoyé 2 fois 
 
 Le script signe le faux webhook avec `META_APP_SECRET`, exactement comme le fait Meta. Pour `choix`, il relit le fichier `.simulation/` que le serveur écrit en mode simulation (options du dernier message de chaque faux client, numéro non écrit en clair, ignoré par git).
 
+Chaque message simulé reçoit un faux identifiant `wamid.SIMU…`. On peut alors simuler le **statut** que Meta envoie après chaque message, avec son objet `pricing` (la facturation), puis lire le coût :
+
+```powershell
+npm run simulate -- statut dernier --pricing utility    # le dernier message : modèle utility, facturé
+npm run simulate -- statut dernier --pricing gratuit    # message libre dans les 1 000 gratuits du mois
+npm run simulate -- statut dernier --pricing service --statut read   # message libre au-delà des 1 000
+npm run couts
+```
+
 En simulation, la phrase RGPD revient dans chaque 1er message : elle n'est jamais notée « reçue », puisque rien ne part chez Meta. C'est voulu.
 
 ## Tester le parcours de réservation (étape 2)
@@ -103,7 +112,10 @@ Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché 
 | `npm run db:migrate` | Applique les migrations sur la base |
 | `npm run db:seed -- --phone-number-id … --display "…" --barber Karim --salon "…"` | Branche un numéro WhatsApp sur un barber |
 | `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"] [--avis "https://…"] [--sans-fiche]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) et la fiche du salon de démo |
-| `npm run simulate -- texte "…"` / `choix 2` | Envoie un faux webhook signé au serveur local |
+| `npm run simulate -- texte "…"` / `choix 2` / `statut dernier --pricing utility` | Envoie un faux webhook signé au serveur local (message, clic, ou statut avec facturation) |
+| `npm run meta:templates -- verifier` / `soumettre` / `statut` | Modèles WhatsApp : contrôle local, soumission à Meta, statut (signale un modèle reclassé en marketing) |
+| `npm run couts -- --mois 2026-12 [--detail]` | Coût Meta du mois : par numéro, par RDV, payants contre gratuits (lecture seule) |
+| `npm run db:check-skip-locked` | Vérifie sur Supabase que deux workers ne prennent jamais la même tâche (crée puis supprime ses propres tâches de test) |
 | `npm run meta:check -- --phone-number-id …` | Vérifie le token Meta du `.env` (lecture seule : aucun message envoyé, aucun accès à la base) |
 | `npm run access:link -- --barber Karim` / `--gerant --salon "…"` / `--liste` / `--couper` | Liens d'accès à l'écran barber (seul moyen pour un loueur) |
 
@@ -127,6 +139,7 @@ Réglages du service, faits dans le tableau de bord Railway (pas de fichier de c
 | Région | EU West (Amsterdam) | La plus proche de Supabase (Paris) |
 | Custom Start Command | `node dist/server.js` | Sans `npm` au milieu, le signal d'arrêt arrive directement au serveur, qui finit ses traitements avant de couper |
 | Healthcheck Path | `/health` | Railway ne bascule sur la nouvelle version que si elle répond |
+| Serverless (Settings > Deploy) | **désactivé** | Le worker de la file de tâches (rappels, liste d'attente…) tourne dans ce service : il ne doit jamais se mettre en veille |
 | Public Networking | domaine `….up.railway.app` | URL du webhook à mettre chez Meta : `https://<domaine>/webhook` |
 
 Variables (onglet **Variables**) :
@@ -148,15 +161,18 @@ src/
   app.ts               routes : /health, GET /webhook, POST /webhook (+ écran barber)
   web/                 écran barber : liens d'accès et sessions, permissions salon / loueur, routes, pages HTML
   config.ts            variables d'environnement
+  clock.ts             horloge injectée (aucun Date.now() caché)
+  jobs/                file de tâches en base : planification, worker (SKIP LOCKED, nouvelles tentatives), webhooks
+  costs/               coût Meta (pricing des statuts × tarifs de la config) par RDV, numéro et mois
   bot/handle-event.ts  idempotence, statuts, client ; passe les messages au parcours
   bot/flow.ts          le parcours : réserver, modifier, annuler (étapes, récap, « Oui »)
   bot/screens.ts       construit chaque message (liste, boutons, texte)
   bot/conversation.ts  mémoire du parcours en base (table conversations)
   agenda/              heure de Paris, créneaux libres, RDV, retards (cascade), blocages / imprévu, réglages
-  whatsapp/            signature, lecture des webhooks, envoi, limites Meta, outils de simulation
+  whatsapp/            signature, lecture des webhooks, envoi intelligent (fenêtre 24 h, plafonds), modèles, limites Meta, simulation
   messages/fr.ts       TOUS les textes envoyés aux clients
   db/                  schéma Drizzle, connexion, migrations, seeds
-drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon, 0005 = écran barber)
+drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon, 0005 = écran barber, 0006 = file de tâches et coût)
 test/                  tests Vitest
 ```
 

@@ -204,7 +204,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
-| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | à faire |
+| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : migration 0006 sur Supabase, modèles soumis et approuvés, test SKIP LOCKED, réglage Railway |
 | 4B | Rappels J-1 + liste d'attente à 3. | à faire |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
 | 5 | Bilan du dimanche. | à faire |
@@ -226,7 +226,20 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Migration `0005_ecran_barber` **appliquée sur Supabase le 13/12/2026** (table `access_links` avec RLS, colonnes vérifiées). 183 tests (`npm test`).
 - **En ligne et testé sur un vrai téléphone le 13/12/2026** : `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, lien du gérant de « Salon de test » créé (`npm run access:link -- --gerant`).
 
-**Prochaine étape : l'étape 4A.**
+### Étape 4A : ce qui est fait (15/12/2026, code et tests, pas encore en ligne)
+- **File de tâches** (`src/jobs/`, table `jobs`) : le worker tourne dans le service web, prend les tâches dues avec `FOR UPDATE SKIP LOCKED`, reprend une tâche « en cours » abandonnée depuis 5 min, réessaie après 1, 5, 30 puis 120 min, puis « echec » loggué. Une tâche liée à un RDV annulé ou déplacé est « ignorée ». Horloge injectée partout (`src/clock.ts`).
+- **Les webhooks passent par la file** : enregistrés avant la réponse 200 (500 si la base ne répond pas, Meta renverra), traités par le worker, texte du client effacé de la tâche une fois traitée. Une réponse déjà partie ne repart pas si le traitement est rejoué (clé d'envoi `reply:<wamid>:<n>`).
+- **Envoi intelligent** (`src/whatsapp/sender.ts`, `smartSend`) : fenêtre de 24 h du couple (numéro Peuks, contact) avec 10 min de marge ; libre si ouverte, modèle sinon ; plafond `MAX_PAID_TEMPLATES_PER_BOOKING` (rappel, message de 10h, alertes) ; offres de places libérées comptées par créneau (`MAX_OFFERS_PER_FREED_SLOT`) ; imprévu, réponses et messages au barber jamais plafonnés ; clé d'envoi unique (une tâche rejouée n'envoie rien de plus ; refus net de Meta → la clé est libérée pour la tentative suivante ; erreur réseau → gardée, dans le doute on n'envoie pas deux fois).
+- **Numéro perso du barber** : jamais créé comme client (fenêtre notée dans `barber_windows`, pas de menu) ; jamais destinataire d'un envoi « client ».
+- **7 modèles utility** (`modeles` dans `fr.ts`, `src/whatsapp/templates.ts`) : rappel de la veille, message de 10h, alerte de retard, place libérée, imprévu, « T'es à l'heure ? », retard d'un client (au barber). La « décision sur le retard d'un client » part en message libre (le client vient d'écrire). Meta refuse un texte qui commence ou finit par une variable : « Info retard : », « Désolé, » et « Retard client : » ajoutés en tête. `npm run meta:templates -- verifier | soumettre | statut` ; un modèle reclassé en marketing est signalé, jamais accepté. Meta ne permet plus de refuser une reclassification : demander une revue dans Business Support Home (60 jours) ou corriger le texte.
+- **Coût** : `pricing.type` des statuts Meta est la source de vérité (`regular` = payant, `free_…` = gratuit, `subtype = free_tier` = quota des 1 000) ; enregistré même si les statuts arrivent dans le désordre. Tarifs dans `META_PRICE_*_EUR`. `npm run couts` (par numéro, par RDV, coût par RDV pris). `npm run simulate -- statut dernier --pricing utility`.
+- Migration `0006_file_de_taches_et_couts` (tables `jobs`, `barber_windows` avec RLS ; colonnes de facturation, raison, clé d'envoi sur `outbound_messages`). 236 tests (`npm test`).
+- **À vérifier au 1er envoi réel de modèle (4B)** : le format du payload des boutons « quick_reply » à l'envoi n'est pas écrit en clair dans la doc Meta du 15/12/2026 (format connu de l'API utilisé).
+- **À trancher en 4B** : avec le message de 10h activé, un RDV peut recevoir rappel + message de 10h + 1 alerte (plafond 3 commun).
+
+**Pour finir l'étape 4A** : appliquer la migration 0006 sur Supabase, lancer `npm run db:check-skip-locked`, soumettre les modèles et attendre leur validation, vérifier que le service Railway n'est pas en « Serverless ».
+
+**Prochaine étape : l'étape 4B.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -253,7 +266,8 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 **3. Points techniques notés pour les étapes suivantes** : voir la liste ci-dessous.
 
 ### Points techniques à régler plus tard
-- **Étape 4A — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
+- **Fait à l'étape 4A — file de tâches** : les webhooks sont enregistrés en base avant le 200 et traités par le worker (plus de message perdu au redémarrage).
+- **Plus tard — ménage de la table `jobs`** : les tâches terminées restent (payload vidé pour les webhooks) ; prévoir une purge des tâches « fait / ignore » de plus de 30 jours.
 - **Fait à l'étape 3** : réglages des créneaux, fiche du salon et fiche du loueur modifiables sur l'écran (noms de prestation limités à 24 caractères).
 - **Bloquer un créneau** (fait à l'étape 3) : refusé s'il y a un RDV, avec renvoi vers « Imprévu ». Petite fenêtre de course restante : un client qui valide son « Oui » pendant le clic « Bloquer » (les blocages ne sont pas dans la contrainte d'exclusion).
 - **Étape 4B — RDV honorés automatiquement** : l'écran permet « venu / lapin » ; à l'étape 4, marquer « honoré » automatiquement après l'heure (sauf lapin signalé) pour que les compteurs servent aux rappels.
