@@ -93,18 +93,21 @@ try {
     console.log('\nLa validation prend de quelques minutes à 48 h. Relance : npm run meta:templates -- statut');
   } else {
     let pending = 0;
+    let submitted = 0;
     for (const t of all) {
       const r = findRemote(remote, t);
       if (!r) {
         console.log(`· ${t.name.padEnd(26)} pas encore soumis`);
         continue;
       }
+      submitted++;
       if (r.status !== 'APPROVED') pending++;
       const reason = r.rejectedReason && r.rejectedReason !== 'NONE' ? ` — motif : ${r.rejectedReason}` : '';
       console.log(`· ${t.name.padEnd(26)} ${r.status.padEnd(10)} ${r.category}${reason}`);
       if (isRecategorized(r.category)) console.log(ALERTE(t.name, r.category));
     }
-    console.log(pending === 0 ? '\nTous les modèles soumis sont approuvés.' : `\n${pending} modèle(s) pas (encore) approuvé(s).`);
+    if (submitted === 0) console.log('\nAucun modèle soumis pour l’instant.');
+    else console.log(pending === 0 ? `\nLes ${submitted} modèles soumis sont approuvés.` : `\n${pending} modèle(s) sur ${submitted} pas (encore) approuvé(s).`);
   }
 } catch (err) {
   stop(explain(err));
