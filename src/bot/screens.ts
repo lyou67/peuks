@@ -33,6 +33,11 @@ export const IDS = {
   /** Ancien « Non, je garde », sans code (messages envoyés avant le 13/12/2026). */
   annulerNonAncien: 'annul_non',
   infos: 'infos',
+  // Liste d'attente : « a_plage:<jour>:<m|a|s> », « a_qui:<jour>:<plage>:<s|t> »
+  attente: 'attente',
+  attenteJour: 'a_jour:',
+  attentePlage: 'a_plage:',
+  attenteBarber: 'a_qui:',
 } as const;
 
 /** Une liste WhatsApp a au plus 10 lignes (doc Meta). */
@@ -250,9 +255,12 @@ export function daysScreen(opts: {
   today: string;
   /** En modification : le RDV qu'on déplace. */
   modifying?: UpcomingAppointment | null;
+  /** Il y a au moins un jour complet : on propose la liste d'attente. */
+  waitlist?: boolean;
   prefix?: Prefix;
 }): Screen {
   const { service, days, today, modifying, prefix } = opts;
+  const waitlist = opts.waitlist === true && !modifying;
   const current = modifying ? fr.rdvActuel(modifying.startsAt) : null;
 
   if (days.length === 0) {
@@ -261,7 +269,10 @@ export function daysScreen(opts: {
       content: {
         type: 'buttons',
         body: body(prefix, current, fr.aucunJour(service.name)),
-        buttons: [{ id: IDS.autrePrestation, title: fr.autrePrestation }],
+        buttons: [
+          ...(waitlist ? [{ id: IDS.attente, title: fr.boutonAttente }] : []),
+          { id: IDS.autrePrestation, title: fr.autrePrestation },
+        ],
       },
     };
   }
@@ -276,6 +287,7 @@ export function daysScreen(opts: {
       d.date === today ? fr.aujourdhui : d.date === tomorrow ? fr.demain : null,
     ),
   }));
+  if (waitlist) rows.push({ id: IDS.attente, title: fr.ligneAttente, description: fr.descriptionAttente });
   rows.push({ id: IDS.autrePrestation, title: fr.autrePrestation });
 
   return {
@@ -288,6 +300,63 @@ export function daysScreen(opts: {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Liste d'attente
+// ---------------------------------------------------------------------------
+
+/** Jours complets (au plus 9) : le client choisit celui pour lequel il veut être prévenu. */
+export function waitlistDaysScreen(service: ServiceInfo, fullDays: string[], prefix?: Prefix): Screen {
+  const rows: ListRow[] = fullDays.slice(0, MAX_ROWS - 1).map((d) => ({
+    id: `${IDS.attenteJour}${d}`,
+    title: cut(majuscule(jourCourt(d)), LIMITS.list.rowTitle),
+    description: fr.descriptionJourPlein,
+  }));
+  rows.push({ id: IDS.autreJour, title: fr.autreJour });
+  return {
+    key: keyOf('attente_jours', prefix),
+    content: {
+      type: 'list',
+      body: body(prefix, fr.attenteJours(service.name)),
+      buttonLabel: fr.boutonListeJoursPleins,
+      sections: [{ rows }],
+    },
+  };
+}
+
+/** Matin / après-midi / soir, en trois boutons. */
+export function waitlistPlageScreen(date: string): Screen {
+  return {
+    key: 'attente_plage',
+    content: {
+      type: 'buttons',
+      body: fr.attentePlage(date),
+      buttons: (['m', 'a', 's'] as const).map((k) => ({ id: `${IDS.attentePlage}${date}:${k}`, title: fr.plages[k] })),
+    },
+  };
+}
+
+/** Seulement ce barber, ou n'importe quel barber du salon (si le report est activé). */
+export function waitlistBarberScreen(date: string, plage: string, barberName: string): Screen {
+  return {
+    key: 'attente_barber',
+    content: {
+      type: 'buttons',
+      body: fr.attenteBarber(barberName),
+      buttons: [
+        { id: `${IDS.attenteBarber}${date}:${plage}:s`, title: fr.seulement(barberName) },
+        { id: `${IDS.attenteBarber}${date}:${plage}:t`, title: fr.peuImporte },
+      ],
+    },
+  };
+}
+
+export function waitlistDoneScreen(text: string): Screen {
+  return { key: 'attente_notee', content: { type: 'text', body: text } };
+}
+
+export const offerLostScreen = (): Screen => ({ key: 'offre_deja_prise', content: { type: 'text', body: fr.offreDejaPrise } });
+export const offerExpiredScreen = (): Screen => ({ key: 'offre_expiree', content: { type: 'text', body: fr.offreExpiree } });
 
 /** Créneaux d'un jour par pages : « ◂ Plus tôt » (pages suivantes), heures, « Plus tard ▸ », « Autre jour ». */
 export function slotsScreen(opts: {

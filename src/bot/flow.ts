@@ -13,23 +13,33 @@
  * - Plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING) : au-delà, on passe la main au barber.
  * - « ℹ️ Infos du salon » : la fiche et le menu, dans un seul message.
  * - PS avis Google en bas de « C'est calé » : habitués seulement, au plus une fois tous les 60 jours.
+ * - Barber complet : « Me prévenir » dans la liste des jours → jour complet → matin / après-midi / soir
+ *   (→ ce barber ou « peu importe », si le report est activé) → inscription à la liste d'attente.
+ * - Boutons des rappels (« Je viens », « J'annule ») et des offres (« Je la prends ») : traités ici,
+ *   sans toucher à l'étape du parcours en cours.
  */
 import { randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, gte, isNull, lte, or } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import {
   cancelAppointment,
   createAppointment,
   listUpcomingAppointments,
+  UPCOMING_STATUSES,
   rescheduleAppointment,
   type UpcomingAppointment,
   type WriteResult,
 } from '../agenda/appointments.js';
-import { findBookableDays, findDaySlots, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
+import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
 import { parisDate } from '../agenda/time.js';
 import type { Db } from '../db/client.js';
-import { clients, conversations, outboundMessages, services } from '../db/schema.js';
+import { appointments, barbers, clients, conversations, outboundMessages, services } from '../db/schema.js';
 import { fr } from '../messages/fr.js';
+import { parseReminderArg, REMINDER_IDS } from '../reminders/ids.js';
+import { planAppointmentJobs } from '../reminders/jobs.js';
+import { DEFAULT_POLICY, isPlageKey, plageRange, type PlageKey, type Policy } from '../reminders/rules.js';
+import { registerEntry } from '../waitlist/entries.js';
+import { claimOffer, enqueueFreedSlot } from '../waitlist/offers.js';
 import type { InboundContent } from '../whatsapp/parse.js';
 import type { SendResult, Sender } from '../whatsapp/sender.js';
 import {
@@ -55,8 +65,12 @@ export interface FlowContext {
    * par la file de tâches, les réponses déjà parties ne repartent pas.
    */
   sendKeyPrefix?: string;
+  /** Règles métier (annulation tardive, durée des offres…). */
+  policy?: Policy;
+  /** Report vers un collègue activé pour ce barber : « peu importe le barber » est proposé à la liste d'attente. */
+  referralEnabled?: boolean;
   barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur'; ownProfile?: S.RenterOwnProfile };
-  salon: S.SalonProfile & { googleReviewUrl: string | null; reviewPsEnabled: boolean };
+  salon: S.SalonProfile & { id?: string; googleReviewUrl: string | null; reviewPsEnabled: boolean };
   client: { id: string; waId: string; rgpdNoticeSentAt: Date | null };
 }
 
@@ -75,6 +89,8 @@ const P = {
   jourPlein: { tag: 'jour_plein', text: fr.jourPlein },
   aucunRdv: { tag: 'aucun_rdv', text: fr.aucunRdv },
   rdvIntrouvable: { tag: 'rdv_introuvable', text: fr.rdvIntrouvable },
+  placeLiberee: { tag: 'place_liberee', text: fr.placeLiberee },
+  plageFinie: { tag: 'plage_finie', text: fr.attenteImpossible },
 } satisfies Record<string, S.Prefix>;
 
 const newToken = () => randomBytes(6).toString('base64url');
@@ -223,6 +239,10 @@ class BookingFlow {
     return last?.status === 'failed';
   }
 
+  private get policy(): Policy {
+    return this.ctx.policy ?? DEFAULT_POLICY;
+  }
+
   private upcoming(): Promise<UpcomingAppointment[]> {
     return listUpcomingAppointments(this.ctx.db, { clientId: this.ctx.client.id, barberId: this.ctx.barber.id, now: this.ctx.now });
   }
@@ -306,6 +326,13 @@ class BookingFlow {
     if (id === I.annulerNonAncien) return this.keepAppointment(null);
     if ((v = arg(I.annulerNon)) !== null) return this.keepAppointment(v);
     if (id === I.infos) return this.showWelcome(undefined, true);
+    if (id === I.attente) return this.showWaitlistDays();
+    if ((v = arg(I.attenteJour)) !== null) return this.chooseWaitlistDay(v);
+    if ((v = arg(I.attentePlage)) !== null) return this.chooseWaitlistPlage(v);
+    if ((v = arg(I.attenteBarber)) !== null) return this.chooseWaitlistBarber(v);
+    if ((v = arg(REMINDER_IDS.viens)) !== null) return this.reminderYes(v);
+    if ((v = arg(REMINDER_IDS.annule)) !== null) return this.reminderNo(v);
+    if ((v = arg(REMINDER_IDS.prendre)) !== null) return this.takeOffer(v);
     if ((v = arg(I.pagePrestations)) !== null) return this.showServices(Number(v) || 0);
     if ((v = arg(I.prestation)) !== null) return this.chooseService(v);
     if ((v = arg(I.jour)) !== null) return this.chooseDay(v);
@@ -409,8 +436,10 @@ class BookingFlow {
     if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
 
     const days = await findBookableDays(this.ctx.db, this.query(service.durationMinutes));
+    // La liste d'attente n'a de sens que pour une nouvelle réservation, et si un jour est complet.
+    const fullDays = modifying ? [] : await findFullDays(this.ctx.db, this.query(service.durationMinutes));
     this.go('jour', { day: null, page: 0, slotStartsAt: null, pendingToken: null });
-    await this.send(S.daysScreen({ service, days, today: parisDate(this.ctx.now), modifying, prefix }));
+    await this.send(S.daysScreen({ service, days, today: parisDate(this.ctx.now), modifying, waitlist: fullDays.length > 0, prefix }));
   }
 
   private async chooseDay(date: string): Promise<void> {
@@ -498,6 +527,16 @@ class BookingFlow {
     }
 
     await this.linkFlowMessages(result.appointmentId);
+    // Rappel, message du matin, honoré : planifiés (déplacement : de nouvelles tâches, les anciennes sont ignorées).
+    await planAppointmentJobs(this.ctx.db, { appointmentId: result.appointmentId, now: this.ctx.now });
+    // L'ancien créneau d'un RDV déplacé se libère : liste d'attente.
+    if (modifying) {
+      await enqueueFreedSlot(
+        this.ctx.db,
+        { barberId: this.ctx.barber.id, startsAt: modifying.startsAt, eventId: `${modifying.id}:r${this.ctx.now.getTime()}`, excludeClientId: this.ctx.client.id },
+        this.ctx.now,
+      );
+    }
     // PS avis Google : seulement pour un nouveau RDV, pas pour une modification.
     const reviewUrl = modifying ? null : await this.claimReviewPs();
     await this.send(
@@ -577,13 +616,186 @@ class BookingFlow {
 
     const appt = (await this.upcoming()).find((a) => a.id === this.state.appointmentId);
     const result = appt
-      ? await cancelAppointment(this.ctx.db, { appointmentId: appt.id, clientId: this.ctx.client.id, now: this.ctx.now })
+      ? await cancelAppointment(this.ctx.db, {
+          appointmentId: appt.id,
+          clientId: this.ctx.client.id,
+          now: this.ctx.now,
+          lateCancelHours: this.policy.lateCancelHours,
+        })
       : null;
     if (!appt || !result?.ok) return this.showWelcome(P.rdvIntrouvable);
 
+    await enqueueFreedSlot(
+      this.ctx.db,
+      { barberId: this.ctx.barber.id, startsAt: appt.startsAt, eventId: `${appt.id}:c`, excludeClientId: this.ctx.client.id },
+      this.ctx.now,
+    );
     await this.linkFlowMessages(appt.id);
     await this.send(S.cancelledScreen(appt), { always: true, appointmentId: appt.id });
     this.finishFlow(token);
+  }
+
+  // -------------------------------------------------------------------------
+  // Rappels : « Je viens » / « J'annule »
+  // -------------------------------------------------------------------------
+
+  /** Le RDV visé par un bouton de rappel : même id ET même heure, sinon le message n'est plus à jour. */
+  private async reminderTarget(arg: string) {
+    const ref = parseReminderArg(arg);
+    if (!ref) return null;
+    const [a] = await this.ctx.db
+      .select({
+        id: appointments.id,
+        status: appointments.status,
+        startsAt: appointments.startsAt,
+        endsAt: appointments.endsAt,
+        barberId: appointments.barberId,
+        cancelledBy: appointments.cancelledBy,
+      })
+      .from(appointments)
+      .where(and(eq(appointments.id, ref.appointmentId), eq(appointments.clientId, this.ctx.client.id)));
+    return a && a.startsAt.getTime() === ref.startsAtMs ? a : null;
+  }
+
+  /** « Je viens » : RDV confirmé, AUCUNE réponse (pas d'accusé de réception inutile). */
+  private async reminderYes(arg: string): Promise<void> {
+    const a = await this.reminderTarget(arg);
+    if (!a) return this.lostContext();
+    if (a.status === 'annule') return a.cancelledBy === 'systeme' ? this.showWelcome(P.placeLiberee) : this.lostContext();
+    if (!(UPCOMING_STATUSES as readonly string[]).includes(a.status)) return this.lostContext();
+    await this.ctx.db
+      .update(appointments)
+      .set({ status: 'confirme', updatedAt: sql`now()` })
+      .where(and(eq(appointments.id, a.id), inArray(appointments.status, [...UPCOMING_STATUSES])));
+  }
+
+  /** « J'annule » : RDV annulé, créneau proposé à la liste d'attente. */
+  private async reminderNo(arg: string): Promise<void> {
+    const a = await this.reminderTarget(arg);
+    if (!a) return this.lostContext();
+    if (a.status === 'annule') return a.cancelledBy === 'systeme' ? this.showWelcome(P.placeLiberee) : this.lostContext();
+    const result = await cancelAppointment(this.ctx.db, {
+      appointmentId: a.id,
+      clientId: this.ctx.client.id,
+      now: this.ctx.now,
+      lateCancelHours: this.policy.lateCancelHours,
+    });
+    if (!result.ok) return this.lostContext();
+    await enqueueFreedSlot(
+      this.ctx.db,
+      { barberId: a.barberId, startsAt: a.startsAt, eventId: `${a.id}:c`, excludeClientId: this.ctx.client.id },
+      this.ctx.now,
+    );
+    await this.send(
+      S.cancelledScreen({ id: a.id, startsAt: a.startsAt, endsAt: a.endsAt, serviceId: null, serviceName: null, priceCents: 0 }),
+      { always: true, appointmentId: a.id },
+    );
+    this.finishFlow(newToken());
+  }
+
+  // -------------------------------------------------------------------------
+  // Liste d'attente : inscription et « Je la prends »
+  // -------------------------------------------------------------------------
+
+  private async showWaitlistDays(prefix?: S.Prefix): Promise<void> {
+    const service = await this.service(this.state.serviceId);
+    if (!service || this.isModifying()) return this.lostContext();
+    const full = await findFullDays(this.ctx.db, this.query(service.durationMinutes));
+    if (full.length === 0) return this.showDays(prefix);
+    this.go('jour');
+    await this.send(S.waitlistDaysScreen(service, full, prefix));
+  }
+
+  private async chooseWaitlistDay(date: string): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return this.resendCurrent(P.plusAJour);
+    if (!(await this.service(this.state.serviceId))) return this.lostContext();
+    this.go('jour');
+    await this.send(S.waitlistPlageScreen(date));
+  }
+
+  /** Faut-il demander « ce barber seulement, ou peu importe » ? Seulement si le report est activé et qu'il y a un collègue. */
+  private async canChooseAnyBarber(): Promise<boolean> {
+    if (!this.ctx.referralEnabled || !this.ctx.salon.id) return false;
+    const [r] = await this.ctx.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(barbers)
+      .where(and(eq(barbers.salonId, this.ctx.salon.id), ne(barbers.id, this.ctx.barber.id), eq(barbers.active, true)));
+    return (r?.n ?? 0) > 0;
+  }
+
+  private async chooseWaitlistPlage(arg: string): Promise<void> {
+    const [date, key] = arg.split(':');
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !key || !isPlageKey(key)) return this.resendCurrent(P.plusAJour);
+    if (await this.canChooseAnyBarber()) {
+      this.go('jour');
+      await this.send(S.waitlistBarberScreen(date, key, this.ctx.barber.firstName));
+      return;
+    }
+    return this.registerWaitlist(date, key, false);
+  }
+
+  private async chooseWaitlistBarber(arg: string): Promise<void> {
+    const [date, key, who] = arg.split(':');
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !key || !isPlageKey(key) || (who !== 's' && who !== 't')) {
+      return this.resendCurrent(P.plusAJour);
+    }
+    return this.registerWaitlist(date, key, who === 't');
+  }
+
+  private async registerWaitlist(date: string, key: PlageKey, anyBarber: boolean): Promise<void> {
+    const service = await this.service(this.state.serviceId);
+    if (!service || !this.ctx.salon.id) return this.lostContext();
+    const { from, to } = plageRange(date, key);
+    const entry = await registerEntry(this.ctx.db, {
+      clientId: this.ctx.client.id,
+      salonId: this.ctx.salon.id,
+      barberId: anyBarber ? null : this.ctx.barber.id,
+      serviceId: service.id,
+      from,
+      to,
+      now: this.ctx.now,
+    });
+    if (!entry) return this.showWaitlistDays(P.plageFinie);
+    const text = entry.created ? fr.attenteNotee(date, fr.plages[key], anyBarber ? null : this.ctx.barber.firstName) : fr.attenteDejaNotee;
+    await this.send(S.waitlistDoneScreen(text), { always: true });
+    this.go('aucune', { ...EMPTY_FLOW, botMessages: 0 });
+    this.restartFlow = true;
+  }
+
+  /** « Je la prends » : premier clic gagnant (la contrainte d'exclusion Postgres tranche). */
+  private async takeOffer(offerId: string): Promise<void> {
+    const r = await claimOffer(this.ctx.db, { offerId, clientId: this.ctx.client.id, now: this.ctx.now });
+    switch (r.kind) {
+      case 'introuvable':
+        return this.lostContext();
+      case 'deja_prise':
+        this.ctx.log.info('Offre déjà prise (double clic) : pas de réponse');
+        return;
+      case 'perdu':
+        await this.send(S.offerLostScreen(), { always: true });
+        return;
+      case 'expire':
+        await this.send(S.offerExpiredScreen(), { always: true });
+        return;
+      case 'ok': {
+        await planAppointmentJobs(this.ctx.db, { appointmentId: r.appointmentId, now: this.ctx.now });
+        const reviewUrl = await this.claimReviewPs();
+        await this.send(
+          S.confirmationScreen({
+            kind: 'cree',
+            barberName: r.barberName,
+            start: r.startsAt,
+            serviceName: r.serviceName,
+            priceCents: r.priceCents,
+            salonName: this.ctx.salon.name,
+            address: this.ctx.salon.address,
+            reviewUrl,
+          }),
+          { always: true, appointmentId: r.appointmentId },
+        );
+        this.finishFlow(newToken());
+      }
+    }
   }
 
   /**

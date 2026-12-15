@@ -12,7 +12,9 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
-import { blockRange, declareImprevu, imprevuAffected, loadPlanning, markImprevuNotified, occupancy, removeBlock, setAttendance } from '../agenda/day.js';
+import { blockRange, declareImprevu, imprevuAffected, LAPIN_WINDOW_MS, loadPlanning, markImprevuNotified, occupancy, removeBlock, setAttendance } from '../agenda/day.js';
+import { listWaitlistForBarber } from '../waitlist/entries.js';
+import { enqueueFreedRange } from '../waitlist/offers.js';
 import { DELAY_KINDS, loadDayDelay, markDelayNotified, pressDelay, type DelayKind } from '../agenda/delays.js';
 import {
   checkBookingSettings,
@@ -188,7 +190,11 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     // Semaine affichée (lundi → dimanche) : lecture seule, pour l'onglet « Semaine ».
     const monday = addDays(day, 1 - isoWeekday(day));
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-    const [{ appts, blocks, hours }, delay] = await Promise.all([loadPlanning(db, b.id, day), loadDayDelay(db, b.id, day, now)]);
+    const [{ appts, blocks, hours }, delay, waitlist] = await Promise.all([
+      loadPlanning(db, b.id, day),
+      loadDayDelay(db, b.id, day, now),
+      listWaitlistForBarber(db, { barberId: b.id, from: parisDateTime(day, 0), to: parisDateTime(addDays(day, 1), 0), now }),
+    ]);
     // Un jour après l'autre : une vingtaine de requêtes d'un coup bloque le pooler Supabase.
     const week: ({ day: string } & Awaited<ReturnType<typeof loadPlanning>>)[] = [];
     for (const d of weekDays) week.push({ day: d, ...(await loadPlanning(db, b.id, d)) });
@@ -211,7 +217,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
           appt: a,
           shift: showShifts ? (shiftOf.get(a.id) ?? null) : null,
           canMark: a.startsAt <= now && ['confirme', 'non_confirme', 'honore', 'lapin'].includes(a.status),
+          // Un lapin se pose jusqu'à 24 h après le RDV (ensuite il est marqué « honoré » tout seul).
+          canLapin: a.startsAt <= now && (now.getTime() - a.startsAt.getTime() <= LAPIN_WINDOW_MS || a.status === 'lapin'),
         })),
+      waitlist,
       delayNotices: showShifts
         ? appts.flatMap((a) => {
             const s = shiftOf.get(a.id);
@@ -289,7 +298,11 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const t = await target(req, reply, canOperateDay);
     if (!t) return reply;
     const f = req.body as Form;
-    if (isUuid(f.bloc)) await removeBlock(db, { barberId: t.b.id, blockId: f.bloc });
+    if (isUuid(f.bloc)) {
+      const removed = await removeBlock(db, { barberId: t.b.id, blockId: f.bloc });
+      // Du temps se libère : liste d'attente (5 créneaux au plus).
+      if (removed) await enqueueFreedRange(db, { barberId: t.b.id, blockId: f.bloc, start: removed.startsAt, end: removed.endsAt, now: deps.now() });
+    }
     return backToDay(reply, t.b.id, f.jour, 'debloque');
   });
 
@@ -319,7 +332,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!isUuid(f.rdv) || (f.resultat !== 'honore' && f.resultat !== 'lapin')) return sendError(reply, 400, 'Erreur', 'Choix inconnu.');
     const res = await setAttendance(db, { barberId: t.b.id, appointmentId: f.rdv, outcome: f.resultat, now: deps.now() });
     if (res !== 'ok') {
-      const text = { introuvable: 'RDV introuvable.', trop_tot: 'Le RDV n’a pas encore commencé.', conflit: 'Un autre RDV a été pris sur ce créneau entre-temps.' }[res];
+      const text = { introuvable: 'RDV introuvable.', trop_tot: 'Le RDV n’a pas encore commencé.', trop_tard: 'Trop tard pour un lapin : plus de 24 h après le RDV.', conflit: 'Un autre RDV a été pris sur ce créneau entre-temps.' }[res];
       return send(reply, await planningHtml(t.p, t.b, f.jour, { kind: 'err', text }), 409);
     }
     return backToDay(reply, t.b.id, f.jour, 'presence');

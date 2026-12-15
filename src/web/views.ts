@@ -7,6 +7,7 @@ import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
 import type { Shift } from '../agenda/delays.js';
 import { formatRanges, SERVICE_NAME_MAX, SLOT_STEPS } from '../agenda/settings.js';
 import { addDays, parisParts } from '../agenda/time.js';
+import type { WaitlistLine } from '../waitlist/entries.js';
 import { fr, heure, jourLong, majuscule, prix } from '../messages/fr.js';
 import { html, page, postButton } from './html.js';
 
@@ -66,7 +67,9 @@ export interface PlanningView {
   viewerIsManager: boolean;
   hours: { startTime: string; endTime: string }[];
   delay: { currentMinutes: number; declaredMinutes: number } | null;
-  appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean }[];
+  appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean; canLapin: boolean }[];
+  /** Liste d'attente visible pour les plages de ce barber ce jour-là. */
+  waitlist: WaitlistLine[];
   delayNotices: { appt: PlanningAppt; shift: Shift }[];
   earlier: { appt: PlanningAppt; at: Date }[];
   imprevu: PlanningAppt[];
@@ -169,8 +172,8 @@ function freeGaps(v: PlanningView): { from: number; to: number }[] {
 
 function statusPill(status: string) {
   const [cls, label] =
-    status === 'confirme' ? ['ok', 'confirmé']
-    : status === 'non_confirme' ? ['warn', 'non confirmé']
+    status === 'confirme' ? ['ok', '✔ confirmé']
+    : status === 'non_confirme' ? ['warn', '● non confirmé']
     : status === 'honore' ? ['ok', 'venu ✓']
     : status === 'lapin' ? ['bad', 'lapin']
     : status === 'annule' ? ['bad', 'annulé']
@@ -227,7 +230,7 @@ export function planningPage(v: PlanningView): string {
           <p class="muted">Le RDV reste valable tant que tu n'as pas coché « Prévenu ». Cocher annule le RDV.</p>${imprevuList}</div>`
         : html`<details class="card"><summary class="muted">✓ Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
 
-  const apptCard = ({ appt, shift, canMark }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
+  const apptCard = ({ appt, shift, canMark, canLapin }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
       <div class="when">${
         shift && shift.shiftMinutes > 0 ? html`<s>${heure(appt.startsAt)}</s><small>${heure(shift.newStartsAt)}</small>` : heure(appt.startsAt)
       }</div>
@@ -236,7 +239,7 @@ export function planningPage(v: PlanningView): string {
         canMark
           ? html`<div class="row" style="margin-top:12px">
             ${postButton(`${base}/presence`, 'Venu', q({ rdv: appt.id, resultat: 'honore' }), appt.status === 'honore' ? 'green' : 'light')}
-            ${postButton(`${base}/presence`, 'Lapin', q({ rdv: appt.id, resultat: 'lapin' }), appt.status === 'lapin' ? 'red' : 'light')}</div>`
+            ${canLapin ? postButton(`${base}/presence`, 'Lapin', q({ rdv: appt.id, resultat: 'lapin' }), appt.status === 'lapin' ? 'red' : 'light') : null}</div>`
           : null
       }</div>`;
 
@@ -249,6 +252,22 @@ export function planningPage(v: PlanningView): string {
     v.appts.length === 0
       ? html`<div class="card muted" style="text-align:center">✂️ Aucun RDV ce jour-là.</div>`
       : timeline.map((t) => t.node);
+
+  /** Matin / après-midi / soir, d'après l'heure de début de la plage demandée. */
+  const plageName = (e: WaitlistLine) => {
+    const h = parisParts(e.wantedFrom).hour;
+    return h < 12 ? 'matin' : h < 17 ? 'après-midi' : 'soir';
+  };
+  const waitlistCard =
+    v.waitlist.length === 0
+      ? null
+      : html`<div class="card"><h2>Liste d'attente (${v.waitlist.length})</h2>
+          ${v.waitlist.map(
+            (e) => html`<div class="item"><p><b>${e.clientFirstName ?? 'Client'}</b>${e.serviceName ? ` · ${e.serviceName}` : ''} · ${plageName(e)}${
+              e.anyBarber ? ' · peu importe le barber' : ''
+            }${e.status === 'proposee' ? ' · offre en cours' : ''}</p></div>`,
+          )}
+          <div class="muted">Dès qu'une place se libère, les 3 premiers sont prévenus par WhatsApp.</div></div>`;
 
   const blocksBanner = v.blocks.map(
     (b) => html`<div class="banner row"><div class="grow">⛔ ${BLOCK_LABEL[b.kind]} · ${b.kind === 'jour_off' ? 'toute la journée' : `${heure(b.startsAt)} – ${heure(b.endsAt)}`}${b.reason ? html` <span class="muted">(${b.reason})</span>` : null}</div>
@@ -287,7 +306,7 @@ export function planningPage(v: PlanningView): string {
       <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
       <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">▸</a></div>
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
-    ${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${panels}`;
+    ${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${waitlistCard}${panels}`;
 
   return page(
     `${v.barber.firstName} · planning`,

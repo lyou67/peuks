@@ -153,13 +153,13 @@ export async function declareImprevu(
   return { ok: true, affected: await countActiveOverlaps(db, opts.barberId, opts.start, opts.end) };
 }
 
-/** Supprime un blocage (créneau bloqué, jour off ou imprévu) de ce barber. */
-export async function removeBlock(db: Db, opts: { barberId: string; blockId: string }): Promise<boolean> {
+/** Supprime un blocage (créneau bloqué, jour off ou imprévu) de ce barber. Renvoie sa plage, ou null s'il n'existe pas. */
+export async function removeBlock(db: Db, opts: { barberId: string; blockId: string }): Promise<{ startsAt: Date; endsAt: Date } | null> {
   const rows = await db
     .delete(timeBlocks)
     .where(and(eq(timeBlocks.id, opts.blockId), eq(timeBlocks.barberId, opts.barberId)))
-    .returning({ id: timeBlocks.id });
-  return rows.length > 0;
+    .returning({ startsAt: timeBlocks.startsAt, endsAt: timeBlocks.endsAt });
+  return rows[0] ?? null;
 }
 
 /**
@@ -190,15 +190,20 @@ export async function markImprevuNotified(db: Db, opts: { barberId: string; appo
 
 export type Attendance = 'honore' | 'lapin';
 
+/** Un « lapin » se pose de l'heure du RDV jusqu'à 24 h après (ensuite le RDV est marqué honoré tout seul). */
+export const LAPIN_WINDOW_MS = 24 * 60 * 60_000;
+
 /**
  * Le client est venu (honoré) ou n'est pas venu (lapin). Possible seulement une fois l'heure du
- * RDV passée. On peut corriger (venu ↔ lapin) : les compteurs du client suivent.
- * Ces compteurs servent au PS avis Google (3 RDV honorés) et aux habitués fiables (étape 4).
+ * RDV passée ; un lapin seulement jusqu'à 24 h après. On peut corriger (venu ↔ lapin) : les
+ * compteurs du client suivent. Un lapin compte comme une annulation tardive (`late_cancel_count`) :
+ * le client n'est plus un « habitué fiable ». Ces compteurs servent au PS avis Google (3 RDV
+ * honorés) et aux rappels (5 RDV honorés, aucune annulation tardive).
  */
 export async function setAttendance(
   db: Db,
   opts: { barberId: string; appointmentId: string; outcome: Attendance; now: Date },
-): Promise<'ok' | 'introuvable' | 'trop_tot' | 'conflit'> {
+): Promise<'ok' | 'introuvable' | 'trop_tot' | 'trop_tard' | 'conflit'> {
   try {
     return await db.transaction(async (tx) => {
       const [a] = await tx
@@ -209,6 +214,7 @@ export async function setAttendance(
       if (!a || !['confirme', 'non_confirme', 'honore', 'lapin'].includes(a.status)) return 'introuvable';
       if (a.startsAt > opts.now) return 'trop_tot';
       if (a.status === opts.outcome) return 'ok';
+      if (opts.outcome === 'lapin' && opts.now.getTime() - a.startsAt.getTime() > LAPIN_WINDOW_MS) return 'trop_tard';
       await tx
         .update(appointments)
         .set({ status: opts.outcome, updatedAt: sql`now()` })
@@ -221,6 +227,7 @@ export async function setAttendance(
           .set({
             honoredCount: sql`greatest(0, ${clients.honoredCount} + ${honored})`,
             noShowCount: sql`greatest(0, ${clients.noShowCount} + ${noShow})`,
+            lateCancelCount: sql`greatest(0, ${clients.lateCancelCount} + ${noShow})`,
           })
           .where(eq(clients.id, a.clientId));
       }
@@ -231,6 +238,24 @@ export async function setAttendance(
     if (isOverlapError(err)) return 'conflit';
     throw err;
   }
+}
+
+/**
+ * 24 h après l'heure du RDV : « honoré », sauf si le barber a posé un lapin (ou « venu » lui-même,
+ * auquel cas le RDV n'est plus « confirme » / « non_confirme » et rien ne change).
+ */
+export async function autoHonor(db: Db, opts: { appointmentId: string }): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(appointments)
+      .set({ status: 'honore', updatedAt: sql`now()` })
+      .where(and(eq(appointments.id, opts.appointmentId), inArray(appointments.status, [...UPCOMING_STATUSES])))
+      .returning({ clientId: appointments.clientId });
+    const clientId = rows[0]?.clientId;
+    if (rows.length === 0) return false;
+    if (clientId) await tx.update(clients).set({ honoredCount: sql`${clients.honoredCount} + 1` }).where(eq(clients.id, clientId));
+    return true;
+  });
 }
 
 // ---------------------------------------------------------------------------

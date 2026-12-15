@@ -9,6 +9,10 @@ import { systemClock } from './clock.js';
 import type { Db } from './db/client.js';
 import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
 import { createWorker, type JobHandler } from './jobs/worker.js';
+import { reminderHandlers } from './reminders/jobs.js';
+import { DEFAULT_POLICY, type Policy } from './reminders/rules.js';
+import { ENTRY_EXPIRE_JOB, entryExpireHandler } from './waitlist/entries.js';
+import { FREED_SLOT_JOB, freedSlotHandler, OFFER_EXPIRE_JOB, offerExpireHandler } from './waitlist/offers.js';
 import { parseWebhook } from './whatsapp/parse.js';
 import type { Sender } from './whatsapp/sender.js';
 import { webRoutes } from './web/routes.js';
@@ -30,8 +34,10 @@ export interface AppDeps {
   publicBaseUrl?: string;
   /** Cookies « Secure » (HTTPS seulement) : vrai en production. */
   secureCookies?: boolean;
-  /** Autres types de tâches du worker (rappels, liste d'attente… à partir de l'étape 4B). */
+  /** Autres types de tâches du worker (ajoutés à celles des rappels et de la liste d'attente). */
   jobHandlers?: Record<string, JobHandler>;
+  /** Règles métier (LATE_CANCEL_HOURS, durée des offres…). Défaut : DEFAULT_POLICY. */
+  policy?: Partial<Policy>;
   /** Attente du worker entre deux tours quand il n'y a rien à faire (WORKER_POLL_MS). */
   workerPollMs?: number;
 }
@@ -64,10 +70,12 @@ export function buildApp(deps: AppDeps) {
   });
 
   const clock = deps.now ?? systemClock;
+  const policy: Policy = { ...DEFAULT_POLICY, ...deps.policy };
   const handlerDeps: HandlerDeps = {
     db: deps.db,
     sender: deps.sender,
     log: app.log,
+    policy,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.maxBotMessagesPerBooking ? { maxBotMessagesPerBooking: deps.maxBotMessagesPerBooking } : {}),
   };
@@ -77,7 +85,14 @@ export function buildApp(deps: AppDeps) {
     db: deps.db,
     clock,
     log: app.log,
-    handlers: { ...deps.jobHandlers, [WEBHOOK_JOB]: webhookJobHandler(handlerDeps) },
+    handlers: {
+      ...reminderHandlers({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
+      [FREED_SLOT_JOB]: freedSlotHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
+      [OFFER_EXPIRE_JOB]: offerExpireHandler({ db: deps.db, clock }),
+      [ENTRY_EXPIRE_JOB]: entryExpireHandler(deps.db),
+      ...deps.jobHandlers,
+      [WEBHOOK_JOB]: webhookJobHandler(handlerDeps),
+    },
     ...(deps.workerPollMs ? { pollMs: deps.workerPollMs } : {}),
   });
 

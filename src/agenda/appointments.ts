@@ -7,7 +7,8 @@
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { isOverlapError } from '../db/errors.js';
-import { appointments, services } from '../db/schema.js';
+import { appointments, clients, services } from '../db/schema.js';
+import { isLateCancel } from '../reminders/rules.js';
 
 /** Statuts d'un RDV que le client peut encore modifier ou annuler. */
 export const UPCOMING_STATUSES = ['confirme', 'non_confirme'] as const;
@@ -57,10 +58,10 @@ export interface SlotChoice {
 
 export type WriteResult = { ok: true; appointmentId: string } | { ok: false; reason: 'pris' | 'introuvable' };
 
-/** Crée le RDV, directement confirmé (le client vient de cliquer « Oui »). */
+/** Crée le RDV, directement confirmé (le client vient de cliquer « Oui », ou « Je la prends » sur une offre). */
 export async function createAppointment(
   db: Db,
-  opts: SlotChoice & { barberId: string; clientId: string },
+  opts: SlotChoice & { barberId: string; clientId: string; source?: 'bot' | 'liste_attente' },
 ): Promise<WriteResult> {
   try {
     const [row] = await db
@@ -73,7 +74,7 @@ export async function createAppointment(
         endsAt: new Date(opts.startsAt.getTime() + opts.durationMinutes * 60_000),
         priceCents: opts.priceCents,
         status: 'confirme',
-        source: 'bot',
+        source: opts.source ?? 'bot',
         confirmedAt: sql`now()`,
       })
       .returning({ id: appointments.id });
@@ -122,11 +123,16 @@ export async function rescheduleAppointment(
   }
 }
 
-/** Annulation par le client. Le créneau redevient libre aussitôt. */
+/**
+ * Annulation par le client. Le créneau redevient libre aussitôt.
+ * À moins de `lateCancelHours` heures du RDV, c'est une annulation tardive : elle est comptée sur
+ * le client (`late_cancel_count`), ce qui le retire des « habitués fiables ». Seul le client qui
+ * annule lui-même est compté : jamais un imprévu ou une annulation du barber.
+ */
 export async function cancelAppointment(
   db: Db,
-  opts: { appointmentId: string; clientId: string; now: Date },
-): Promise<WriteResult> {
+  opts: { appointmentId: string; clientId: string; now: Date; lateCancelHours?: number },
+): Promise<WriteResult & { late?: boolean }> {
   const rows = await db
     .update(appointments)
     .set({ status: 'annule', cancelledAt: sql`now()`, cancelledBy: 'client', updatedAt: sql`now()` })
@@ -138,6 +144,10 @@ export async function cancelAppointment(
         gt(appointments.startsAt, opts.now),
       ),
     )
-    .returning({ id: appointments.id });
-  return rows[0] ? { ok: true, appointmentId: rows[0].id } : { ok: false, reason: 'introuvable' };
+    .returning({ id: appointments.id, startsAt: appointments.startsAt });
+  const row = rows[0];
+  if (!row) return { ok: false, reason: 'introuvable' };
+  const late = isLateCancel(row.startsAt, opts.now, opts.lateCancelHours ?? 3);
+  if (late) await db.update(clients).set({ lateCancelCount: sql`${clients.lateCancelCount} + 1` }).where(eq(clients.id, opts.clientId));
+  return { ok: true, appointmentId: row.id, late };
 }

@@ -71,7 +71,7 @@ describe('écritures de RDV', () => {
       ok: false,
       reason: 'introuvable',
     });
-    expect(await cancelAppointment(db, { appointmentId: a.appointmentId, clientId: sami, now: avant })).toEqual({ ok: true, appointmentId: a.appointmentId });
+    expect(await cancelAppointment(db, { appointmentId: a.appointmentId, clientId: sami, now: avant })).toEqual({ ok: true, appointmentId: a.appointmentId, late: false });
     // Annulé : n'apparaît plus dans les RDV à venir, et le créneau est libre.
     expect(await listUpcomingAppointments(db, { clientId: sami, barberId, now: avant })).toEqual([]);
     expect((await createAppointment(db, { ...choix('2026-12-15T13:00:00Z'), barberId, clientId: yanis })).ok).toBe(true);

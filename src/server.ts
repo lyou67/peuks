@@ -36,10 +36,22 @@ const app = buildApp({
   db,
   sender: createSender(db, api, {
     clock: systemClock,
-    limits: { maxPaidTemplatesPerBooking: config.maxPaidTemplatesPerBooking, maxOffersPerFreedSlot: config.maxOffersPerFreedSlot },
+    limits: {
+      maxTemplatesPerBooking: {
+        rappel: config.maxReminderTemplatesPerBooking,
+        confirmation_matin: config.maxMorningTemplatesPerBooking,
+        alerte_retard: config.maxDelayAlertsPerBooking,
+      },
+      maxOffersPerFreedSlot: config.maxOffersPerFreedSlot,
+    },
     log: senderLog,
   }),
   workerPollMs: config.workerPollMs,
+  policy: {
+    lateCancelHours: config.lateCancelHours,
+    waitlistOfferMinutes: config.waitlistOfferMinutes,
+    waitlistWaveSize: config.waitlistWaveSize,
+  },
   metaAppSecret: config.metaAppSecret,
   whatsappVerifyToken: config.whatsappVerifyToken,
   logLevel: config.logLevel,

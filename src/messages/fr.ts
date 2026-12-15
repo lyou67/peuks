@@ -120,6 +120,26 @@ export const fr = {
   avant: (instant: Date) => `Avant ${heure(instant)}`,
   autreJour: 'Autre jour',
 
+  // Liste d'attente (le barber est complet)
+  ligneAttente: 'Me prévenir 🔔',
+  descriptionAttente: 'Si une place se libère',
+  boutonAttente: 'Me prévenir 🔔',
+  attenteJours: (prestation: string) => `${prestation} : tu veux être prévenu pour quel jour ? 👇`,
+  boutonListeJoursPleins: 'Jours complets',
+  descriptionJourPlein: 'Complet pour le moment',
+  attentePlage: (date: string) => `${majuscule(jourCourt(date))} : tu préfères quand ?`,
+  plages: { m: 'Matin', a: 'Après-midi', s: 'Soir' },
+  attenteBarber: (barber: string) => `Tu veux que je te prévienne pour ${barber} seulement, ou pour n'importe quel barber du salon ?`,
+  seulement: (barber: string) => (`${barber} seulement`.length <= 20 ? `${barber} seulement` : 'Lui seulement'),
+  peuImporte: 'Peu importe',
+  attenteNotee: (date: string, plage: string, barber: string | null) =>
+    `C'est noté ✅ Je te préviens ici dès qu'une place se libère ${jourCourt(date)} (${plage.toLowerCase()})${barber ? ` chez ${barber}` : ''}.\nLe premier qui clique la prend.`,
+  attenteDejaNotee: "C'est déjà noté ✅ Je te préviens dès qu'une place se libère.",
+  attenteImpossible: "Cette plage est déjà passée 🙂 Choisis un autre jour.",
+  offreDejaPrise: "Aïe, cette place vient d'être prise 😕\nTu restes sur la liste d'attente : je te préviens si une autre se libère.",
+  offreExpiree: "Cette offre a expiré 🙂\nTu restes sur la liste d'attente tant que ta plage n'est pas passée.",
+  placeLiberee: "Ta place a été libérée faute de réponse 😕\nTu veux en reprendre une ?",
+
   // Récap
   recap: (instant: Date, prestation: string) => `${majuscule(quand(instant))}, ${enPhrase(prestation)}, c'est bon ?`,
   recapModif: (nouveau: Date, ancien: Date, prestation: string) =>

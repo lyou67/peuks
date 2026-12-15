@@ -14,6 +14,7 @@ import type { InboundMessageEvent, StatusEvent, WebhookEvent } from '../whatsapp
 import type { Sender } from '../whatsapp/sender.js';
 import { findBarberByPersonalPhone, recordBarberInbound } from '../whatsapp/contacts.js';
 import { handleClientMessage } from './flow.js';
+import type { Policy } from '../reminders/rules.js';
 
 /** Valeur par défaut de MAX_BOT_MESSAGES_PER_BOOKING. */
 export const DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING = 15;
@@ -26,6 +27,8 @@ export interface HandlerDeps {
   now?: () => Date;
   /** Plafond de messages du bot par RDV (MAX_BOT_MESSAGES_PER_BOOKING). */
   maxBotMessagesPerBooking?: number;
+  /** Règles métier : annulation tardive, durée des offres de la liste d'attente… */
+  policy?: Policy;
 }
 
 /** Clé d'idempotence : un message = son wamid ; un statut = wamid + statut. */
@@ -45,6 +48,8 @@ async function findNumber(db: Db, phoneNumberId: string) {
       barberId: barbers.id,
       barberName: barbers.firstName,
       barberStatus: barbers.status,
+      barberReferral: barbers.colleagueReferralEnabled,
+      salonReferral: salons.colleagueReferralEnabled,
       slotStepMinutes: barbers.slotStepMinutes,
       minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
       own: {
@@ -220,6 +225,8 @@ async function handleMessage(
       log,
       now: deps.now?.() ?? new Date(),
       maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
+      ...(deps.policy ? { policy: deps.policy } : {}),
+      referralEnabled: (number.barberStatus === 'loueur' ? number.barberReferral : number.salonReferral) ?? false,
       number: { id: number.id, phoneNumberId: number.phoneNumberId },
       sendKeyPrefix: `reply:${event.wamid}`,
       barber: {
@@ -236,6 +243,7 @@ async function handleMessage(
         },
       },
       salon: {
+        ...(number.salonId ? { id: number.salonId } : {}),
         name: number.salon?.name ?? '',
         address: number.salon?.address ?? null,
         accessInfo: number.salon?.accessInfo ?? null,
