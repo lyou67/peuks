@@ -7,6 +7,11 @@
  *   npm run simulate -- choix 2              (clique sur la 2e option du dernier message reçu)
  *   npm run simulate -- choix "Coupe"        (ou sur l'option qui porte ce titre)
  *   npm run simulate -- bouton reserver      (anciens boutons du menu : reserver, modifier, annuler)
+ *   npm run simulate -- viens                (« Je viens » sur le rappel ou le message de 10h reçu)
+ *   npm run simulate -- annule               (« J'annule » sur ce même message)
+ *   npm run simulate -- prends               (« Je la prends » sur une offre de place libérée)
+ *   npm run simulate -- rappeler             (avance à MAINTENANT les rappels de la veille planifiés : un RDV de demain,
+ *                                             pris avant l'heure d'envoi, reçoit son rappel tout de suite)
  *   npm run simulate -- texte "Salut" --doublon   (envoie 2 fois le même webhook : test d'idempotence)
  *   npm run simulate -- statut dernier --pricing utility    (statut Meta avec facturation, voir plus bas)
  *
@@ -31,10 +36,11 @@
  */
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { desc, eq, isNotNull } from 'drizzle-orm';
+import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { loadDotEnv } from '../src/config.js';
 import { createDb } from '../src/db/client.js';
-import { outboundMessages, whatsappNumbers } from '../src/db/schema.js';
+import { jobs, outboundMessages, whatsappNumbers } from '../src/db/schema.js';
+import { REMINDER_JOB } from '../src/reminders/jobs.js';
 import { MENU_BUTTONS } from '../src/messages/fr.js';
 import { buttonWebhook, clickWebhook, nowTs, PRICING_PRESETS, statusWebhook, textWebhook } from '../src/whatsapp/fake-webhooks.js';
 import { signBody } from '../src/whatsapp/signature.js';
@@ -61,9 +67,10 @@ function stop(message: string): never {
 }
 
 const [kind, arg] = positionals;
-if (kind !== 'texte' && kind !== 'bouton' && kind !== 'choix' && kind !== 'statut') {
+const SHORTCUTS = { viens: 'Je viens', annule: "J'annule", prends: 'Je la prends' } as const;
+if (kind !== 'texte' && kind !== 'bouton' && kind !== 'choix' && kind !== 'statut' && kind !== 'rappeler' && !(kind && kind in SHORTCUTS)) {
   stop(
-    'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   bouton reserver|modifier|annuler   |   statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
+    'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   viens | annule | prends   |   rappeler   |   bouton reserver|modifier|annuler   |   statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
   );
 }
 
@@ -106,6 +113,27 @@ async function lastOutboundWamid(): Promise<string> {
   }
 }
 
+/** « rappeler » : les rappels de la veille planifiés partent tout de suite (le serveur doit tourner). */
+async function bringRemindersForward(): Promise<void> {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) stop('DATABASE_URL manquante.');
+  const { db, close } = createDb(url);
+  try {
+    const rows = await db
+      .update(jobs)
+      .set({ runAt: new Date() })
+      .where(and(eq(jobs.type, REMINDER_JOB), eq(jobs.status, 'a_faire')))
+      .returning({ id: jobs.id });
+    console.log(`${rows.length} rappel(s) de la veille avancé(s) à maintenant. Le rappel ne part que si le RDV est bien DEMAIN.`);
+  } finally {
+    await close();
+  }
+}
+if (kind === 'rappeler') {
+  await bringRemindersForward();
+  process.exit(0);
+}
+
 const phoneNumberId = await resolvePhoneNumberId();
 const common = { phoneNumberId, from: values.from, name: values.nom, wamid: `wamid.SIMU.${randomUUID()}`, timestamp: nowTs() };
 
@@ -118,13 +146,14 @@ if (kind === 'statut') {
   payload = statusWebhook({ phoneNumberId, wamid, status: values.statut, pricing: preset });
 } else if (kind === 'texte') {
   payload = textWebhook({ ...common, text: arg ?? 'Salut' });
-} else if (kind === 'choix') {
+} else if (kind === 'choix' || kind in SHORTCUTS) {
+  const choice = kind === 'choix' ? (arg ?? '') : SHORTCUTS[kind as keyof typeof SHORTCUTS];
   const options = readLastOptions(values.from);
   if (options === null) stop('Ce client n’a encore rien reçu en simulation. Commence par : npm run simulate -- texte "Salut"');
   if (options.length === 0) stop('Le dernier message reçu n’a ni bouton ni liste : rien à cliquer.');
-  const option = pickOption(options, arg ?? '');
+  const option = pickOption(options, choice);
   if (!option) {
-    stop(`Choix « ${arg ?? ''} » introuvable. Options du dernier message :\n${options.map((o, i) => `  ${i + 1}. ${o.title}`).join('\n')}`);
+    stop(`Choix « ${choice} » introuvable. Options du dernier message :\n${options.map((o, i) => `  ${i + 1}. ${o.title}`).join('\n')}`);
   }
   console.log(`Clic sur « ${option.title} »`);
   payload = clickWebhook(option, common);

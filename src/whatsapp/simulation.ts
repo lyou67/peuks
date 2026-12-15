@@ -9,9 +9,11 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { TEMPLATES } from './templates.js';
 
 export interface SimOption {
-  kind: 'button' | 'list';
+  /** template = bouton « réponse rapide » d'un modèle (Meta le renvoie en type « button »). */
+  kind: 'button' | 'list' | 'template';
   id: string;
   title: string;
 }
@@ -21,6 +23,18 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null;
 
 /** Les options cliquables d'un message (payload Cloud API), dans l'ordre d'affichage. */
 export function extractOptions(payload: Obj): SimOption[] {
+  if (payload.type === 'template' && isObj(payload.template)) {
+    const t = payload.template;
+    const def = Object.values(TEMPLATES).find((d) => d.name === t.name);
+    const options: SimOption[] = [];
+    for (const c of Array.isArray(t.components) ? t.components : []) {
+      if (!isObj(c) || c.type !== 'button' || !Array.isArray(c.parameters)) continue;
+      const p = c.parameters[0];
+      const index = Number(c.index);
+      if (isObj(p) && typeof p.payload === 'string') options.push({ kind: 'template', id: p.payload, title: def?.buttons[index] ?? `Bouton ${index + 1}` });
+    }
+    return options;
+  }
   if (payload.type !== 'interactive' || !isObj(payload.interactive)) return [];
   const action = isObj(payload.interactive.action) ? payload.interactive.action : {};
   const options: SimOption[] = [];

@@ -11,6 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { GraphApi } from './graph-api.js';
+import { TEMPLATES } from './templates.js';
 
 export function maskPhone(waId: string): string {
   if (waId.length <= 6) return '…';
@@ -55,15 +56,18 @@ export function describePayload(payload: Obj): string {
   } else if (payload.type === 'template' && isObj(payload.template)) {
     const t = payload.template;
     lines.push(`À ${to} · MODÈLE ${String(t.name)} (payant hors quota)`);
+    const def = Object.values(TEMPLATES).find((d) => d.name === t.name);
+    let n = 0;
     for (const c of Array.isArray(t.components) ? t.components : []) {
       if (!isObj(c) || !Array.isArray(c.parameters)) continue;
       if (c.type === 'body') {
         for (const p of c.parameters) if (isObj(p)) lines.push(`  │ {{${String(p.parameter_name)}}} = ${String(p.text)}`);
       } else if (c.type === 'button') {
         const p = c.parameters[0];
-        lines.push(`  └ bouton ${String(c.index)} → ${isObj(p) ? String(p.payload) : '?'}`);
+        lines.push(`  └ ${++n} [${def?.buttons[Number(c.index)] ?? 'bouton'}] → ${isObj(p) ? String(p.payload) : '?'}`);
       }
     }
+    if (n > 0) lines.push('  ↳ pour cliquer : npm run simulate -- choix <numéro>  (ou : viens, annule, prends)');
   } else {
     lines.push(`À ${to} · ${String(payload.type)}`);
   }

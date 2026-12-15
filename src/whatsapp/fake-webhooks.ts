@@ -69,6 +69,27 @@ export function buttonWebhook(opts: Common & { id: string; title: string; name?:
   });
 }
 
+/**
+ * Webhook « clic sur un bouton d'un MODÈLE » (réponse rapide) : Meta l'envoie en type « button »,
+ * avec le payload donné à l'envoi et le texte du bouton (≠ « interactive » des messages libres).
+ */
+export function templateButtonWebhook(opts: Common & { payload: string; title: string; name?: string; timestamp?: string }) {
+  const from = opts.from ?? '33600000001';
+  return envelope(opts.phoneNumberId ?? '111111111', {
+    contacts: [{ profile: { name: opts.name ?? 'Sami' }, wa_id: from }],
+    messages: [
+      {
+        context: { from: '15550000000', id: 'wamid.SORTANT1' },
+        from,
+        id: opts.wamid ?? 'wamid.MODELE1',
+        timestamp: opts.timestamp ?? '1765370100',
+        type: 'button',
+        button: { payload: opts.payload, text: opts.title },
+      } as Record<string, unknown>,
+    ],
+  });
+}
+
 /** Webhook « choix dans une liste interactive ». */
 export function listWebhook(opts: Common & { id: string; title: string; name?: string; timestamp?: string }) {
   const from = opts.from ?? '33600000001';
@@ -89,9 +110,10 @@ export function listWebhook(opts: Common & { id: string; title: string; name?: s
 
 /** Faux webhook du clic sur une option (bouton ou ligne de liste). */
 export function clickWebhook(
-  option: { kind: 'button' | 'list'; id: string; title: string },
+  option: { kind: 'button' | 'list' | 'template'; id: string; title: string },
   opts: Common & { name?: string; timestamp?: string } = {},
 ) {
+  if (option.kind === 'template') return templateButtonWebhook({ ...opts, payload: option.id, title: option.title });
   return option.kind === 'button'
     ? buttonWebhook({ ...opts, id: option.id, title: option.title })
     : listWebhook({ ...opts, id: option.id, title: option.title });
