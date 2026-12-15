@@ -61,6 +61,12 @@ export const clientLateDecisionEnum = pgEnum('client_late_decision', [
   'reprend_rdv',
 ]);
 export const waitlistStatusEnum = pgEnum('waitlist_status', ['active', 'proposee', 'servie', 'expiree', 'annulee']);
+/**
+ * Une offre de place libérée : envoyee = en attente de réponse ; prise = le client a pris la place ;
+ * perdue = quelqu'un d'autre l'a prise avant lui ; expiree = plus de réponse dans le délai ;
+ * non_envoyee = l'envoi n'a pas pu partir (plafond, refus de Meta…).
+ */
+export const waitlistOfferStatusEnum = pgEnum('waitlist_offer_status', ['envoyee', 'prise', 'perdue', 'expiree', 'non_envoyee']);
 export const delayEventKindEnum = pgEnum('delay_event_kind', ['plus_10', 'plus_20', 'moins_10', 'a_l_heure']);
 export const messageCategoryEnum = pgEnum('message_category', ['service', 'utility', 'marketing']);
 export const outboundTypeEnum = pgEnum('outbound_type', ['text', 'buttons', 'list', 'template']);
@@ -130,6 +136,10 @@ export const salons = pgTable('salons', {
   /** Option : 2e message le matin « Sans confirmation avant 10h, ta place est libérée ». */
   morningConfirmationEnabled: boolean('morning_confirmation_enabled').notNull().default(false),
   morningConfirmationDeadline: time('morning_confirmation_deadline').notNull().default('10:00'),
+  /** Heure (Paris) d'envoi du message du matin, le jour du RDV. */
+  morningMessageTime: time('morning_message_time').notNull().default('08:00'),
+  /** Heure (Paris) d'envoi du rappel, la veille du RDV. */
+  reminderTime: time('reminder_time').notNull().default('18:00'),
   managerFirstName: text('manager_first_name'),
   /** Numéro WhatsApp perso du gérant, au format international sans « + » (ex. 33612345678). */
   managerPhone: text('manager_phone'),
@@ -413,6 +423,42 @@ export const waitlistEntries = pgTable(
   (t) => [
     check('waitlist_range_ck', sql`${t.wantedFrom} < ${t.wantedTo}`),
     index('waitlist_lookup_idx').on(t.salonId, t.status, t.wantedFrom),
+  ],
+);
+
+/**
+ * Offres de places libérées. Un créneau libéré est proposé à 3 inscrits en même temps (vague 1),
+ * puis, une seule fois, à 3 autres au bout de 30 min (vague 2) si personne ne l'a pris.
+ * - `freed_slot_key` : « barberId@début#événement », la même clé que sur outbound_messages.
+ * - Un client ne reçoit jamais deux offres pour le même créneau (unicité client + créneau libéré).
+ * - Le premier clic gagne : c'est la contrainte d'exclusion des RDV qui tranche.
+ */
+export const waitlistOffers = pgTable(
+  'waitlist_offers',
+  {
+    id: id(),
+    entryId: uuid('entry_id')
+      .notNull()
+      .references(() => waitlistEntries.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    /** Barber du créneau offert (peut différer du barber du client si « peu importe le barber »). */
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    freedSlotKey: text('freed_slot_key').notNull(),
+    slotStartsAt: tstz('slot_starts_at').notNull(),
+    wave: smallint('wave').notNull().default(1),
+    status: waitlistOfferStatusEnum('status').notNull().default('envoyee'),
+    expiresAt: tstz('expires_at').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('waitlist_offers_client_slot_uq').on(t.clientId, t.freedSlotKey),
+    index('waitlist_offers_slot_idx').on(t.freedSlotKey),
+    index('waitlist_offers_status_idx').on(t.status, t.expiresAt),
+    check('waitlist_offers_wave_ck', sql`${t.wave} in (1, 2)`),
   ],
 );
 
