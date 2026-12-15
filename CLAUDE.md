@@ -204,7 +204,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
-| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : modèles soumis et approuvés, test SKIP LOCKED, réglage Railway |
+| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : modèles soumis et approuvés, réglage Railway |
 | 4B | Rappels J-1 + liste d'attente à 3. | à faire |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
 | 5 | Bilan du dimanche. | à faire |
@@ -233,11 +233,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Numéro perso du barber** : jamais créé comme client (fenêtre notée dans `barber_windows`, pas de menu) ; jamais destinataire d'un envoi « client ».
 - **7 modèles utility** (`modeles` dans `fr.ts`, `src/whatsapp/templates.ts`) : rappel de la veille, message de 10h, alerte de retard, place libérée, imprévu, « T'es à l'heure ? », retard d'un client (au barber). La « décision sur le retard d'un client » part en message libre (le client vient d'écrire). Meta refuse un texte qui commence ou finit par une variable : « Info retard : », « Désolé, » et « Retard client : » ajoutés en tête. `npm run meta:templates -- verifier | soumettre | statut` ; un modèle reclassé en marketing est signalé, jamais accepté. Meta ne permet plus de refuser une reclassification : demander une revue dans Business Support Home (60 jours) ou corriger le texte.
 - **Coût** : `pricing.type` des statuts Meta est la source de vérité (`regular` = payant, `free_…` = gratuit, `subtype = free_tier` = quota des 1 000) ; enregistré même si les statuts arrivent dans le désordre. Tarifs dans `META_PRICE_*_EUR`. `npm run couts` (par numéro, par RDV, coût par RDV pris). `npm run simulate -- statut dernier --pricing utility`.
-- Migration `0006_file_de_taches_et_couts` (tables `jobs`, `barber_windows` avec RLS ; colonnes de facturation, raison, clé d'envoi sur `outbound_messages`), **appliquée sur Supabase le 15/12/2026** (tables et colonnes vérifiées). 236 tests (`npm test`).
+- Migration `0006_file_de_taches_et_couts` (tables `jobs`, `barber_windows` avec RLS ; colonnes de facturation, raison, clé d'envoi sur `outbound_messages`), **appliquée sur Supabase le 15/12/2026** (tables et colonnes vérifiées) ; `npm run db:check-skip-locked` OK sur Supabase le 15/12/2026. 236 tests (`npm test`).
 - **À vérifier au 1er envoi réel de modèle (4B)** : le format du payload des boutons « quick_reply » à l'envoi n'est pas écrit en clair dans la doc Meta du 15/12/2026 (format connu de l'API utilisé).
 - **À trancher en 4B** : avec le message de 10h activé, un RDV peut recevoir rappel + message de 10h + 1 alerte (plafond 3 commun).
 
-**Pour finir l'étape 4A** : pousser le code (la migration est déjà en base), lancer `npm run db:check-skip-locked`, soumettre les modèles et attendre leur validation, vérifier que le service Railway n'est pas en « Serverless ».
+**Pour finir l'étape 4A** : pousser le code (la migration est déjà en base), soumettre les modèles et attendre leur validation, vérifier que le service Railway n'est pas en « Serverless ».
 
 **Prochaine étape : l'étape 4B.**
 
