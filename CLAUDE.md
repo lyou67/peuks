@@ -90,18 +90,21 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 
 ### 4.3 Rappels
 - **Toujours** un rappel la veille pour : les nouveaux clients, les RDV du vendredi et du samedi, les créneaux très demandés.
-- **Pas de rappel du mardi au jeudi** pour les **habitués fiables** (5 RDV honorés, aucune annulation tardive). La durée qui définit une « annulation tardive » est un paramètre (`LATE_CANCEL_HOURS`, valeur à confirmer).
+- **Pas de rappel du mardi au jeudi** pour les **habitués fiables** (5 RDV honorés, aucune annulation tardive). Une « annulation tardive » = annulation par le client à moins de `LATE_CANCEL_HOURS=3` h du RDV, place libérée faute de réponse au message de 10h, ou **lapin** signalé par le barber (compteur `clients.late_cancel_count`). **Jamais** sur un Imprévu ni sur une annulation faite par le barber.
+- **L'éligibilité est évaluée à l'envoi**, pas à la planification : la tâche `rappel_veille` est toujours planifiée (la veille à 18h, réglable par salon) ; non éligible → « ignorée ». « Créneau très demandé » = liste d'attente non vide sur la plage du RDV. Lundi et dimanche : rappel même pour un habitué fiable (seuls mardi à jeudi sont exemptés). Un RDV pris après l'heure d'envoi n'a pas de rappel.
+- **Honoré automatique** : 24 h après l'heure du RDV, sauf « Lapin » posé par le barber (possible de l'heure du RDV jusqu'à 24 h après).
 - Le salon peut activer le rappel pour tout le monde.
 - Rappel avec boutons **[Je viens] [J'annule]**.
   - « Je viens » → RDV confirmé dans le planning, **aucun message de réponse**.
   - « J'annule » → créneau libéré puis proposé à la liste d'attente.
   - **Pas de réponse → la place est GARDÉE.** Le RDV est marqué « non confirmé » dans le planning du barber.
-- Option activable : 2e message le matin « Sans confirmation avant 10h, ta place est libérée. » Le créneau n'est libéré **qu'après** ce message et l'heure limite.
+- Option activable : 2e message le matin « Sans confirmation avant 10h, ta place est libérée. » Le créneau n'est libéré **qu'après** ce message et l'heure limite. Message envoyé à 8h (réglage salon `morning_message_time`), heure limite = 10h ; seulement si pas de réponse au rappel ; aucun message après la libération ; RDV à moins d'1 h de l'heure limite : ni message ni libération (place gardée).
 
 ### 4.4 Liste d'attente
 - Le client s'inscrit pour un barber et une plage (ex. samedi aprèm), ou « peu importe le barber ».
-- Quand un créneau se libère : il est proposé **aux 3 premiers en même temps**. **Le premier qui clique le prend.** Les autres reçoivent « déjà pris, tu restes sur la liste ».
-- L'inscription expire après la plage demandée.
+- Quand un créneau se libère : il est proposé **aux 3 premiers en même temps**. **Le premier qui clique le prend** (« Je la prends » vaut le « Oui » du récap ; clics simultanés tranchés par la contrainte d'exclusion Postgres). Les autres reçoivent « déjà pris, tu restes sur la liste ».
+- Une offre est valable 30 min (`WAITLIST_OFFER_MINUTES`). Si personne n'a pris le créneau à la fin, **une 2e vague** part vers les 3 inscrits suivants, **une seule fois**, et seulement si le RDV est encore à plus de 2 h. Pas de 3e vague. Jamais deux offres au même client pour le même créneau.
+- L'inscription expire après la plage demandée (matin / après-midi / soir). Elle est proposée dans le parcours quand le barber est complet.
 
 ### 4.5 Retards du barber
 - Boutons **+10**, **+20**, **−10**, **« À l'heure »**. Le retard cumulé est toujours affiché.
@@ -163,8 +166,8 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
   - Préférer les listes et boutons aux allers-retours de texte.
   - Pas d'accusé de réception inutile (ex. rien après « Je viens »).
   - **Plafond interne de messages du bot par RDV** (paramètre `MAX_BOT_MESSAGES_PER_BOOKING`). Au-delà : message court qui renvoie vers le barber, et on arrête.
-  - **Plafond de modèles payants par RDV** : `MAX_PAID_TEMPLATES_PER_BOOKING=3` = au plus **1 rappel et 2 alertes de retard** par RDV.
-    - Les **offres de places libérées** sont comptées à part : **3 offres maximum par créneau libéré**.
+  - **Plafonds de modèles payants par RDV, PAR TYPE** : `MAX_REMINDER_TEMPLATES_PER_BOOKING=1` rappel de la veille, `MAX_MORNING_TEMPLATES_PER_BOOKING=1` message de 10h, `MAX_DELAY_ALERTS_PER_BOOKING=2` alertes de retard. (Remplace l'ancien `MAX_PAID_TEMPLATES_PER_BOOKING=3` : les types ne se mangent plus entre eux.)
+    - Les **offres de places libérées** sont comptées à part : `MAX_OFFERS_PER_FREED_SLOT=6` par créneau libéré = **2 vagues de 3**.
     - Plafond atteint : plus de modèle payant pour ce RDV. Message libre possible seulement si la fenêtre de 24 h est ouverte, sinon rien.
     - **Le plafond ne s'applique jamais à l'« Imprévu »** (annulation ou déplacement par le barber), qui passe toujours. Il ne s'applique pas non plus aux réponses à un message du client.
     - Distinct de `MAX_BOT_MESSAGES_PER_BOOKING` (messages de conversation).
@@ -205,7 +208,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
-| 4B | Rappels J-1 + liste d'attente à 3. | à faire |
+| 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — à finir : accord sur la migration `0007` puis application sur Supabase, push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
 | 5 | Bilan du dimanche. | à faire |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
@@ -229,17 +232,24 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 ### Étape 4A : ce qui est fait (15/12/2026, code et tests, pas encore en ligne)
 - **File de tâches** (`src/jobs/`, table `jobs`) : le worker tourne dans le service web, prend les tâches dues avec `FOR UPDATE SKIP LOCKED`, reprend une tâche « en cours » abandonnée depuis 5 min, réessaie après 1, 5, 30 puis 120 min, puis « echec » loggué. Une tâche liée à un RDV annulé ou déplacé est « ignorée ». Horloge injectée partout (`src/clock.ts`).
 - **Les webhooks passent par la file** : enregistrés avant la réponse 200 (500 si la base ne répond pas, Meta renverra), traités par le worker, texte du client effacé de la tâche une fois traitée. Une réponse déjà partie ne repart pas si le traitement est rejoué (clé d'envoi `reply:<wamid>:<n>`).
-- **Envoi intelligent** (`src/whatsapp/sender.ts`, `smartSend`) : fenêtre de 24 h du couple (numéro Peuks, contact) avec 10 min de marge ; libre si ouverte, modèle sinon ; plafond `MAX_PAID_TEMPLATES_PER_BOOKING` (rappel, message de 10h, alertes) ; offres de places libérées comptées par créneau (`MAX_OFFERS_PER_FREED_SLOT`) ; imprévu, réponses et messages au barber jamais plafonnés ; clé d'envoi unique (une tâche rejouée n'envoie rien de plus ; refus net de Meta → la clé est libérée pour la tentative suivante ; erreur réseau → gardée, dans le doute on n'envoie pas deux fois).
+- **Envoi intelligent** (`src/whatsapp/sender.ts`, `smartSend`) : fenêtre de 24 h du couple (numéro Peuks, contact) avec 10 min de marge ; libre si ouverte, modèle sinon ; plafonds par type et par RDV (rappel, message de 10h, alertes) ; offres de places libérées comptées par créneau (`MAX_OFFERS_PER_FREED_SLOT`) ; imprévu, réponses et messages au barber jamais plafonnés ; clé d'envoi unique (une tâche rejouée n'envoie rien de plus ; refus net de Meta → la clé est libérée pour la tentative suivante ; erreur réseau → gardée, dans le doute on n'envoie pas deux fois).
 - **Numéro perso du barber** : jamais créé comme client (fenêtre notée dans `barber_windows`, pas de menu) ; jamais destinataire d'un envoi « client ».
 - **7 modèles utility** (`modeles` dans `fr.ts`, `src/whatsapp/templates.ts`) : rappel de la veille, message de 10h, alerte de retard, place libérée, imprévu, « T'es à l'heure ? », retard d'un client (au barber). La « décision sur le retard d'un client » part en message libre (le client vient d'écrire). Meta refuse un texte qui commence ou finit par une variable, **même suivie d'un point** (« … à {{heure}}. » refusé le 15/12/2026) : « Info retard : », « Désolé, », « Retard client : » en tête, « Désolé pour l'attente ! » et « réponds en un clic. » en fin. **Les 7 modèles sont soumis le 15/12/2026** sur le compte WhatsApp de l'app (ID `1701518394970956`, celui de « Configuration de l'API » ; l'ID affiché dans les paramètres du portefeuille, `4673644842781772`, est refusé par l'API des modèles), tous en UTILITY, en attente de validation. `npm run meta:templates -- verifier | soumettre | statut` ; un modèle reclassé en marketing est signalé, jamais accepté. Meta ne permet plus de refuser une reclassification : demander une revue dans Business Support Home (60 jours) ou corriger le texte.
 - **Coût** : `pricing.type` des statuts Meta est la source de vérité (`regular` = payant, `free_…` = gratuit, `subtype = free_tier` = quota des 1 000) ; enregistré même si les statuts arrivent dans le désordre. Tarifs dans `META_PRICE_*_EUR`. `npm run couts` (par numéro, par RDV, coût par RDV pris). `npm run simulate -- statut dernier --pricing utility`.
 - Migration `0006_file_de_taches_et_couts` (tables `jobs`, `barber_windows` avec RLS ; colonnes de facturation, raison, clé d'envoi sur `outbound_messages`), **appliquée sur Supabase le 15/12/2026** (tables et colonnes vérifiées) ; `npm run db:check-skip-locked` OK sur Supabase le 15/12/2026. 236 tests (`npm test`).
 - **À vérifier au 1er envoi réel de modèle (4B)** : le format du payload des boutons « quick_reply » à l'envoi n'est pas écrit en clair dans la doc Meta du 15/12/2026 (format connu de l'API utilisé).
-- **À trancher en 4B** : avec le message de 10h activé, un RDV peut recevoir rappel + message de 10h + 1 alerte (plafond 3 commun).
+- **Tranché en 4B** : plafonds par type (1 rappel, 1 message de 10h, 2 alertes), plus de plafond commun.
 
 **Pour finir l'étape 4A** : pousser le code (la migration est déjà en base), attendre la validation des modèles (`npm run meta:templates -- statut`), **ajouter un moyen de paiement au compte WhatsApp avant 4B** (aucun le 15/12/2026). Railway : « Serverless » vérifié désactivé le 15/12/2026 (le worker ne se met jamais en veille).
 
-**Prochaine étape : l'étape 4B.**
+### Étape 4B : ce qui est fait (15/12/2026, code et tests, migration pas encore appliquée)
+- `src/reminders/` : règles (`rules.ts`), tâches (`jobs.ts` : `rappel_veille`, `message_matin`, `liberation_matin`, `marquer_honore`), ids des boutons (`ids.ts`). `src/waitlist/` : inscriptions (`entries.ts`), offres et clic « Je la prends » (`offers.ts`).
+- Écran barber : pastille ✔ confirmé / ● non confirmé, bouton « Lapin » (jusqu'à 24 h après), liste d'attente de ses plages (le gérant ne voit jamais celle d'un loueur).
+- `npm run simulate -- viens | annule | prends | rappeler`.
+- Migration `0007_rappels_et_liste_attente` (table `waitlist_offers` avec RLS, colonnes `salons.reminder_time` et `salons.morning_message_time`) : **à appliquer sur Supabase après accord**.
+- Limites connues : avec « peu importe le barber », le RDV est chez un autre barber que celui du numéro du client (pas visible dans « Modifier / Annuler » de ce numéro) ; le créneau offert est l'heure exacte du RDV libéré ; les heures du salon sont lues à la planification.
+
+**Prochaine étape : finir 4B (migration, push), puis 4C.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -270,7 +280,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Plus tard — ménage de la table `jobs`** : les tâches terminées restent (payload vidé pour les webhooks) ; prévoir une purge des tâches « fait / ignore » de plus de 30 jours.
 - **Fait à l'étape 3** : réglages des créneaux, fiche du salon et fiche du loueur modifiables sur l'écran (noms de prestation limités à 24 caractères).
 - **Bloquer un créneau** (fait à l'étape 3) : refusé s'il y a un RDV, avec renvoi vers « Imprévu ». Petite fenêtre de course restante : un client qui valide son « Oui » pendant le clic « Bloquer » (les blocages ne sont pas dans la contrainte d'exclusion).
-- **Étape 4B — RDV honorés automatiquement** : l'écran permet « venu / lapin » ; à l'étape 4, marquer « honoré » automatiquement après l'heure (sauf lapin signalé) pour que les compteurs servent aux rappels.
+- **Fait à l'étape 4B — RDV honorés automatiquement** : 24 h après l'heure du RDV, sauf lapin (tâche `marquer_honore`).
 - **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
 - **Étape 7 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 7 devra trier.
 - **Étape 7 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur : adresse et accès du salon, plus sa propre fiche.
