@@ -1,4 +1,4 @@
-# CLAUDE.md — Projet Fade (Memolyou)
+# CLAUDE.md — Projet Peuks (Memolyou)
 
 Ce fichier est le cahier des charges permanent du projet. Lis-le en entier avant chaque tâche.
 Si une demande contredit une règle de ce fichier, signale-le avant d'écrire du code.
@@ -7,13 +7,16 @@ Si une demande contredit une règle de ce fichier, signale-le avant d'écrire du
 
 ## 1. Le produit en une phrase
 
-Fade est un bot WhatsApp pour barbershops : **chaque barber a son propre numéro WhatsApp** sur lequel
-le bot prend les RDV (texte, boutons, vocaux), envoie les rappels, re-remplit les créneaux annulés
-via une liste d'attente, et prévient les clients quand le barber a du retard.
+Peuks est un service de prise de RDV pour barbers. **Le cœur du produit est WhatsApp.**
+Un seul abonnement, même prix quel que soit le canal.
+
+- **Peuks WhatsApp (produit complet)** : pour les barbers qui prennent leurs RDV sur papier, au téléphone, sur WhatsApp ou sur Snap. Les clients réservent sur le numéro Peuks du barber (lien dans la bio Snap ou Insta, QR code au salon, numéro donné au téléphone). Toutes les fonctionnalités : réservation (texte, boutons, vocaux), rappels, liste d'attente, retards, imprévu, bilan.
+- **Peuks Instagram (option, produit incomplet)** : pour les barbers qui prennent leurs RDV en DM Instagram. La réservation se fait dans le DM (Instagram API with Instagram Login). Meta n'autorise aucun message automatique plus de 24 h après le dernier message du client : donc **pas de rappel la veille**, alerte de retard seulement si la fenêtre de 24 h est ouverte, liste d'attente seulement pour les clients qui ont écrit dans les 24 h. Le client peut passer sur WhatsApp au récap pour avoir tout le reste (voir §4.1bis).
+- Les deux canaux partagent **le même moteur de réservation et le même agenda**. Un barber peut activer les deux.
 
 - Équipe / marque : **Memolyou**. Société porteuse : **NEW Life SAS**.
-- Nom du produit : **Fade** (provisoire).
-- Cible V1 : salons de 2 à 5 barbers, coupe entre 15 et 30 €, au moins 50 % de l'activité sur RDV, RDV pris aujourd'hui sur Snap ou WhatsApp, sans Planity ni Booksy.
+- Nom du produit : **Peuks**.
+- Cible V1 : salons de 2 à 5 barbers, coupe entre 15 et 30 €, au moins 50 % de l'activité sur RDV, RDV pris aujourd'hui sur papier, au téléphone, sur Snap, WhatsApp ou Instagram, sans Planity ni Booksy.
 - Langue du bot : **français, tutoiement, ton simple et direct** (clientèle jeune). Pas de jargon. Messages courts.
 - Fuseau horaire : **Europe/Paris** partout. Stocker en UTC (`timestamptz`), afficher en Europe/Paris. Gérer les changements d'heure.
 
@@ -30,7 +33,8 @@ Le dossier produit complet est dans `docs/` (s'il y est). En cas de doute, ce fi
 - Hébergement : **Railway** (un service web + la base Supabase).
 - Développement local : tunnel **cloudflared** (ou ngrok) pour exposer le webhook à Meta.
 - WhatsApp : **WhatsApp Cloud API** de Meta, en appels HTTP directs (pas de SDK tiers non officiel).
-- IA (étape 5 seulement) : API Claude pour comprendre le texte libre ; API de transcription pour les vocaux.
+- IA (étapes 6 et 7 seulement) : API Claude pour le tri « demande de RDV ou message perso » (étape 6, Instagram) puis pour comprendre le texte libre (étape 7) ; API de transcription pour les vocaux (étape 7).
+- Instagram (étape 6) : **Instagram API with Instagram Login**, appels HTTP directs, comme pour WhatsApp.
 - Version de l'API Graph de Meta : variable d'environnement `GRAPH_API_VERSION`. Vérifier la version courante dans la documentation officielle de Meta, ne pas la deviner.
 
 Configuration uniquement par variables d'environnement. Maintenir un `.env.example` à jour.
@@ -40,13 +44,12 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 
 ## 3. Architecture WhatsApp
 
-- **Un numéro WhatsApp par barber** (par défaut). Chaque numéro a un `phone_number_id` Meta.
-  Le webhook route chaque message entrant vers le bon barber grâce à `metadata.phone_number_id`.
-- Option « numéro unique du salon » : un seul numéro pour plusieurs barbers (le bot demande alors « Avec qui ? »).
-  Le modèle de données doit permettre les deux cas.
-- Un numéro peut être :
-  - le numéro pro existant du barber, branché en **coexistence** (le barber garde son appli WhatsApp Business et peut répondre à la main) ;
-  - une **SIM dédiée** gérée uniquement par Fade.
+- **Un numéro WhatsApp par salon (mode salon) ou par loueur (mode loueur).** Chaque numéro a un `phone_number_id` Meta.
+  Le webhook route chaque message entrant vers le bon salon / barber grâce à `metadata.phone_number_id`.
+- Sur un numéro de salon, le bot demande « Avec qui ? ». Un numéro par barber reste possible : le modèle de données doit permettre les deux cas.
+- **Pilote** : eSIM achetée par NEW Life SAS, jamais résiliée. **Avant 10 salons** : tester un fournisseur de numéros compatible avec l'API WhatsApp.
+- **Coexistence** (numéro WhatsApp Business existant du barber, qui garde son appli et peut répondre à la main) : **à tester sur le pilote**.
+- Un numéro peut aussi être une **SIM dédiée** gérée uniquement par Peuks.
 - En développement : **numéro de test Meta**, qui ne peut écrire qu'à 5 numéros déclarés.
 
 ### Règles du webhook (non négociables)
@@ -69,6 +72,17 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
   « Karim est complet samedi aprèm. Yanis a 15h30 au salon → [Prendre avec Yanis] [Préviens-moi si Karim se libère] ».
 - **Salon hybride** : le bot ne gère que les plages sur RDV. Pour les autres : « Sans RDV de 10h à 19h, passe direct. »
 - **Ordre de construction** : d'abord un parcours **100 % boutons** (Réserver / Modifier / Annuler → prestation → jour → créneau → récap → Oui). L'IA vient après, par-dessus. **Si l'IA ne comprend pas, on retombe sur les boutons. Le bot ne bloque jamais.**
+
+### 4.1bis Option Instagram : le récap et le passage à WhatsApp
+- Les boutons et réponses rapides Instagram font **20 caractères maximum**. Le bénéfice est écrit dans le texte du récap, pas dans les boutons.
+- Récap : « Samedi 20 déc. à 14h avec Luffy, coupe + barbe, 25 €. Tu veux être prévenu s'il a du retard ? » **[Oui + alertes] [Oui] [Changer]**
+- **Le RDV est enregistré au clic sur « Oui + alertes » ou « Oui », jamais avant.**
+- **« Oui + alertes »** : la confirmation contient un lien `wa.me` avec un **code unique pré-rempli** (ex. `RAPPEL-7F3K`). Quand le client l'envoie sur WhatsApp, on relie son RDV Instagram à son numéro et on enregistre son accord pour les rappels. Il a ensuite toutes les fonctionnalités.
+- **Dans les deux cas (« Oui + alertes » ET « Oui »)**, la confirmation contient aussi : le lien « Ajouter à mon agenda » (fichier `.ics` avec alarme 2 h avant) et le lien « Voir si Luffy a du retard » (page web publique propre au RDV, lien secret, **aucune donnée personnelle visible**). Si le client clique « Oui + alertes » sans jamais envoyer le code sur WhatsApp, il garde ces deux filets de sécurité.
+- Le bot se présente comme « l'assistant de réservation de [barber] ».
+- Bouton « Parler à [prénom] » si le texte fait 20 caractères maximum, sinon « Parler au barber » : la conversation passe à la boîte de réception Instagram (Conversation Routing) et **le bot se met en pause** sur cette conversation.
+- **Avant de brancher Instagram en production** : tri par IA « demande de RDV ou message perso », réglé sur de vraies conversations du salon pilote. **Dans le doute, le bot ne répond pas.**
+- À mesurer : part des clients qui cliquent « Oui + alertes », et part de ceux qui envoient ensuite le code sur WhatsApp.
 
 ### 4.2 Calcul des créneaux
 - Dépend : des horaires du barber, de ses jours off, des créneaux bloqués, de la durée de chaque prestation, des RDV existants.
@@ -95,6 +109,13 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - **Un trou dans le planning absorbe le retard** : les clients après le trou ne sont pas décalés.
 - Un client déjà prévenu d'un décalage **n'est jamais rappelé pour venir plus tôt**. Au plus : « Tu peux venir à 15h30 si t'es dispo », sans obligation.
 - **Le retard d'un barber ne touche jamais les clients d'un autre barber.**
+- **Vérification des retards** : pas de bouton « Fini » obligatoire après chaque coupe. Peuks envoie au barber : « T'es à l'heure ? **[Oui] [+10] [+20]** ».
+  - Le message part sur le **WhatsApp personnel du barber, depuis le numéro Peuks du salon**. Ses boutons ont **le même effet que les boutons de retard de l'écran Peuks**.
+  - Le numéro personnel de chaque barber est enregistré comme **« numéro barber »** : il n'est **jamais traité comme un client** (pas de menu de réservation, pas de filtre anti-perso).
+  - Seulement aux **heures de pointe** : vendredi et samedi par défaut, réglable par barber.
+  - Au maximum **une fois toutes les 2 h** (`DELAY_CHECKIN_INTERVAL_MINUTES=120`), pendant les horaires de travail, quand il a des RDV.
+  - Pas d'envoi si le barber a utilisé un bouton de retard dans les 2 dernières heures. Le barber peut couper ces vérifications.
+  - À mesurer : vérifications envoyées, réponses, retards signalés.
 
 ### 4.6 Retard d'un client
 - Le client écrit « j'ai 10 min de retard » → le barber reçoit une notification avec trois choix : **[Je le prends] [Il passe après le suivant] [Il reprend RDV]**.
@@ -134,7 +155,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 ## 6. Coûts Meta : règles de conception
 
 - Meta facture **chaque message envoyé** par le bot, selon sa catégorie (service, utility, marketing).
-- **1 000 messages de service gratuits par numéro et par mois.** Au-delà, ils sont payants. C'est pour ça qu'il y a un numéro par barber.
+- **1 000 messages de service gratuits par numéro et par mois** (doc officielle Meta, vérifiée le 15/12/2026). Depuis le **1er octobre 2026**, les messages de service sont payants dès le 1 001e du mois, au tarif « utility » du pays (même tarif que les modèles utility). Le quota est **par numéro** : avec un numéro par salon, il est partagé par toute l'équipe.
 - Les rappels, alertes de retard et propositions de liste d'attente sont des **messages modèles « utility »** (payants, à faire approuver par Meta).
 - Objectif : **coût Meta par RDV < 0,04 €.**
 - Conséquences pour le code :
@@ -142,8 +163,21 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
   - Préférer les listes et boutons aux allers-retours de texte.
   - Pas d'accusé de réception inutile (ex. rien après « Je viens »).
   - **Plafond interne de messages du bot par RDV** (paramètre `MAX_BOT_MESSAGES_PER_BOOKING`). Au-delà : message court qui renvoie vers le barber, et on arrête.
+  - **Plafond de modèles payants par RDV** : `MAX_PAID_TEMPLATES_PER_BOOKING=3` = au plus **1 rappel et 2 alertes de retard** par RDV.
+    - Les **offres de places libérées** sont comptées à part : **3 offres maximum par créneau libéré**.
+    - Plafond atteint : plus de modèle payant pour ce RDV. Message libre possible seulement si la fenêtre de 24 h est ouverte, sinon rien.
+    - **Le plafond ne s'applique jamais à l'« Imprévu »** (annulation ou déplacement par le barber), qui passe toujours. Il ne s'applique pas non plus aux réponses à un message du client.
+    - Distinct de `MAX_BOT_MESSAGES_PER_BOOKING` (messages de conversation).
+    - Le suivi du coût par RDV **sépare modèles payants et messages gratuits** (messages libres dans le quota des 1 000).
   - Aucun message marketing en V1.
     - **Seule exception, voulue par le porteur du projet** : la dernière ligne de « C'est calé ✅ », « Un avis Google aide beaucoup le salon → [lien] ». Pas de message en plus (donc aucun coût Meta), la même phrase pour tous (on ne demande pas d'avis seulement aux clients contents, règle de Google), et seulement si : lien d'avis renseigné, option du salon activée (par défaut), client avec au moins 3 RDV honorés, pas de PS à ce client depuis 60 jours. Jamais sur « C'est changé ». La date du dernier PS est enregistrée (`clients.last_review_ps_at`).
+
+### Fenêtre de 24 h WhatsApp
+- **Tout message du client, y compris un clic sur un bouton comme « Je viens », ouvre une fenêtre de 24 h** (chaque message du client la prolonge).
+- **Stocker la date du dernier message reçu de chaque client**, **par couple (numéro WhatsApp Peuks, client)**, et sur Instagram **par couple (compte Instagram du barber, client)**. **Jamais par client seul.**
+- Avant chaque envoi (alerte de retard, imprévu, place libérée) : fenêtre ouverte → **message libre** ; fenêtre fermée → **modèle utility** (payant). **Ne jamais envoyer un modèle quand un message libre suffit.**
+- **Tarification (doc Meta du 15/12/2026)** : le message libre dans la fenêtre n'est gratuit que dans le quota des 1 000 par numéro et par mois ; au-delà, il coûte le même prix qu'un modèle utility. Un modèle utility envoyé dans la fenêtre est lui aussi payant depuis le 1er octobre 2026. Le message libre n'est donc jamais plus cher que le modèle, et gratuit tant que le quota n'est pas épuisé.
+- Fenêtre « point d'entrée gratuit » (publicité Click-to-WhatsApp) : à part, jusqu'à 7 jours, tout y est gratuit. Non utilisée en V1.
 
 ---
 
@@ -159,8 +193,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 
 ## 8. Hors V1 (ne pas coder, même si ça semble utile)
 
-Acompte, liste noire, relance des anciens clients, réservation par DM Instagram, connexion avec Planity ou Booksy, encaissement, messages marketing (sauf le PS avis Google, voir §6).
-Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp dans le profil du barber.
+Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Booksy, encaissement, messages marketing (sauf le PS avis Google, voir §6), automatisation Snapchat, rappels par SMS.
 
 ---
 
@@ -171,9 +204,14 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
-| 4 | Rappel J-1, liste d'attente à 3, cascade des retards, retard client. Modèles soumis à Meta. | à faire |
-| 5 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
-| 6 | Bilan du dimanche + suivi du coût Meta par RDV. | à faire |
+| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | à faire |
+| 4B | Rappels J-1 + liste d'attente à 3. | à faire |
+| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
+| 5 | Bilan du dimanche. | à faire |
+| 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
+| 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
+
+**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
@@ -184,11 +222,11 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 - **Permissions** (`src/web/permissions.ts`, testées) : le gérant ne voit d'un loueur que l'occupation du fauteuil ; un salarié gère sa journée mais pas ses horaires ni ses prix ; un loueur règle tout chez lui, fiche comprise (colonnes de `barbers`, utilisées par le bot).
 - Planning du jour, **retards** (cascade, trou qui absorbe, seuil > 10 min, jamais « viens plus tôt » imposé), **imprévu** (plage fermée tout de suite, RDV annulé seulement quand le barber coche « prévenu »), bloquer (refusé s'il y a un RDV), venu / lapin (compteurs `honored_count` / `no_show_count`).
 - Pas d'envoi WhatsApp depuis l'écran : bouton « Ouvrir WhatsApp » (lien `wa.me`, message pré-rempli de `fr.ts`) + case « prévenu ».
-- **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4.
+- **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4C.
 - Migration `0005_ecran_barber` **appliquée sur Supabase le 13/12/2026** (table `access_links` avec RLS, colonnes vérifiées). 183 tests (`npm test`).
 - **En ligne et testé sur un vrai téléphone le 13/12/2026** : `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, lien du gérant de « Salon de test » créé (`npm run access:link -- --gerant`).
 
-**Prochaine étape : l'étape 4.**
+**Prochaine étape : l'étape 4A.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -215,14 +253,14 @@ Snapchat et Instagram : **aucune automatisation**, seulement un lien WhatsApp da
 **3. Points techniques notés pour les étapes suivantes** : voir la liste ci-dessous.
 
 ### Points techniques à régler plus tard
-- **Étape 4 — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
+- **Étape 4A — file d'attente des tâches.** À l'étape 1, le webhook répond 200 puis traite le message en arrière-plan, dans le même processus. Si le serveur redémarre pendant ce traitement, le message est perdu (Meta ne le renverra pas, il a déjà eu son 200). À l'étape 4 (rappels, liste d'attente, cascades), mettre en place une vraie file de tâches persistée en base (ex. table de jobs + worker, ou pg-boss) : le webhook enregistre l'événement, un worker le traite et le rejoue en cas d'échec.
 - **Fait à l'étape 3** : réglages des créneaux, fiche du salon et fiche du loueur modifiables sur l'écran (noms de prestation limités à 24 caractères).
 - **Bloquer un créneau** (fait à l'étape 3) : refusé s'il y a un RDV, avec renvoi vers « Imprévu ». Petite fenêtre de course restante : un client qui valide son « Oui » pendant le clic « Bloquer » (les blocages ne sont pas dans la contrainte d'exclusion).
-- **Étape 4 — RDV honorés automatiquement** : l'écran permet « venu / lapin » ; à l'étape 4, marquer « honoré » automatiquement après l'heure (sauf lapin signalé) pour que les compteurs servent aux rappels.
+- **Étape 4B — RDV honorés automatiquement** : l'écran permet « venu / lapin » ; à l'étape 4, marquer « honoré » automatiquement après l'heure (sauf lapin signalé) pour que les compteurs servent aux rappels.
 - **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
-- **Étape 5 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 5 devra trier.
-- **Étape 5 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur : adresse et accès du salon, plus sa propre fiche.
-- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. **Tranché à l'étape 3** : écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4.
+- **Étape 7 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 7 devra trier.
+- **Étape 7 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur : adresse et accès du salon, plus sa propre fiche.
+- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. **Tranché à l'étape 3** : écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4C.
 
 ---
 
