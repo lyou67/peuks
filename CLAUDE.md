@@ -204,7 +204,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 1 | App Meta + numéro de test. Serveur webhook qui reçoit et répond. Base de données complète. Déploiement. | **fait** (13/12/2026) |
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
-| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), réglage Railway, push |
+| 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | à faire |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
 | 5 | Bilan du dimanche. | à faire |
@@ -237,7 +237,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **À vérifier au 1er envoi réel de modèle (4B)** : le format du payload des boutons « quick_reply » à l'envoi n'est pas écrit en clair dans la doc Meta du 15/12/2026 (format connu de l'API utilisé).
 - **À trancher en 4B** : avec le message de 10h activé, un RDV peut recevoir rappel + message de 10h + 1 alerte (plafond 3 commun).
 
-**Pour finir l'étape 4A** : pousser le code (la migration est déjà en base), attendre la validation des modèles (`npm run meta:templates -- statut`), **ajouter un moyen de paiement au compte WhatsApp avant 4B** (aucun le 15/12/2026), vérifier que le service Railway n'est pas en « Serverless ».
+**Pour finir l'étape 4A** : pousser le code (la migration est déjà en base), attendre la validation des modèles (`npm run meta:templates -- statut`), **ajouter un moyen de paiement au compte WhatsApp avant 4B** (aucun le 15/12/2026). Railway : « Serverless » vérifié désactivé le 15/12/2026 (le worker ne se met jamais en veille).
 
 **Prochaine étape : l'étape 4B.**
 
