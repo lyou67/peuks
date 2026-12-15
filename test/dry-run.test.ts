@@ -69,7 +69,9 @@ describe('mode simulation (WHATSAPP_DRY_RUN=true)', () => {
     expect(out).toContain('npm run simulate -- choix <numéro>');
 
     const [row] = await db.select().from(outboundMessages);
-    expect(row).toMatchObject({ status: 'simule', wamid: null, category: 'service', type: 'list' });
+    expect(row).toMatchObject({ status: 'simule', category: 'service', type: 'list', purpose: 'conversation' });
+    // Faux wamid : permet de simuler ensuite un webhook de statut (npm run simulate -- statut dernier).
+    expect(row?.wamid).toMatch(/^wamid\.SIMU\./);
   });
 
   it('note les options du dernier message pour `npm run simulate -- choix N` (numéro non écrit en clair)', async () => {

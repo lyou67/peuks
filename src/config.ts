@@ -21,6 +21,47 @@ export interface Config {
   sessionSecret: string | undefined;
   /** Adresse publique du serveur (ex. https://peuks-production.up.railway.app), pour les liens d'accès. */
   publicBaseUrl: string | undefined;
+  /** Plafond de modèles payants par RDV (1 rappel + 2 alertes de retard). */
+  maxPaidTemplatesPerBooking: number;
+  /** Offres maximum par créneau libéré (liste d'attente). */
+  maxOffersPerFreedSlot: number;
+  /** Attente du worker entre deux tours quand il n'y a rien à faire (ms). */
+  workerPollMs: number;
+  /** Tarifs Meta par catégorie, en MILLIONIÈMES d'euro (0,0283 € → 28300). Absent = non renseigné. */
+  metaPrices: MetaPrices;
+}
+
+/** Tarif Meta d'un message par catégorie (micro-euros). */
+export type MetaPrices = Partial<Record<'utility' | 'service' | 'marketing' | 'authentication', number>>;
+
+const PRICE_VARS = {
+  utility: 'META_PRICE_UTILITY_EUR',
+  service: 'META_PRICE_SERVICE_EUR',
+  marketing: 'META_PRICE_MARKETING_EUR',
+  authentication: 'META_PRICE_AUTHENTICATION_EUR',
+} as const;
+
+/** « 0,0283 » ou « 0.0283 » (euros) → 28300 micro-euros, sans erreur d'arrondi. */
+export function parseEuroToMicros(raw: string, name: string): number {
+  const m = /^(\d+)(?:[.,](\d{1,6}))?$/.exec(raw.trim());
+  if (!m) throw new Error(`${name} doit être un montant en euros, ex. 0.0283 (reçu : "${raw}")`);
+  return Number(m[1]) * 1_000_000 + Number((m[2] ?? '').padEnd(6, '0'));
+}
+
+export function readMetaPrices(env: NodeJS.ProcessEnv): MetaPrices {
+  const prices: MetaPrices = {};
+  for (const [category, name] of Object.entries(PRICE_VARS) as [keyof MetaPrices, string][]) {
+    const raw = env[name]?.trim();
+    if (raw) prices[category] = parseEuroToMicros(raw, name);
+  }
+  return prices;
+}
+
+function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number): number {
+  const raw = env[name]?.trim();
+  const value = raw ? Number(raw) : fallback;
+  if (!Number.isInteger(value) || value < min) throw new Error(`${name} doit être un entier ≥ ${min} (reçu : "${raw}")`);
+  return value;
 }
 
 function readBoolean(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -61,6 +102,10 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxBotMessagesPerBooking: Number(env.MAX_BOT_MESSAGES_PER_BOOKING?.trim() || 15),
     sessionSecret: env.SESSION_SECRET?.trim() || undefined,
     publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
+    maxPaidTemplatesPerBooking: readInt(env, 'MAX_PAID_TEMPLATES_PER_BOOKING', 3, 0),
+    maxOffersPerFreedSlot: readInt(env, 'MAX_OFFERS_PER_FREED_SLOT', 3, 1),
+    workerPollMs: readInt(env, 'WORKER_POLL_MS', 1000, 100),
+    metaPrices: readMetaPrices(env),
   };
   if (missing.length > 0) {
     throw new Error(`Variables d'environnement manquantes : ${missing.join(', ')} (voir .env.example)`);

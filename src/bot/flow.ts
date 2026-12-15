@@ -50,6 +50,11 @@ export interface FlowContext {
   now: Date;
   maxBotMessages: number;
   number: { id: string; phoneNumberId: string };
+  /**
+   * Préfixe des clés d'envoi (« reply:<wamid reçu> ») : si le traitement d'un message est rejoué
+   * par la file de tâches, les réponses déjà parties ne repartent pas.
+   */
+  sendKeyPrefix?: string;
   barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur'; ownProfile?: S.RenterOwnProfile };
   salon: S.SalonProfile & { googleReviewUrl: string | null; reviewPsEnabled: boolean };
   client: { id: string; waId: string; rgpdNoticeSentAt: Date | null };
@@ -88,6 +93,8 @@ export async function handleClientMessage(ctx: FlowContext, content: InboundCont
 class BookingFlow {
   private patch: ConversationPatch = {};
   private restartFlow = false;
+  /** Nombre de messages envoyés pendant ce traitement (sert aux clés d'envoi). */
+  private sentCount = 0;
 
   constructor(
     private readonly ctx: FlowContext,
@@ -147,6 +154,7 @@ class BookingFlow {
       category: 'service',
       messageKey: toSend.key,
       content: toSend.content,
+      ...(this.ctx.sendKeyPrefix ? { sendKey: `${this.ctx.sendKeyPrefix}:${this.sentCount++}` } : {}),
     });
     // Un message refusé par Meta n'a pas été reçu : il ne compte pas dans le plafond.
     if (result.ok) this.set({ botMessages: this.state.botMessages + 1 });

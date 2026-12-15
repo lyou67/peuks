@@ -3,8 +3,14 @@
  * POST https://graph.facebook.com/{GRAPH_API_VERSION}/{phone_number_id}/messages
  */
 
-/** Réponse d'un envoi : un vrai wamid Meta, ou « simulé » (rien n'est parti chez Meta). */
-export type GraphSendResult = { wamid: string; simulated?: false } | { wamid: null; simulated: true };
+/**
+ * Réponse d'un envoi : le wamid attribué par Meta. En simulation, un faux wamid « wamid.SIMU… »
+ * (rien n'est parti chez Meta) : il permet de simuler ensuite un webhook de statut.
+ */
+export interface GraphSendResult {
+  wamid: string;
+  simulated: boolean;
+}
 
 export interface GraphApi {
   /** Envoie le message et renvoie le wamid attribué par Meta. Lève GraphApiError sinon. */
@@ -44,7 +50,7 @@ export function createGraphApi(opts: {
       } | null;
 
       const wamid = data?.messages?.[0]?.id;
-      if (res.ok && wamid) return { wamid };
+      if (res.ok && wamid) return { wamid, simulated: false };
 
       // Le message d'erreur de Meta ne contient pas le texte envoyé : on peut le logguer.
       const code = data?.error?.code !== undefined ? String(data.error.code) : null;

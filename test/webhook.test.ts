@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../src/app.js';
 import { installDemoAgenda } from '../src/db/demo-agenda.js';
 import type { Db } from '../src/db/client.js';
-import { clients, inboundEvents, outboundMessages, salons, whatsappNumbers } from '../src/db/schema.js';
+import { barbers, barberWindows, clients, inboundEvents, jobs, outboundMessages, salons, whatsappNumbers } from '../src/db/schema.js';
+import { serializeEvent } from '../src/jobs/webhook-job.js';
+import { parseWebhook } from '../src/whatsapp/parse.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { buttonWebhook, createTestDb, fakeGraphApi, seedBarber, statusWebhook, textWebhook } from './helpers.js';
@@ -243,5 +245,69 @@ describe('POST /webhook', () => {
     // La phrase RGPD n'a pas été reçue : elle sera renvoyée au prochain message.
     const [client] = await db.select().from(clients);
     expect(client?.rgpdNoticeSentAt).toBeNull();
+  });
+});
+
+describe('file de tâches (étape 4A)', () => {
+  it('le webhook est ENREGISTRÉ avant la réponse 200 : un redémarrage ne le perd pas', async () => {
+    const body = JSON.stringify(textWebhook({ wamid: 'wamid.PERSISTE' }));
+    const res = await app.inject({
+      method: 'POST',
+      url: '/webhook',
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': signBody(body, SECRET) },
+      payload: body,
+    });
+    expect(res.statusCode).toBe(200);
+    // Pas encore traité (le worker ne tourne pas) : la tâche attend en base.
+    const [job] = await db.select().from(jobs);
+    expect(job).toMatchObject({ type: 'webhook_event', status: 'a_faire', dedupeKey: 'webhook:wamid.PERSISTE' });
+    expect(meta.sent).toHaveLength(0);
+
+    // « Redémarrage » : une NOUVELLE app sur la même base reprend la tâche.
+    await app.close();
+    app = buildApp({ db, sender: createSender(db, meta.api), metaAppSecret: SECRET, whatsappVerifyToken: VERIFY, logLevel: 'silent' });
+    await app.drainBackground();
+    expect(meta.sent).toHaveLength(1);
+    const [done] = await db.select().from(jobs);
+    // Le texte du client est effacé de la tâche une fois traitée (RGPD).
+    expect(done).toMatchObject({ status: 'fait', payload: {} });
+  });
+
+  it('un webhook renvoyé par Meta ne crée pas une 2e tâche', async () => {
+    await post(textWebhook({ wamid: 'wamid.DOUBLE' }));
+    await post(textWebhook({ wamid: 'wamid.DOUBLE' }));
+    expect(await db.select().from(jobs)).toHaveLength(1);
+    expect(meta.sent).toHaveLength(1);
+  });
+
+  it('un traitement raté est rejoué sans renvoyer la réponse déjà partie', async () => {
+    // 1er essai : le message part, puis le traitement plante (simulé en marquant l'événement non fini).
+    await post(textWebhook({ wamid: 'wamid.REJOUE' }));
+    expect(meta.sent).toHaveLength(1);
+    await db.update(inboundEvents).set({ processedAt: null }).where(eq(inboundEvents.wamid, 'wamid.REJOUE'));
+    // La tâche est remise « à faire » avec son contenu (vidé après le 1er passage).
+    const event = serializeEvent(parseWebhook(textWebhook({ wamid: 'wamid.REJOUE' }))[0]!);
+    await db.update(jobs).set({ status: 'a_faire', payload: { event } }).where(eq(jobs.dedupeKey, 'webhook:wamid.REJOUE'));
+    await app.drainBackground();
+    // Même clé d'envoi « reply:wamid.REJOUE:0 » : rien de plus n'est parti.
+    expect(meta.sent).toHaveLength(1);
+    const [ev] = await db.select().from(inboundEvents).where(eq(inboundEvents.wamid, 'wamid.REJOUE'));
+    expect(ev!.processedAt).not.toBeNull();
+  });
+
+  it('le numéro perso d’un barber n’est jamais créé comme client (pas de menu)', async () => {
+    await db.update(barbers).set({ personalPhone: '33611111111' });
+    await post(textWebhook({ from: '33611111111', wamid: 'wamid.BARBER' }));
+    expect(meta.sent).toHaveLength(0);
+    expect(await db.select().from(clients)).toHaveLength(0);
+    const [w] = await db.select().from(barberWindows);
+    expect(w).toBeDefined();
+  });
+
+  it('la fenêtre de 24 h ne recule jamais (vieux webhook rejoué)', async () => {
+    await post(textWebhook({ wamid: 'wamid.RECENT', timestamp: '1797000000' }));
+    await post(textWebhook({ wamid: 'wamid.VIEUX', timestamp: '1765370000' }));
+    const [c] = await db.select().from(clients);
+    expect(c!.lastMessageAt?.getTime()).toBe(1797000000 * 1000);
   });
 });

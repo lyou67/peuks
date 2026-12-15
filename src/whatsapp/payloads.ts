@@ -23,12 +23,43 @@ export interface ListSection {
 export type OutboundContent =
   | { type: 'text'; body: string }
   | { type: 'buttons'; body: string; buttons: ReplyButton[]; footer?: string }
-  | { type: 'list'; body: string; buttonLabel: string; sections: ListSection[]; header?: string; footer?: string };
+  | { type: 'list'; body: string; buttonLabel: string; sections: ListSection[]; header?: string; footer?: string }
+  /**
+   * Modèle Meta approuvé (fenêtre de 24 h fermée). Variables NOMMÉES ; chaque bouton « réponse
+   * rapide » renvoie son payload quand le client clique (webhook de type « button »).
+   */
+  | {
+      type: 'template';
+      name: string;
+      language: string;
+      params: { name: string; value: string }[];
+      buttonPayloads: string[];
+    };
+
+/** Message libre (texte, boutons, liste) : tout sauf un modèle. Possible seulement dans la fenêtre de 24 h. */
+export type FreeContent = Exclude<OutboundContent, { type: 'template' }>;
 
 export function buildPayload(to: string, content: OutboundContent): Record<string, unknown> {
   const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to };
 
   switch (content.type) {
+    case 'template': {
+      for (const p of content.buttonPayloads) assertMaxLength(p, LIMITS.buttons.buttonId, 'Payload de bouton du modèle');
+      const components: Record<string, unknown>[] = [];
+      if (content.params.length > 0) {
+        components.push({
+          type: 'body',
+          parameters: content.params.map((p) => ({ type: 'text', parameter_name: p.name, text: p.value })),
+        });
+      }
+      // Format du payload de bouton « quick_reply » : pas trouvé en clair dans la doc Meta du
+      // 15/12/2026 (format connu de l'API) ; à confirmer au 1er envoi réel (étape 4B).
+      content.buttonPayloads.forEach((payload, i) => {
+        components.push({ type: 'button', sub_type: 'quick_reply', index: String(i), parameters: [{ type: 'payload', payload }] });
+      });
+      return { ...base, type: 'template', template: { name: content.name, language: { code: content.language }, components } };
+    }
+
     case 'text': {
       assertMaxLength(content.body, LIMITS.text.body, 'Texte');
       return { ...base, type: 'text', text: { body: content.body, preview_url: false } };

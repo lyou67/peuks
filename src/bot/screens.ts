@@ -10,7 +10,7 @@ import type { UpcomingAppointment } from '../agenda/appointments.js';
 import { addDays } from '../agenda/time.js';
 import { fr, heure, jourCourt, majuscule, MENU_BUTTONS } from '../messages/fr.js';
 import { LIMITS } from '../whatsapp/limits.js';
-import type { ListRow, ListSection, OutboundContent } from '../whatsapp/payloads.js';
+import type { FreeContent, ListRow, ListSection } from '../whatsapp/payloads.js';
 
 /** Préfixes des identifiants de boutons et de lignes. */
 export const IDS = {
@@ -52,7 +52,7 @@ const SERVICES_PER_PAGE = MAX_ROWS - 1;
 export interface Screen {
   /** Clé enregistrée dans outbound_messages à la place du texte (RGPD). */
   key: string;
-  content: OutboundContent;
+  content: FreeContent;
 }
 
 /** Phrase ajoutée en tête d'un message (« ce créneau vient d'être pris »…). */

@@ -9,6 +9,7 @@
  * Les options (boutons, lignes de liste) sont numérotées : `npm run simulate -- choix 2`
  * clique sur la 2e.
  */
+import { randomUUID } from 'node:crypto';
 import type { GraphApi } from './graph-api.js';
 
 export function maskPhone(waId: string): string {
@@ -51,6 +52,18 @@ export function describePayload(payload: Obj): string {
       }
     }
     if (n > 0) lines.push('  ↳ pour cliquer : npm run simulate -- choix <numéro>');
+  } else if (payload.type === 'template' && isObj(payload.template)) {
+    const t = payload.template;
+    lines.push(`À ${to} · MODÈLE ${String(t.name)} (payant hors quota)`);
+    for (const c of Array.isArray(t.components) ? t.components : []) {
+      if (!isObj(c) || !Array.isArray(c.parameters)) continue;
+      if (c.type === 'body') {
+        for (const p of c.parameters) if (isObj(p)) lines.push(`  │ {{${String(p.parameter_name)}}} = ${String(p.text)}`);
+      } else if (c.type === 'button') {
+        const p = c.parameters[0];
+        lines.push(`  └ bouton ${String(c.index)} → ${isObj(p) ? String(p.payload) : '?'}`);
+      }
+    }
   } else {
     lines.push(`À ${to} · ${String(payload.type)}`);
   }
@@ -69,7 +82,7 @@ export function createDryRunGraphApi(
     async sendMessage(_phoneNumberId, payload) {
       if (onSent && typeof payload.to === 'string') onSent(payload.to, payload);
       print(`\n📵 SIMULATION — message NON envoyé à Meta\n${describePayload(payload)}\n`);
-      return { wamid: null, simulated: true };
+      return { wamid: `wamid.SIMU.${randomUUID()}`, simulated: true };
     },
   };
 }

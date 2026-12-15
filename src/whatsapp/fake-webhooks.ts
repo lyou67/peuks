@@ -97,8 +97,40 @@ export function clickWebhook(
     : listWebhook({ ...opts, id: option.id, title: option.title });
 }
 
+/**
+ * Objet `pricing` d'un webhook de statut, au format de la doc Meta (tarification par message,
+ * vérifiée le 15/12/2026) : billable (obsolète), pricing_model, type, category, subtype.
+ */
+export interface FakePricing {
+  billable: boolean;
+  pricing_model: 'PMP';
+  type: string;
+  category: string;
+  subtype?: string;
+}
+
+/** Cas types, utilisés par `npm run simulate -- statut … --pricing <cas>` et les tests. */
+export const PRICING_PRESETS = {
+  /** Message libre pris dans les 1 000 messages de service gratuits du mois. */
+  gratuit: { billable: false, pricing_model: 'PMP', type: 'free_customer_service', category: 'service', subtype: 'free_tier' },
+  /** Message libre APRÈS les 1 000 gratuits du mois : facturé au tarif « service ». */
+  service: { billable: true, pricing_model: 'PMP', type: 'regular', category: 'service' },
+  /** Modèle utility (rappel, alerte…) : facturé. */
+  utility: { billable: true, pricing_model: 'PMP', type: 'regular', category: 'utility' },
+  /** Modèle reclassé en marketing par Meta : facturé, plus cher. */
+  marketing: { billable: true, pricing_model: 'PMP', type: 'regular', category: 'marketing' },
+} satisfies Record<string, FakePricing>;
+
 /** Webhook « statut » d'un message que nous avons envoyé. */
-export function statusWebhook(opts: { wamid: string; status: string; phoneNumberId?: string; billable?: boolean }) {
+export function statusWebhook(opts: {
+  wamid: string;
+  status: string;
+  phoneNumberId?: string;
+  /** Raccourci : vrai = PRICING_PRESETS.service, faux = PRICING_PRESETS.gratuit. */
+  billable?: boolean;
+  pricing?: FakePricing;
+}) {
+  const pricing = opts.pricing ?? (opts.billable === undefined ? undefined : opts.billable ? PRICING_PRESETS.service : PRICING_PRESETS.gratuit);
   return envelope(opts.phoneNumberId ?? '111111111', {
     statuses: [
       {
@@ -106,7 +138,7 @@ export function statusWebhook(opts: { wamid: string; status: string; phoneNumber
         status: opts.status,
         timestamp: '1765370200',
         recipient_id: '33600000001',
-        ...(opts.billable !== undefined ? { pricing: { billable: opts.billable, pricing_model: 'PMP', category: 'service' } } : {}),
+        ...(pricing ? { pricing } : {}),
       } as Record<string, unknown>,
     ],
   });

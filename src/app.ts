@@ -4,8 +4,11 @@
  */
 import Fastify, { LogController } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
-import { handleEvent, type HandlerDeps } from './bot/handle-event.js';
+import type { HandlerDeps } from './bot/handle-event.js';
+import { systemClock } from './clock.js';
 import type { Db } from './db/client.js';
+import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
+import { createWorker, type JobHandler } from './jobs/worker.js';
 import { parseWebhook } from './whatsapp/parse.js';
 import type { Sender } from './whatsapp/sender.js';
 import { webRoutes } from './web/routes.js';
@@ -27,6 +30,10 @@ export interface AppDeps {
   publicBaseUrl?: string;
   /** Cookies « Secure » (HTTPS seulement) : vrai en production. */
   secureCookies?: boolean;
+  /** Autres types de tâches du worker (rappels, liste d'attente… à partir de l'étape 4B). */
+  jobHandlers?: Record<string, JobHandler>;
+  /** Attente du worker entre deux tours quand il n'y a rien à faire (WORKER_POLL_MS). */
+  workerPollMs?: number;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -56,7 +63,7 @@ export function buildApp(deps: AppDeps) {
     return reply.code(404).send('Not Found');
   });
 
-  const inflight = new Set<Promise<void>>();
+  const clock = deps.now ?? systemClock;
   const handlerDeps: HandlerDeps = {
     db: deps.db,
     sender: deps.sender,
@@ -65,15 +72,14 @@ export function buildApp(deps: AppDeps) {
     ...(deps.maxBotMessagesPerBooking ? { maxBotMessagesPerBooking: deps.maxBotMessagesPerBooking } : {}),
   };
 
-  function runInBackground(task: () => Promise<void>): void {
-    const p = new Promise<void>((resolve) => setImmediate(resolve))
-      .then(task)
-      .catch((err: unknown) => {
-        app.log.error({ err: err instanceof Error ? err.message : String(err) }, 'Erreur de traitement du webhook');
-      })
-      .finally(() => inflight.delete(p));
-    inflight.add(p);
-  }
+  // File de tâches : le worker tourne dans ce même service (démarré par server.ts).
+  const worker = createWorker({
+    db: deps.db,
+    clock,
+    log: app.log,
+    handlers: { ...deps.jobHandlers, [WEBHOOK_JOB]: webhookJobHandler(handlerDeps) },
+    ...(deps.workerPollMs ? { pollMs: deps.workerPollMs } : {}),
+  });
 
   app.get('/health', async () => ({ status: 'ok' }));
 
@@ -114,14 +120,17 @@ export function buildApp(deps: AppDeps) {
         return reply.code(400).send('Invalid JSON');
       }
 
-      // Réponse immédiate à Meta, PUIS traitement en arrière-plan.
-      // (Si le serveur redémarre pendant le traitement, l'événement est perdu : voir CLAUDE.md, étape 4.)
-      void reply.code(200).send('EVENT_RECEIVED');
-
-      const events = parseWebhook(payload);
-      for (const event of events) {
-        runInBackground(() => handleEvent(handlerDeps, event));
+      // Les événements sont ENREGISTRÉS dans la file de tâches avant la réponse à Meta : si le
+      // serveur redémarre, le worker les reprend. Si la base ne répond pas, on renvoie 500 et Meta
+      // renverra le webhook plus tard.
+      try {
+        for (const event of parseWebhook(payload)) await enqueueWebhookEvent(deps.db, event, clock);
+      } catch (err) {
+        app.log.error({ err: err instanceof Error ? err.message : String(err) }, 'Impossible d’enregistrer le webhook');
+        return reply.code(500).send('Retry later');
       }
+      void reply.code(200).send('EVENT_RECEIVED');
+      worker.wake();
       return reply;
     });
   });
@@ -136,9 +145,10 @@ export function buildApp(deps: AppDeps) {
   });
 
   return Object.assign(app, {
-    /** Attend la fin des traitements en arrière-plan (tests, arrêt propre du serveur). */
+    worker,
+    /** Traite toutes les tâches dues, sans attendre la boucle du worker (tests). */
     async drainBackground(): Promise<void> {
-      while (inflight.size > 0) await Promise.allSettled([...inflight]);
+      await worker.runUntilIdle();
     },
   });
 }

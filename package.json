@@ -15,7 +15,10 @@
     "db:seed-agenda": "tsx src/db/seed-agenda.ts",
     "simulate": "tsx scripts/simulate.ts",
     "meta:check": "tsx scripts/meta-check.ts",
-    "access:link": "tsx scripts/access-link.ts"
+    "access:link": "tsx scripts/access-link.ts",
+    "meta:templates": "tsx scripts/meta-templates.ts",
+    "couts": "tsx scripts/costs.ts",
+    "db:check-skip-locked": "tsx scripts/check-skip-locked.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

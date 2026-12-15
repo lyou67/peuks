@@ -7,6 +7,7 @@ import { loadDotEnv, readConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { createDryRunGraphApi } from './whatsapp/dry-run.js';
 import { createGraphApi } from './whatsapp/graph-api.js';
+import { systemClock } from './clock.js';
 import { createSender } from './whatsapp/sender.js';
 import { recordLastMessage } from './whatsapp/simulation.js';
 
@@ -26,9 +27,19 @@ const api = config.whatsappDryRun
   ? createDryRunGraphApi(undefined, noteLastMessage)
   : createGraphApi({ version: config.graphApiVersion, accessToken: config.whatsappAccessToken });
 
+// L'envoi intelligent a besoin d'un logueur : on lui passe celui de l'app une fois créée.
+const senderLog = {
+  info: (obj: object, msg: string) => app.log.info(obj, msg),
+  error: (obj: object, msg: string) => app.log.error(obj, msg),
+};
 const app = buildApp({
   db,
-  sender: createSender(db, api),
+  sender: createSender(db, api, {
+    clock: systemClock,
+    limits: { maxPaidTemplatesPerBooking: config.maxPaidTemplatesPerBooking, maxOffersPerFreedSlot: config.maxOffersPerFreedSlot },
+    log: senderLog,
+  }),
+  workerPollMs: config.workerPollMs,
   metaAppSecret: config.metaAppSecret,
   whatsappVerifyToken: config.whatsappVerifyToken,
   logLevel: config.logLevel,
@@ -46,7 +57,8 @@ async function shutdown(signal: string): Promise<void> {
   stopping = true;
   app.log.info({ signal }, 'Arrêt en cours…');
   await app.close();
-  await app.drainBackground();
+  // Le worker finit la tâche en cours ; les autres attendent en base le prochain démarrage.
+  await app.worker.stop();
   await close();
   process.exit(0);
 }
@@ -56,6 +68,8 @@ process.on('SIGINT', () => void shutdown('SIGINT'));
 try {
   // 0.0.0.0 : obligatoire sur Railway pour être joignable de l'extérieur.
   await app.listen({ port: config.port, host: '0.0.0.0' });
+  app.worker.start();
+  app.log.info({ pollMs: config.workerPollMs }, 'Worker de la file de tâches démarré');
   if (config.whatsappDryRun) {
     app.log.warn('MODE SIMULATION (WHATSAPP_DRY_RUN=true) : aucun message ne part chez Meta, ils s\'affichent ici.');
   }

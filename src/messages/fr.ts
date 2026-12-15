@@ -189,3 +189,66 @@ export const fr = {
       `Salut${prenom ? ` ${prenom}` : ''}, ça avance mieux que prévu : tu peux venir à ${heure(possible)} si t'es dispo. Sinon pas de souci, viens à l'heure que je t'ai dite.`,
   },
 } as const;
+
+/**
+ * Modèles WhatsApp (catégorie UTILITY), soumis à Meta par `npm run meta:templates -- soumettre`.
+ * Ils servent quand la fenêtre de 24 h est FERMÉE. Fenêtre ouverte, le même texte part en message
+ * libre (gratuit dans le quota), avec les mêmes boutons.
+ *
+ * Règles Meta (doc officielle, vérifiée le 15/12/2026) :
+ * - le texte ne doit ni COMMENCER ni FINIR par une variable ;
+ * - variables nommées : minuscules et « _ » seulement, ex. {{heure_prevue}} ;
+ * - pas trop de variables pour la longueur du texte ; 1024 caractères max ;
+ * - bouton « réponse rapide » : 25 caractères max (et 20 pour la version message libre) ;
+ * - rien de promotionnel, sinon Meta les reclasse en « marketing » (plus cher).
+ * Modifier un texte ici = le resoumettre à Meta (nouveau nom, ex. peuks_rappel_veille_v2).
+ */
+export const modeles = {
+  rappelVeille: {
+    corps: 'Rappel : RDV demain à {{heure}} avec {{barber}} ({{prestation}}). Tu viens ?',
+    boutons: ['Je viens', "J'annule"],
+    exemples: { heure: '14h30', barber: 'Karim', prestation: 'coupe + barbe' },
+  },
+  confirmationMatin: {
+    corps: "Ton RDV de {{heure}} avec {{barber}} n'est pas confirmé. Sans réponse avant {{heure_limite}}, ta place est libérée.",
+    boutons: ['Je viens', "J'annule"],
+    exemples: { heure: '14h30', barber: 'Karim', heure_limite: '10h' },
+  },
+  alerteRetard: {
+    corps: "Info retard : {{barber}} a du retard aujourd'hui. Pour ton RDV de {{heure_prevue}}, viens plutôt vers {{nouvelle_heure}}.",
+    boutons: [],
+    exemples: { barber: 'Karim', heure_prevue: '15h', nouvelle_heure: '15h20' },
+  },
+  placeLiberee: {
+    corps:
+      "Tu es sur la liste d'attente de {{barber}}. Une place s'est libérée {{jour}} à {{heure}}. Le premier qui clique la prend.",
+    boutons: ['Je la prends'],
+    exemples: { barber: 'Karim', jour: 'samedi 19 déc.', heure: '15h30' },
+  },
+  imprevu: {
+    corps: 'Désolé, {{barber}} a un imprévu et ne peut pas te prendre {{jour}} à {{heure}}. On te trouve un autre créneau ?',
+    boutons: ['Reprendre RDV'],
+    exemples: { barber: 'Karim', jour: 'samedi 19 déc.', heure: '14h' },
+  },
+  /** Au numéro perso du barber (CLAUDE.md §4.5). */
+  verifRetard: {
+    corps: "T'es à l'heure ? Prochain client à {{heure}}.",
+    boutons: ['Oui', '+10', '+20'],
+    exemples: { heure: '16h' },
+  },
+  /** Au numéro perso du barber quand un client annonce un retard (CLAUDE.md §4.6). */
+  retardClient: {
+    corps: 'Retard client : {{client}} a {{minutes}} min de retard (RDV de {{heure}}).',
+    boutons: ['Je le prends', 'Après le suivant', 'Il reprend RDV'],
+    exemples: { client: 'Sami', minutes: '10', heure: '15h' },
+  },
+} as const;
+
+/** Remplace les {{variables}} d'un modèle par leurs valeurs (version message libre). */
+export function remplir(corps: string, valeurs: Record<string, string>): string {
+  return corps.replace(/\{\{([a-z_]+)\}\}/g, (_, nom: string) => {
+    const v = valeurs[nom];
+    if (v === undefined) throw new Error(`Variable {{${nom}}} sans valeur`);
+    return v;
+  });
+}

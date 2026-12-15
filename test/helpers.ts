@@ -48,7 +48,7 @@ export function fakeGraphApi() {
       }
       sent.push({ phoneNumberId, payload });
       n += 1;
-      return { wamid: `wamid.SORTANT${n}` };
+      return { wamid: `wamid.SORTANT${n}`, simulated: false };
     },
   };
   return { api, sent, failNextSend: () => (failNext = true) };

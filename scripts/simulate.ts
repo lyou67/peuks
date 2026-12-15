@@ -8,6 +8,17 @@
  *   npm run simulate -- choix "Coupe"        (ou sur l'option qui porte ce titre)
  *   npm run simulate -- bouton reserver      (anciens boutons du menu : reserver, modifier, annuler)
  *   npm run simulate -- texte "Salut" --doublon   (envoie 2 fois le même webhook : test d'idempotence)
+ *   npm run simulate -- statut dernier --pricing utility    (statut Meta avec facturation, voir plus bas)
+ *
+ * « statut » simule le webhook de statut que Meta envoie après chaque message, avec l'objet
+ * `pricing` (source de vérité du coût). Cible : « dernier » (le dernier message envoyé par le bot)
+ * ou un wamid. Options : --statut sent|delivered|read|failed (défaut delivered) et
+ * --pricing gratuit|service|utility|marketing (défaut : gratuit) :
+ *   gratuit   = message libre dans les 1 000 gratuits du mois (free_customer_service, free_tier)
+ *   service   = message libre au-delà des 1 000 gratuits (regular, service) → payant
+ *   utility   = modèle utility (regular, utility) → payant
+ *   marketing = modèle reclassé marketing par Meta (regular, marketing) → payant, plus cher
+ * Puis : npm run couts
  *
  * Les options sont numérotées dans le terminal du serveur. « choix » relit le fichier
  * .simulation/ que le serveur écrit en mode simulation.
@@ -20,12 +31,12 @@
  */
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
-import { eq } from 'drizzle-orm';
+import { desc, eq, isNotNull } from 'drizzle-orm';
 import { loadDotEnv } from '../src/config.js';
 import { createDb } from '../src/db/client.js';
-import { whatsappNumbers } from '../src/db/schema.js';
+import { outboundMessages, whatsappNumbers } from '../src/db/schema.js';
 import { MENU_BUTTONS } from '../src/messages/fr.js';
-import { buttonWebhook, clickWebhook, nowTs, textWebhook } from '../src/whatsapp/fake-webhooks.js';
+import { buttonWebhook, clickWebhook, nowTs, PRICING_PRESETS, statusWebhook, textWebhook } from '../src/whatsapp/fake-webhooks.js';
 import { signBody } from '../src/whatsapp/signature.js';
 import { pickOption, readLastOptions } from '../src/whatsapp/simulation.js';
 
@@ -39,6 +50,8 @@ const { values, positionals } = parseArgs({
     'phone-number-id': { type: 'string' },
     url: { type: 'string' },
     doublon: { type: 'boolean', default: false },
+    statut: { type: 'string', default: 'delivered' },
+    pricing: { type: 'string', default: 'gratuit' },
   },
 });
 
@@ -48,8 +61,10 @@ function stop(message: string): never {
 }
 
 const [kind, arg] = positionals;
-if (kind !== 'texte' && kind !== 'bouton' && kind !== 'choix') {
-  stop('Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   bouton reserver|modifier|annuler');
+if (kind !== 'texte' && kind !== 'bouton' && kind !== 'choix' && kind !== 'statut') {
+  stop(
+    'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   bouton reserver|modifier|annuler   |   statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
+  );
 }
 
 const secret = process.env.META_APP_SECRET?.trim();
@@ -72,11 +87,36 @@ async function resolvePhoneNumberId(): Promise<string> {
   }
 }
 
+/** wamid du dernier message envoyé par le bot (en simulation : « wamid.SIMU… »). */
+async function lastOutboundWamid(): Promise<string> {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) stop('DATABASE_URL manquante : passe le wamid à la place de « dernier ».');
+  const { db, close } = createDb(url);
+  try {
+    const [row] = await db
+      .select({ wamid: outboundMessages.wamid })
+      .from(outboundMessages)
+      .where(isNotNull(outboundMessages.wamid))
+      .orderBy(desc(outboundMessages.createdAt))
+      .limit(1);
+    if (!row?.wamid) stop('Aucun message envoyé par le bot pour l’instant.');
+    return row.wamid;
+  } finally {
+    await close();
+  }
+}
+
 const phoneNumberId = await resolvePhoneNumberId();
 const common = { phoneNumberId, from: values.from, name: values.nom, wamid: `wamid.SIMU.${randomUUID()}`, timestamp: nowTs() };
 
 let payload;
-if (kind === 'texte') {
+if (kind === 'statut') {
+  const preset = PRICING_PRESETS[values.pricing as keyof typeof PRICING_PRESETS];
+  if (!preset) stop(`--pricing inconnu « ${values.pricing} ». Choix : ${Object.keys(PRICING_PRESETS).join(', ')}`);
+  const wamid = !arg || arg === 'dernier' ? await lastOutboundWamid() : arg;
+  console.log(`Statut « ${values.statut} » pour ${wamid}, pricing : ${JSON.stringify(preset)}`);
+  payload = statusWebhook({ phoneNumberId, wamid, status: values.statut, pricing: preset });
+} else if (kind === 'texte') {
   payload = textWebhook({ ...common, text: arg ?? 'Salut' });
 } else if (kind === 'choix') {
   const options = readLastOptions(values.from);

@@ -97,7 +97,7 @@ describe('appel HTTP à Meta', () => {
         return new Response(JSON.stringify({ messages: [{ id: 'wamid.OK' }] }), { status: 200 });
       },
     });
-    await expect(api.sendMessage('123', { a: 1 })).resolves.toEqual({ wamid: 'wamid.OK' });
+    await expect(api.sendMessage('123', { a: 1 })).resolves.toEqual({ wamid: 'wamid.OK', simulated: false });
     expect(called?.url).toBe('https://graph.facebook.com/v27.0/123/messages');
     expect((called?.init.headers as Record<string, string>).Authorization).toBe('Bearer TOKEN');
   });

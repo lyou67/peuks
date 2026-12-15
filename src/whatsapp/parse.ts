@@ -32,8 +32,14 @@ export interface StatusEvent {
   /** wamid du message QUE NOUS avons envoyé. */
   wamid: string;
   status: string;
+  /** Objet `pricing` de Meta (présent dans UN SEUL des webhooks sent / delivered / read). Obsolète selon Meta. */
   billable: boolean | null;
+  /** utility, service, marketing… = le tarif appliqué. */
   pricingCategory: string | null;
+  /** regular = facturé ; free_customer_service, free_entry_point… = gratuit. Source de vérité. */
+  pricingType: string | null;
+  /** free_tier = pris dans les 1 000 messages de service gratuits du mois. */
+  pricingSubtype: string | null;
   errorCode: string | null;
 }
 
@@ -130,6 +136,8 @@ export function parseWebhook(payload: unknown): WebhookEvent[] {
           status,
           billable: pricing && typeof pricing.billable === 'boolean' ? pricing.billable : null,
           pricingCategory: pricing ? str(pricing.category) : null,
+          pricingType: pricing ? str(pricing.type) : null,
+          pricingSubtype: pricing ? str(pricing.subtype) : null,
           errorCode: firstError && firstError.code !== undefined ? String(firstError.code) : null,
         });
       }

@@ -39,6 +39,8 @@ describe('lecture des webhooks WhatsApp', () => {
       status: 'delivered',
       billable: false,
       pricingCategory: 'service',
+      pricingType: 'free_customer_service',
+      pricingSubtype: 'free_tier',
       errorCode: null,
     });
   });

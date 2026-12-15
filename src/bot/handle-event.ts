@@ -12,6 +12,7 @@ import type { Db } from '../db/client.js';
 import { barbers, clients, inboundEvents, outboundMessages, salons, whatsappNumbers } from '../db/schema.js';
 import type { InboundMessageEvent, StatusEvent, WebhookEvent } from '../whatsapp/parse.js';
 import type { Sender } from '../whatsapp/sender.js';
+import { findBarberByPersonalPhone, recordBarberInbound } from '../whatsapp/contacts.js';
 import { handleClientMessage } from './flow.js';
 
 /** Valeur par défaut de MAX_BOT_MESSAGES_PER_BOOKING. */
@@ -40,6 +41,7 @@ async function findNumber(db: Db, phoneNumberId: string) {
     .select({
       id: whatsappNumbers.id,
       phoneNumberId: whatsappNumbers.phoneNumberId,
+      salonId: salons.id,
       barberId: barbers.id,
       barberName: barbers.firstName,
       barberStatus: barbers.status,
@@ -76,7 +78,8 @@ export async function handleEvent(deps: HandlerDeps, event: WebhookEvent): Promi
   const { db, log } = deps;
   const number = await findNumber(db, event.phoneNumberId);
 
-  // 1) Idempotence : si l'événement est déjà connu, on s'arrête là.
+  // 1) Idempotence : un événement déjà TRAITÉ est ignoré. Un événement enregistré mais pas fini
+  //    (serveur coupé, erreur) est repris : c'est la nouvelle tentative de la file de tâches.
   const inserted = await db
     .insert(inboundEvents)
     .values({
@@ -89,10 +92,18 @@ export async function handleEvent(deps: HandlerDeps, event: WebhookEvent): Promi
     })
     .onConflictDoNothing({ target: inboundEvents.eventKey })
     .returning({ id: inboundEvents.id });
-  const inboundId = inserted[0]?.id;
+  let inboundId = inserted[0]?.id;
   if (!inboundId) {
-    log.info({ kind: event.kind }, 'Événement déjà traité, ignoré (doublon Meta)');
-    return;
+    const [known] = await db
+      .select({ id: inboundEvents.id, processedAt: inboundEvents.processedAt })
+      .from(inboundEvents)
+      .where(eq(inboundEvents.eventKey, eventKey(event)));
+    if (!known || known.processedAt) {
+      log.info({ kind: event.kind }, 'Événement déjà traité, ignoré (doublon Meta)');
+      return;
+    }
+    inboundId = known.id;
+    await db.update(inboundEvents).set({ error: null }).where(eq(inboundEvents.id, inboundId));
   }
 
   try {
@@ -122,14 +133,22 @@ async function handleStatus(db: Db, event: StatusEvent): Promise<void> {
     when 'simule' then 99 end`;
   await db
     .update(outboundMessages)
-    .set({
-      status,
-      statusUpdatedAt: new Date(),
-      ...(event.billable !== null ? { billable: event.billable } : {}),
-      ...(event.pricingCategory ? { pricingCategory: event.pricingCategory } : {}),
-      ...(event.errorCode ? { errorCode: event.errorCode } : {}),
-    })
+    .set({ status, statusUpdatedAt: new Date(), ...(event.errorCode ? { errorCode: event.errorCode } : {}) })
     .where(and(eq(outboundMessages.wamid, event.wamid), sql`${currentRank} < ${rank}`));
+
+  // Facturation : enregistrée quel que soit l'ordre d'arrivée des statuts (Meta ne met l'objet
+  // `pricing` que dans UN des webhooks sent / delivered / read, et ils arrivent parfois dans le désordre).
+  if (event.pricingType || event.pricingCategory || event.billable !== null) {
+    await db
+      .update(outboundMessages)
+      .set({
+        ...(event.billable !== null ? { billable: event.billable } : {}),
+        ...(event.pricingCategory ? { pricingCategory: event.pricingCategory } : {}),
+        ...(event.pricingType ? { pricingType: event.pricingType } : {}),
+        ...(event.pricingSubtype ? { pricingSubtype: event.pricingSubtype } : {}),
+      })
+      .where(eq(outboundMessages.wamid, event.wamid));
+  }
 }
 
 async function handleMessage(
@@ -139,6 +158,16 @@ async function handleMessage(
   inboundId: string,
 ): Promise<void> {
   const { db, sender, log } = deps;
+  const receivedAt = event.timestamp ?? deps.now?.() ?? new Date();
+
+  // Le numéro perso d'un barber du salon n'est JAMAIS un client : on note sa fenêtre de 24 h,
+  // sans menu de réservation. (Ses boutons « T'es à l'heure ? » arriveront à l'étape 4C.)
+  const barber = await findBarberByPersonalPhone(db, number.id, event.from);
+  if (barber) {
+    await recordBarberInbound(db, { whatsappNumberId: number.id, barberId: barber.id, at: receivedAt });
+    log.info({ type: event.content.type }, 'Message du numéro perso d\'un barber : pas traité comme un client');
+    return;
+  }
 
   // Client : créé au premier message, rattaché au numéro WhatsApp du barber.
   const [client] = await db
@@ -147,12 +176,13 @@ async function handleMessage(
       whatsappNumberId: number.id,
       waId: event.from,
       firstName: event.profileName,
-      lastMessageAt: event.timestamp ?? new Date(),
+      lastMessageAt: receivedAt,
     })
     .onConflictDoUpdate({
       target: [clients.whatsappNumberId, clients.waId],
       set: {
-        lastMessageAt: event.timestamp ?? new Date(),
+        // Fenêtre de 24 h : ne recule jamais (un vieux webhook rejoué ne la referme pas).
+        lastMessageAt: sql`greatest(${clients.lastMessageAt}, excluded.last_message_at)`,
         firstName: sql`coalesce(${clients.firstName}, excluded.first_name)`,
       },
     })
@@ -191,6 +221,7 @@ async function handleMessage(
       now: deps.now?.() ?? new Date(),
       maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
       number: { id: number.id, phoneNumberId: number.phoneNumberId },
+      sendKeyPrefix: `reply:${event.wamid}`,
       barber: {
         id: number.barberId,
         firstName: number.barberName,
