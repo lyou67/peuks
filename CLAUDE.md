@@ -70,6 +70,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - Le client peut modifier ou annuler tout seul.
 - Si le barber est complet : proposer un collègue du salon (si le report est activé) avec un lien `wa.me` vers le WhatsApp du collègue et le créneau pré-rempli, ou l'inscription en liste d'attente :
   « Karim est complet samedi aprèm. Yanis a 15h30 au salon → [Prendre avec Yanis] [Préviens-moi si Karim se libère] ».
+- **État au 16/12/2026 : ce report « complet → collègue » n'est pas encore codé** (seule la liste d'attente l'est). **C'est la prochaine étape, à faire avant le pilote.**
 - **Salon hybride** : le bot ne gère que les plages sur RDV. Pour les autres : « Sans RDV de 10h à 19h, passe direct. »
 - **Ordre de construction** : d'abord un parcours **100 % boutons** (Réserver / Modifier / Annuler → prestation → jour → créneau → récap → Oui). L'IA vient après, par-dessus. **Si l'IA ne comprend pas, on retombe sur les boutons. Le bot ne bloque jamais.**
 
@@ -134,9 +135,21 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - **Dans le doute, le bot ne répond pas** et laisse le barber répondre lui-même.
 
 ### 4.9 Bilan du dimanche
-- Envoyé au gérant (mode salon) et à chaque barber. **Uniquement des chiffres vérifiables** :
-  RDV pris par le bot, annulations reçues à l'avance, créneaux re-remplis (en €), clients envoyés vers un collègue, clients prévenus des retards.
-- Jamais de chiffre estimé du type « lapins évités ».
+- Envoyé sur le **WhatsApp perso**, le dimanche à 20h (réglable par salon, de 20h à 23h30). Message libre si la fenêtre de 24 h est ouverte, sinon modèle utility. **Un modèle que Meta classe en marketing n'est pas utilisé.** Semaine sans activité : pas d'envoi.
+- **Période : du dimanche 20h au dimanche 20h, heure de Paris.** Elle ne dépend pas de l'heure d'envoi : les semaines se touchent, rien ne se perd.
+- **Uniquement des chiffres vérifiables**, comptés en base sur la période :
+  - RDV pris par Peuks : RDV créés (bot, liste d'attente, chez un collègue) ;
+  - annulations à l'avance : annulés par le client, au moins `LATE_CANCEL_HOURS` h avant le RDV ;
+  - places re-remplies : RDV pris par « Je la prends » et pas réannulés, nombre et somme des prix, ex. « 3 (60 €) » ;
+  - envoyés chez un collègue : clients du numéro de ce barber ayant pris RDV chez un autre (imprévu, liste « peu importe le barber ») ;
+  - prévenus d'un retard : RDV distincts avec une alerte de retard partie (« tu peux venir plus tôt » ne compte pas) ;
+  - lapins signalés : « Lapin » posé dans la période (date du clic).
+- Jamais de chiffre estimé du type « lapins évités ». Jamais de coût Meta dans le bilan (`npm run couts` seulement).
+- **Qui reçoit quoi** : chaque barber ses chiffres ; le gérant le total de ses salariés et apprentis. **Gérant qui est aussi barber : un seul message**, le total de l'équipe puis « Toi : X RDV, Y lapins ».
+- **Loueurs** : le gérant reçoit, dans un message à part, **uniquement l'occupation de leurs fauteuils**. Formule :
+  **occupation = minutes des RDV réservés ou honorés (ni annulés, ni lapins) ÷ minutes d'ouverture du barber, sur la période.**
+  Minutes d'ouverture = ses horaires (pauses exclues) moins ses créneaux bloqués, jours off et imprévus. Un RDV ne compte que pour sa partie dans les horaires. Arrondi au % ; un loueur sans horaires n'apparaît pas.
+- Le **numéro du gérant** (`salons.manager_phone`, réglé sur son écran, onglet « Bilan ») n'est **jamais traité comme un client**, comme un numéro barber.
 
 ---
 
@@ -210,11 +223,12 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
-| 5 | Bilan du dimanche. | à faire |
+| 5 | Bilan du dimanche. | **codée** (16/12/2026) — à finir : migration `0009` sur Supabase, validation des 3 modèles par Meta, déploiement |
+| 5bis | **Report vers un collègue** quand le barber est complet (§4.1). À faire avant le pilote. | **prochaine étape** |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
-**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
+**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
@@ -261,7 +275,15 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **À vérifier sur un vrai téléphone** : les boutons des modèles « T'es à l'heure ? », « retard client » et « imprévu » (format du payload « quick_reply », voir 4A).
 - Limite connue : un RDV pris chez un collègue après un imprévu ne se modifie pas depuis le numéro du 1er barber (même limite que « peu importe le barber » en 4B).
 
-**Prochaine étape : finir 4C (test sur un vrai téléphone), puis 5.**
+### Étape 5 : ce qui est fait (16/12/2026, code et tests, pas encore en ligne)
+- `src/summary/` : bornes de la semaine (`period.ts`), chiffres (`figures.ts`), messages et tâches (`job.ts` : `bilan_passage` toutes les 10 min, `bilan_envoi` une fois par salon et par semaine). Serveur en panne : rattrapage jusqu'à 15 h après l'heure d'envoi, ensuite le bilan de la semaine ne part plus.
+- 3 modèles utility : `peuks_bilan_semaine`, `peuks_bilan_gerant` (avec la ligne « Toi »), `peuks_bilan_fauteuils`. **Soumis le 16/12/2026**, classés UTILITY, en attente de validation. Les 7 modèles précédents sont approuvés.
+- Écran du gérant, onglet « Bilan » : son WhatsApp perso et l'heure d'envoi.
+- `npm run couts` : coût Meta par salon, semaine dernière et semaine en cours. `npm run simulate -- bilan` : bilan de la semaine en cours, tout de suite.
+- Migration `0009_bilan_du_dimanche` (table `manager_windows` avec RLS, colonnes `salons.summary_time` et `appointments.no_show_at`) : **pas encore appliquée sur Supabase. À appliquer AVANT de déployer ce code** (le code lit ces colonnes).
+- Limites connues : dans un salon sans numéro de salon ni numéro de salarié, le message au gérant part du numéro d'un loueur (compté dans le quota de ce numéro). Les lapins posés avant la migration sont comptés à l'heure du RDV.
+
+**Prochaine étape : 5bis, report vers un collègue (§4.1), avant le pilote. Restent aussi : finir 4C (test sur un vrai téléphone) et mettre 5 en ligne.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
