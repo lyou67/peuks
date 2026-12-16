@@ -11,6 +11,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   boolean,
   check,
   date,
@@ -219,6 +220,14 @@ export const barbers = pgTable(
     displayedPrices: text('displayed_prices'),
     childMinAge: smallint('child_min_age'),
     latePolicy: text('late_policy'),
+    /** « T'es à l'heure ? » sur son WhatsApp perso (CLAUDE.md §4.5). Le barber peut couper. */
+    delayCheckEnabled: boolean('delay_check_enabled').notNull().default(true),
+    /** Jours ISO (1 = lundi … 7 = dimanche) où la vérification part. Par défaut vendredi et samedi. */
+    delayCheckDays: smallint('delay_check_days').array().notNull().default(sql`'{5,6}'::smallint[]`),
+    /** Dernière vérification envoyée : au plus une toutes les 2 h, et ses boutons portent cette date. */
+    delayCheckSentAt: tstz('delay_check_sent_at'),
+    /** Dernière réponse à une vérification : les boutons d'un message ne servent qu'une fois. */
+    delayCheckAnsweredAt: tstz('delay_check_answered_at'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -336,6 +345,8 @@ export const clients = pgTable(
     honoredCount: integer('honored_count').notNull().default(0),
     lateCancelCount: integer('late_cancel_count').notNull().default(0),
     noShowCount: integer('no_show_count').notNull().default(0),
+    /** Retards du client qui ont fini en « Il reprend RDV ». Statistique : sans effet sur « habitué fiable ». */
+    lateRebookCount: integer('late_rebook_count').notNull().default(0),
     /** Date d'envoi de la phrase d'information RGPD (null = jamais envoyée). */
     rgpdNoticeSentAt: tstz('rgpd_notice_sent_at'),
     /** Date du dernier PS « avis Google » envoyé à ce client (au plus un tous les 60 jours). */
@@ -383,8 +394,14 @@ export const appointments = pgTable(
     clientLateDecidedAt: tstz('client_late_decided_at'),
     /** Décalage (retard du barber) déjà annoncé au client. Ne redescend jamais. */
     notifiedShiftMinutes: integer('notified_shift_minutes').notNull().default(0),
-    /** Imprévu du barber : date où il a prévenu lui-même le client (le RDV est alors annulé). */
+    /** « Il passe après le suivant » : ce client en retard est pris juste après ce RDV. */
+    passAfterAppointmentId: uuid('pass_after_appointment_id').references((): AnyPgColumn => appointments.id, { onDelete: 'set null' }),
+    /** RDV annulé par un imprévu du barber (date de l'annulation). */
+    imprevuAt: tstz('imprevu_at'),
+    /** Imprévu : date où le client a été prévenu (message parti, ou case « prévenu » cochée par le barber). */
     imprevuNotifiedAt: tstz('imprevu_notified_at'),
+    /** Code secret de la page publique du RDV (/r/<code>) : « est-ce que mon barber a du retard ? ». */
+    publicToken: uuid('public_token').notNull().defaultRandom().unique(),
     createdAt: createdAt(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
@@ -476,6 +493,14 @@ export const barberDelays = pgTable(
       .references(() => barbers.id, { onDelete: 'cascade' }),
     day: date('day').notNull(),
     cumulativeMinutes: integer('cumulative_minutes').notNull().default(0),
+    /**
+     * RDV auquel le retard s'applique en premier (celui en cours ou le prochain au moment du clic),
+     * avec son heure prévue en secours s'il est annulé depuis. Vide = clics d'avant l'étape 4C.
+     */
+    anchorAppointmentId: uuid('anchor_appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
+    anchorStartsAt: tstz('anchor_starts_at'),
+    /** Augmente à chaque changement de la cascade : seul le dernier changement envoie les alertes. */
+    revision: integer('revision').notNull().default(0),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
   (t) => [unique('barber_delays_barber_day_uq').on(t.barberId, t.day)],
@@ -492,6 +517,8 @@ export const barberDelayEvents = pgTable(
     kind: delayEventKindEnum('kind').notNull(),
     /** Retard cumulé juste après ce clic. */
     cumulativeAfter: integer('cumulative_after').notNull(),
+    /** Clic fait en réponse à « T'es à l'heure ? » (sinon : bouton de l'écran). Sert aux mesures. */
+    fromCheckin: boolean('from_checkin').notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [index('barber_delay_events_delay_idx').on(t.barberDelayId)],
