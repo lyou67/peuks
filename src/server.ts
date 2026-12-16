@@ -5,6 +5,7 @@
 import { buildApp } from './app.js';
 import { loadDotEnv, readConfig } from './config.js';
 import { createDb } from './db/client.js';
+import { planCheckinTick } from './delays/checkin.js';
 import { createDryRunGraphApi } from './whatsapp/dry-run.js';
 import { createGraphApi } from './whatsapp/graph-api.js';
 import { systemClock } from './clock.js';
@@ -84,6 +85,8 @@ try {
   // 0.0.0.0 : obligatoire sur Railway pour être joignable de l'extérieur.
   await app.listen({ port: config.port, host: '0.0.0.0' });
   app.worker.start();
+  // « T'es à l'heure ? » : amorce la tâche périodique (elle se replanifie ensuite toute seule).
+  await planCheckinTick(db, systemClock());
   app.log.info({ pollMs: config.workerPollMs }, 'Worker de la file de tâches démarré');
   if (config.whatsappDryRun) {
     app.log.warn('MODE SIMULATION (WHATSAPP_DRY_RUN=true) : aucun message ne part chez Meta, ils s\'affichent ici.');

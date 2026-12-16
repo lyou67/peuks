@@ -3,7 +3,7 @@
  * son numéro perso ? Le numéro perso d'un barber n'est JAMAIS traité comme un client
  * (CLAUDE.md §4.5) : pas de menu de réservation, pas de rappel, pas de filtre anti-perso.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { barbers, barberWindows, whatsappNumbers } from '../db/schema.js';
 
@@ -29,6 +29,23 @@ export async function findBarberByPersonalPhone(
     .select({ id: barbers.id, firstName: barbers.firstName })
     .from(barbers)
     .where(and(eq(barbers.salonId, salonId), eq(barbers.personalPhone, waId)))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Numéro Peuks depuis lequel on écrit à ce barber sur son WhatsApp perso : le sien s'il en a un,
+ * sinon celui du salon.
+ */
+export async function barberSendingNumber(
+  db: Db,
+  barber: { id: string; salonId: string },
+): Promise<{ id: string; phoneNumberId: string } | null> {
+  const [row] = await db
+    .select({ id: whatsappNumbers.id, phoneNumberId: whatsappNumbers.phoneNumberId })
+    .from(whatsappNumbers)
+    .where(and(eq(whatsappNumbers.active, true), or(eq(whatsappNumbers.barberId, barber.id), eq(whatsappNumbers.salonId, barber.salonId))))
+    .orderBy(sql`${whatsappNumbers.barberId} is null`)
     .limit(1);
   return row ?? null;
 }

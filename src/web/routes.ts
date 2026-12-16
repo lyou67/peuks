@@ -20,6 +20,8 @@ import { alertsPending } from '../delays/alerts.js';
 import type { Policy } from '../reminders/rules.js';
 import {
   checkBookingSettings,
+  checkDelayCheckSettings,
+  updateDelayCheckSettings,
   checkRenterProfile,
   checkSalonProfile,
   checkService,
@@ -398,6 +400,16 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
     await updateBookingSettings(db, t.b.id, c.value);
     return backToSettings(reply, t.b.id, 'reglages');
+  });
+
+  // Numéro perso et « T'es à l'heure ? » : le barber lui-même, ou le gérant pour un salarié.
+  app.post('/ecran/barber/:id/verif', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    const c = checkDelayCheckSettings(req.body as Form);
+    if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
+    await updateDelayCheckSettings(db, t.b.id, c.value);
+    return backToSettings(reply, t.b.id, 'verif');
   });
 
   app.post('/ecran/barber/:id/prestations', async (req, reply) => {

@@ -13,6 +13,7 @@ import { barbers, clients, inboundEvents, outboundMessages, salons, whatsappNumb
 import type { InboundMessageEvent, StatusEvent, WebhookEvent } from '../whatsapp/parse.js';
 import type { Sender } from '../whatsapp/sender.js';
 import { findBarberByPersonalPhone, recordBarberInbound } from '../whatsapp/contacts.js';
+import { handleBarberButton } from './barber-buttons.js';
 import { handleClientMessage } from './flow.js';
 import type { Policy } from '../reminders/rules.js';
 
@@ -168,11 +169,20 @@ async function handleMessage(
   const receivedAt = event.timestamp ?? deps.now?.() ?? new Date();
 
   // Le numéro perso d'un barber du salon n'est JAMAIS un client : on note sa fenêtre de 24 h,
-  // sans menu de réservation. (Ses boutons « T'es à l'heure ? » arriveront à l'étape 4C.)
+  // sans menu de réservation. Seuls ses clics (« T'es à l'heure ? », retard d'un client) agissent.
   const barber = await findBarberByPersonalPhone(db, number.id, event.from);
   if (barber) {
     await recordBarberInbound(db, { whatsappNumberId: number.id, barberId: barber.id, at: receivedAt });
     log.info({ type: event.content.type }, 'Message du numéro perso d\'un barber : pas traité comme un client');
+    if (event.content.type === 'button_reply') {
+      await handleBarberButton(deps, {
+        barberId: barber.id,
+        number: { id: number.id, phoneNumberId: number.phoneNumberId },
+        waId: event.from,
+        buttonId: event.content.id,
+        wamid: event.wamid,
+      });
+    }
     return;
   }
 

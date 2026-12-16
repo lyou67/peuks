@@ -106,6 +106,41 @@ export async function updateBookingSettings(db: Db, barberId: string, v: { slotS
 }
 
 // ---------------------------------------------------------------------------
+// « T'es à l'heure ? » : numéro perso du barber, jours, marche / arrêt
+// ---------------------------------------------------------------------------
+
+/** « 06 12 34 56 78 », « +33 6 12… », « 0033… » → « 33612345678 » (format WhatsApp). Vide → null. */
+export function parsePersonalPhone(raw: string): Check<string | null> {
+  const text = raw.trim();
+  if (!text) return { ok: true, value: null };
+  if (!/^\+?[\d\s().-]+$/.test(text)) return { ok: false, error: 'Numéro invalide (ex. 06 12 34 56 78)' };
+  let digits = text.replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  else if (!text.startsWith('+') && /^0\d{9}$/.test(digits)) digits = `33${digits.slice(1)}`;
+  if (!/^[1-9]\d{9,14}$/.test(digits)) return { ok: false, error: 'Numéro invalide (ex. 06 12 34 56 78)' };
+  return { ok: true, value: digits };
+}
+
+export interface DelayCheckInput {
+  personalPhone: string | null;
+  delayCheckEnabled: boolean;
+  delayCheckDays: number[];
+}
+
+export function checkDelayCheckSettings(f: Record<string, string | undefined>): Check<DelayCheckInput> {
+  const phone = parsePersonalPhone(f.perso ?? '');
+  if (!phone.ok) return phone;
+  const days = [1, 2, 3, 4, 5, 6, 7].filter((d) => f[`verif${d}`] === 'on');
+  const enabled = f.verif === 'on';
+  if (enabled && phone.value && days.length === 0) return { ok: false, error: 'Choisis au moins un jour, ou coupe la question' };
+  return { ok: true, value: { personalPhone: phone.value, delayCheckEnabled: enabled, delayCheckDays: days } };
+}
+
+export async function updateDelayCheckSettings(db: Db, barberId: string, v: DelayCheckInput) {
+  await db.update(barbers).set(v).where(eq(barbers.id, barberId));
+}
+
+// ---------------------------------------------------------------------------
 // Prestations
 // ---------------------------------------------------------------------------
 

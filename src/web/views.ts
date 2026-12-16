@@ -26,6 +26,7 @@ export const OK_MESSAGES: Record<string, string> = {
   presence: 'Noté.',
   horaires: 'Horaires enregistrés.',
   reglages: 'Réglages enregistrés.',
+  verif: 'Réglages enregistrés.',
   prestation: 'Prestation enregistrée.',
   fiche: 'Fiche enregistrée.',
   lien_coupe: 'Lien coupé : il ne marche plus.',
@@ -341,7 +342,16 @@ const WEEKDAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', '
 const NOTICE_CHOICES = [0, 30, 60, 120, 180, 1440];
 
 export interface SettingsView {
-  barber: { id: string; firstName: string; status: string; slotStepMinutes: number; minBookingNoticeMinutes: number };
+  barber: {
+    id: string;
+    firstName: string;
+    status: string;
+    slotStepMinutes: number;
+    minBookingNoticeMinutes: number;
+    personalPhone: string | null;
+    delayCheckEnabled: boolean;
+    delayCheckDays: number[];
+  };
   canEditSchedule: boolean;
   canEditRenterProfile: boolean;
   viewerIsManager: boolean;
@@ -401,6 +411,19 @@ export function settingsPage(v: SettingsView): string {
     )}
     ${ro ? null : html`<details class="card"><summary><b>+ Nouvelle prestation</b></summary>${serviceForm(null)}</details>`}`;
 
+  const phoneValue = v.barber.personalPhone ? `+${v.barber.personalPhone}` : '';
+  const checkinCard = html`<div class="card"><h2>« T'es à l'heure ? »</h2>
+    <p class="muted">Peuks te pose la question sur ton WhatsApp perso, au plus une fois toutes les 2 h, quand tu as un RDV dans l'heure. Tu réponds en un clic : Oui, +10 ou +20.</p>
+    <form method="post" action="${`${base}/verif`}" class="stack">
+      <label>WhatsApp perso<input type="tel" name="perso" value="${phoneValue}" placeholder="06 12 34 56 78" autocomplete="off"></label>
+      <div class="muted">Ce numéro ne sera jamais traité comme un client. Vide = pas de question.</div>
+      <label class="sw"><input type="checkbox" name="verif" ${v.barber.delayCheckEnabled ? html`checked` : null}> Me poser la question</label>
+      <div class="chips" style="margin:0">${WEEKDAYS.map(
+        (label, i) => html`<label><input type="checkbox" name="${`verif${i + 1}`}" aria-label="${label}" ${v.barber.delayCheckDays.includes(i + 1) ? html`checked` : null}><span>${label.slice(0, 3)}</span></label>`,
+      )}</div>
+      <button class="full">Enregistrer</button>
+    </form></div>`;
+
   const renterCard = v.canEditRenterProfile
     ? html`<div class="card"><h2>Ta fiche (vue par tes clients)</h2>
       <p class="muted">L'adresse et l'accès viennent du salon. Le reste est à toi. Tout est facultatif.</p>
@@ -416,12 +439,13 @@ export function settingsPage(v: SettingsView): string {
 
   return page(
     `${v.barber.firstName} · réglages`,
-    html`${tabs('reglages', [['horaires', 'Horaires'], ['prestations', 'Prestations'], ['rdv', 'RDV']])}
+    html`${tabs('reglages', [['horaires', 'Horaires'], ['prestations', 'Prestations'], ['rdv', 'RDV'], ['retards', 'Retards']])}
       ${ro ? html`<div class="banner muted">Tes horaires, prestations et prix sont réglés par le gérant du salon.</div>` : null}
       ${flashBox(v.flash)}
       <div data-panel="horaires">${hoursCard}</div>
       <div data-panel="prestations" hidden>${servicesCard}</div>
-      <div data-panel="rdv" hidden>${bookingCard}${renterCard}</div>`,
+      <div data-panel="rdv" hidden>${bookingCard}${renterCard}</div>
+      <div data-panel="retards" hidden>${checkinCard}</div>`,
     {
       title: `Réglages · ${v.barber.firstName}`,
       left: html`<a class="hbtn" data-back href="${base}" aria-label="Retour au planning">‹ Planning</a>`,

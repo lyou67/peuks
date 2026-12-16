@@ -8,6 +8,7 @@ import type { HandlerDeps } from './bot/handle-event.js';
 import { systemClock } from './clock.js';
 import type { Db } from './db/client.js';
 import { DELAY_ALERT_JOB, delayAlertHandler } from './delays/alerts.js';
+import { CHECKIN_JOB, checkinHandler } from './delays/checkin.js';
 import { publicRoutes } from './web/public.js';
 import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
 import { createWorker, type JobHandler } from './jobs/worker.js';
@@ -94,6 +95,7 @@ export function buildApp(deps: AppDeps) {
       [OFFER_EXPIRE_JOB]: offerExpireHandler({ db: deps.db, clock }),
       [ENTRY_EXPIRE_JOB]: entryExpireHandler(deps.db),
       [DELAY_ALERT_JOB]: delayAlertHandler({ db: deps.db, sender: deps.sender, clock, log: app.log, publicBaseUrl: deps.publicBaseUrl }),
+      [CHECKIN_JOB]: checkinHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       ...deps.jobHandlers,
       [WEBHOOK_JOB]: webhookJobHandler(handlerDeps),
     },
