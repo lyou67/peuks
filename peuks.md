@@ -12,7 +12,7 @@
 - Coût Meta par salon et par semaine : `npm run couts`. Essai sans attendre dimanche : `npm run simulate -- bilan`.
 
 **Pour le mettre en ligne**
-1. Appliquer la migration 0009 sur Supabase (avant de déployer).
+1. ✅ Migration 0009 appliquée sur Supabase le 16 décembre 2026.
 2. Attendre que Meta valide les 3 modèles : `npm run meta:templates -- statut`.
 3. Fusionner `etape-5-bilan` dans `main` et pousser.
 

@@ -223,7 +223,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
-| 5 | Bilan du dimanche. | **codée** (16/12/2026) — à finir : migration `0009` sur Supabase, validation des 3 modèles par Meta, déploiement |
+| 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — à finir : validation des 3 modèles par Meta, déploiement |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1). À faire avant le pilote. | **prochaine étape** |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -280,7 +280,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - 3 modèles utility : `peuks_bilan_semaine`, `peuks_bilan_gerant` (avec la ligne « Toi »), `peuks_bilan_fauteuils`. **Soumis le 16/12/2026**, classés UTILITY, en attente de validation. Les 7 modèles précédents sont approuvés.
 - Écran du gérant, onglet « Bilan » : son WhatsApp perso et l'heure d'envoi.
 - `npm run couts` : coût Meta par salon, semaine dernière et semaine en cours. `npm run simulate -- bilan` : bilan de la semaine en cours, tout de suite.
-- Migration `0009_bilan_du_dimanche` (table `manager_windows` avec RLS, colonnes `salons.summary_time` et `appointments.no_show_at`) : **pas encore appliquée sur Supabase. À appliquer AVANT de déployer ce code** (le code lit ces colonnes).
+- Migration `0009_bilan_du_dimanche` (table `manager_windows` avec RLS, colonnes `salons.summary_time` et `appointments.no_show_at`) : **appliquée sur Supabase le 16/12/2026** (table, RLS, colonnes et contrainte vérifiées).
 - Limites connues : dans un salon sans numéro de salon ni numéro de salarié, le message au gérant part du numéro d'un loueur (compté dans le quota de ce numéro). Les lapins posés avant la migration sont comptés à l'heure du RDV.
 
 **Prochaine étape : 5bis, report vers un collègue (§4.1), avant le pilote. Restent aussi : finir 4C (test sur un vrai téléphone) et mettre 5 en ligne.**
