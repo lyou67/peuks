@@ -6,7 +6,7 @@
  *   GET  /ecran/barber/:id[?jour=…]    planning du jour
  *   POST /ecran/barber/:id/…           retard, prévenu, bloquer, débloquer, imprévu, venu / lapin
  *   GET  /ecran/barber/:id/reglages    horaires, créneaux, prestations, fiche du loueur
- *   POST /ecran/salon/fiche | /liens   gérant : fiche du salon, liens d'accès
+ *   POST /ecran/salon/fiche | /bilan | /liens   gérant : fiche du salon, bilan du dimanche, liens d'accès
  *
  * Chaque action revérifie les droits (permissions.ts) côté serveur : masquer un bouton ne suffit pas.
  */
@@ -27,6 +27,8 @@ import {
   checkRenterProfile,
   checkSalonProfile,
   checkService,
+  checkSummarySettings,
+  updateSummarySettings,
   listServices,
   loadWeekHours,
   parseRanges,
@@ -503,6 +505,16 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!c.ok) return send(reply, await salonHtml(p, { kind: 'err', text: c.error }), 400);
     await updateSalonProfile(db, p.salonId, c.value);
     return reply.redirect('/ecran?ok=fiche', 303);
+  });
+
+  app.post('/ecran/salon/bilan', async (req, reply) => {
+    const p = await auth(req, reply);
+    if (!p) return reply;
+    if (!canEditSalon(p, p.salonId)) return sendError(reply, 403, 'Accès refusé', 'Seul le gérant règle le bilan du salon.');
+    const c = checkSummarySettings(req.body as Form);
+    if (!c.ok) return send(reply, await salonHtml(p, { kind: 'err', text: c.error }), 400);
+    await updateSummarySettings(db, p.salonId, c.value);
+    return reply.redirect('/ecran?ok=bilan', 303);
   });
 
   app.post('/ecran/salon/liens', async (req, reply) => {

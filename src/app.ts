@@ -16,6 +16,7 @@ import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webh
 import { createWorker, type JobHandler } from './jobs/worker.js';
 import { reminderHandlers } from './reminders/jobs.js';
 import { DEFAULT_POLICY, type Policy } from './reminders/rules.js';
+import { summaryHandlers } from './summary/job.js';
 import { ENTRY_EXPIRE_JOB, entryExpireHandler } from './waitlist/entries.js';
 import { FREED_SLOT_JOB, freedSlotHandler, OFFER_EXPIRE_JOB, offerExpireHandler } from './waitlist/offers.js';
 import { parseWebhook } from './whatsapp/parse.js';
@@ -100,6 +101,7 @@ export function buildApp(deps: AppDeps) {
       ...clientLateHandlers({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       [IMPREVU_JOB]: imprevuHandler({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       [CHECKIN_JOB]: checkinHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
+      ...summaryHandlers({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       ...deps.jobHandlers,
       [WEBHOOK_JOB]: webhookJobHandler(handlerDeps),
     },

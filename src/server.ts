@@ -9,6 +9,7 @@ import { planCheckinTick } from './delays/checkin.js';
 import { createDryRunGraphApi } from './whatsapp/dry-run.js';
 import { createGraphApi } from './whatsapp/graph-api.js';
 import { systemClock } from './clock.js';
+import { planSummaryTick } from './summary/job.js';
 import { createSender } from './whatsapp/sender.js';
 import { recordLastMessage } from './whatsapp/simulation.js';
 
@@ -87,6 +88,8 @@ try {
   app.worker.start();
   // « T'es à l'heure ? » : amorce la tâche périodique (elle se replanifie ensuite toute seule).
   await planCheckinTick(db, systemClock());
+  // Bilan du dimanche : même principe.
+  await planSummaryTick(db, systemClock());
   app.log.info({ pollMs: config.workerPollMs }, 'Worker de la file de tâches démarré');
   if (config.whatsappDryRun) {
     app.log.warn('MODE SIMULATION (WHATSAPP_DRY_RUN=true) : aucun message ne part chez Meta, ils s\'affichent ici.');

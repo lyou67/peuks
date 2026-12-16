@@ -26,6 +26,9 @@
  *   npm run simulate -- imprevu 14:00 19:00  (imprévu aujourd'hui sur cette plage ; ou : imprevu journee)
  *   npm run simulate -- statut dernier --pricing utility    (statut Meta avec facturation, voir plus bas)
  *
+ * Bilan du dimanche (étape 5) :
+ *   npm run simulate -- bilan                (envoie tout de suite le bilan du salon, semaine en cours)
+ *
  * « statut » simule le webhook de statut que Meta envoie après chaque message, avec l'objet
  * `pricing` (source de vérité du coût). Cible : « dernier » (le dernier message envoyé par le bot)
  * ou un wamid. Options : --statut sent|delivered|read|failed (défaut delivered) et
@@ -58,6 +61,7 @@ import {
   simulateImprevu,
   simulateLateTimeout,
   simulatePublicPage,
+  simulateSummary,
 } from '../src/whatsapp/simulate-actions.js';
 import { jobs, outboundMessages, whatsappNumbers } from '../src/db/schema.js';
 import { REMINDER_JOB } from '../src/reminders/jobs.js';
@@ -94,14 +98,14 @@ function stop(message: string): never {
 const [kind, arg] = positionals;
 const SHORTCUTS = { viens: 'Je viens', annule: "J'annule", prends: 'Je la prends' } as const;
 /** Commandes qui agissent directement sur la base ; le serveur envoie ensuite les messages. */
-const DB_COMMANDS = ['retard', 'alertes', 'page', 'verif', 'delai', 'imprevu'];
+const DB_COMMANDS = ['retard', 'alertes', 'page', 'verif', 'delai', 'imprevu', 'bilan'];
 const WEBHOOK_COMMANDS = ['texte', 'bouton', 'choix', 'statut', 'retard-client', 'barber', ...Object.keys(SHORTCUTS)];
 if (!kind || !(kind === 'rappeler' || DB_COMMANDS.includes(kind) || WEBHOOK_COMMANDS.includes(kind))) {
   stop(
     [
       'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   viens | annule | prends   |   rappeler   |   bouton reserver|modifier|annuler',
       '        retard +10|+20|-10|heure   |   alertes   |   page   |   verif   |   barber "<bouton>"   |   retard-client   |   delai   |   imprevu 14:00 19:00|journee',
-      '        statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
+      '        bilan   |   statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
     ].join('\n'),
   );
 }
@@ -197,6 +201,8 @@ if (DB_COMMANDS.includes(kind)) {
         return simulateLateTimeout(db, { now });
       case 'imprevu':
         return simulateImprevu(db, { phoneNumberId, args: positionals.slice(1), now });
+      case 'bilan':
+        return simulateSummary(db, { phoneNumberId, now });
       default:
         return simulatePublicPage(db, { waId: values.from, baseUrl: `http://localhost:${process.env.PORT ?? 3000}`, now });
     }

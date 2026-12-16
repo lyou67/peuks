@@ -9,8 +9,8 @@ import { createTemplateApi, isRecategorized } from '../src/whatsapp/template-api
 import { creationPayload, freeContent, templateContent, templateProblems, TEMPLATES, type TemplateDef } from '../src/whatsapp/templates.js';
 
 describe('modèles de Peuks', () => {
-  it('les 7 modèles respectent les règles de Meta', () => {
-    expect(Object.keys(TEMPLATES)).toHaveLength(7);
+  it('les 10 modèles respectent les règles de Meta', () => {
+    expect(Object.keys(TEMPLATES)).toHaveLength(10);
     for (const t of Object.values(TEMPLATES)) expect(templateProblems(t), t.name).toEqual([]);
   });
 

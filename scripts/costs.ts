@@ -1,5 +1,6 @@
 /**
- * Coût Meta du mois : par numéro, par RDV, payants contre gratuits. LECTURE SEULE (n'écrit rien).
+ * Coût Meta du mois (par numéro, par RDV, payants contre gratuits), puis de la semaine par salon
+ * (dimanche 20h → dimanche 20h, comme le bilan). LECTURE SEULE (n'écrit rien).
  *
  *   npm run couts                     (mois en cours, heure de Paris)
  *   npm run couts -- --mois 2026-12
@@ -9,9 +10,11 @@
  * Un message n'est compté payant que si Meta l'a dit dans son webhook de statut (pricing.type).
  */
 import { parseArgs } from 'node:util';
-import { parisDate } from '../src/agenda/time.js';
+import { addDays, parisDate } from '../src/agenda/time.js';
+import { currentSunday, periodEndingOn } from '../src/summary/period.js';
+import { jourCourt } from '../src/messages/fr.js';
 import { loadDotEnv, readMetaPrices } from '../src/config.js';
-import { formatMicros, loadCostReport, type CostBucket } from '../src/costs/costs.js';
+import { formatMicros, loadCostReport, loadSalonCosts, type CostBucket } from '../src/costs/costs.js';
 import { createDb } from '../src/db/client.js';
 
 loadDotEnv();
@@ -57,6 +60,14 @@ try {
   console.log(`\nMessages liés à un RDV : ${r.byAppointment.size} RDV ; sans RDV : ${r.withoutAppointment.messages} messages`);
   if (values.detail) {
     for (const [id, b] of r.byAppointment) console.log('  ' + line(`RDV ${id.slice(0, 8)}`, b));
+  }
+  const now = new Date();
+  const thisSunday = currentSunday(now);
+  for (const [title, sunday] of [['Semaine dernière', addDays(thisSunday, -7)], ['Semaine en cours', thisSunday]] as const) {
+    console.log(`\n${title} par salon (${jourCourt(addDays(sunday, -7))} 20h → ${jourCourt(sunday)} 20h)`);
+    const bySalon = await loadSalonCosts(db, periodEndingOn(sunday), prices);
+    if (bySalon.size === 0) console.log('  aucun message');
+    for (const [name, b] of bySalon) console.log('  ' + line(name, b));
   }
   console.log('\n« inconnus » = Meta n’a pas encore envoyé le statut avec la facturation.');
 } finally {

@@ -5,7 +5,7 @@
  */
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { barbers, salons, services, workingHours } from '../db/schema.js';
+import { barbers, managerWindows, salons, services, workingHours } from '../db/schema.js';
 
 export type Check<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -271,6 +271,32 @@ export function checkSalonProfile(f: Record<string, string | undefined>): Check<
 
 export async function updateSalonProfile(db: Db, salonId: string, v: SalonProfileInput) {
   await db.update(salons).set(v).where(eq(salons.id, salonId));
+}
+
+// ---------------------------------------------------------------------------
+// Bilan du dimanche : heure d'envoi, numéro perso du gérant
+// ---------------------------------------------------------------------------
+
+export interface SummarySettings {
+  summaryTime: string;
+  managerPhone: string | null;
+}
+
+export function checkSummarySettings(f: Record<string, string | undefined>): Check<SummarySettings> {
+  const phone = parsePersonalPhone(f.gerant ?? '');
+  if (!phone.ok) return phone;
+  const time = (f.heure ?? '').trim();
+  if (!/^(20|21|22):[0-5]\d$|^23:([0-2]\d|30)$/.test(time)) return { ok: false, error: 'Heure du bilan : entre 20h et 23h30' };
+  return { ok: true, value: { summaryTime: time, managerPhone: phone.value } };
+}
+
+export async function updateSummarySettings(db: Db, salonId: string, v: SummarySettings): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ phone: salons.managerPhone }).from(salons).where(eq(salons.id, salonId));
+    await tx.update(salons).set(v).where(eq(salons.id, salonId));
+    // Autre numéro : la fenêtre de 24 h de l'ancien ne vaut rien pour le nouveau.
+    if (before && before.phone !== v.managerPhone) await tx.delete(managerWindows).where(eq(managerWindows.salonId, salonId));
+  });
 }
 
 export async function updateRenterProfile(db: Db, barberId: string, v: RenterProfile) {

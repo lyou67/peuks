@@ -16,6 +16,9 @@ import { applyImprevu, listAffected } from '../imprevu/imprevu.js';
 import { enqueue } from '../jobs/queue.js';
 import { heure } from '../messages/fr.js';
 import { DEFAULT_POLICY } from '../reminders/rules.js';
+import { buildSummaryMessages, SUMMARY_JOB } from '../summary/job.js';
+import { currentSunday, periodEndingOn } from '../summary/period.js';
+import { freeContent } from './templates.js';
 
 /** Le barber du numéro WhatsApp Peuks visé. */
 async function barberOf(db: Db, phoneNumberId: string) {
@@ -72,6 +75,33 @@ export async function simulateCheckin(db: Db, opts: { phoneNumberId: string; now
   if (!decision.send) return `« T'es à l'heure ? » ne part pas à ${b.firstName} : ${WHY[decision.reason]}.`;
   await enqueue(db, { type: CHECKIN_JOB, runAt: opts.now, dedupeKey: `${CHECKIN_JOB}:simu:${opts.now.getTime()}`, maxAttempts: 1 });
   return `« T'es à l'heure ? » part à ${b.firstName} (${b.personalPhone}). Pour répondre : npm run simulate -- barber "+10"`;
+}
+
+/**
+ * `bilan` : envoie tout de suite le bilan du salon, sur la semaine en cours arrêtée à maintenant.
+ * Ses clés d'envoi sont à part : un essai ne bloque pas le vrai bilan de dimanche.
+ */
+export async function simulateSummary(db: Db, opts: { phoneNumberId: string; now: Date }): Promise<string> {
+  const b = await barberOf(db, opts.phoneNumberId);
+  const sunday = currentSunday(opts.now);
+  const period = { from: periodEndingOn(sunday).from, to: opts.now };
+  const messages = await buildSummaryMessages(db, { salonId: b.salonId, period, lateCancelHours: DEFAULT_POLICY.lateCancelHours });
+  if (messages.length === 0) {
+    return [
+      'Aucun bilan à envoyer. Soit la semaine est sans activité, soit personne n\'a de numéro perso :',
+      '  - barber : Réglages, onglet « Retards », champ « WhatsApp perso » ;',
+      '  - gérant : écran du salon, onglet « Bilan ».',
+    ].join('\n');
+  }
+  const preview = opts.now.toISOString();
+  await enqueue(db, { type: SUMMARY_JOB, runAt: opts.now, payload: { salonId: b.salonId, sunday, preview }, dedupeKey: `bilan_essai:${b.salonId}:${preview}` });
+  return [
+    `${messages.length} message(s) de bilan en route. Regarde le terminal du serveur.`,
+    ...messages.map((m) => {
+      const content = freeContent(m.template);
+      return `\n── à ${m.to.waId} (${m.template.def.name})\n${content.body}`;
+    }),
+  ].join('\n');
 }
 
 /** Numéro perso du barber : `barber <choix>` clique en son nom sur le dernier message qu'il a reçu. */

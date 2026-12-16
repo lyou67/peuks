@@ -32,6 +32,7 @@ export const OK_MESSAGES: Record<string, string> = {
   verif: 'Réglages enregistrés.',
   prestation: 'Prestation enregistrée.',
   fiche: 'Fiche enregistrée.',
+  bilan: 'Réglages enregistrés.',
   lien_coupe: 'Lien coupé : il ne marche plus.',
 };
 
@@ -527,6 +528,8 @@ export interface SalonView {
     latePolicy: string | null;
     googleReviewUrl: string | null;
     reviewPsEnabled: boolean;
+    summaryTime: string;
+    managerPhone: string | null;
   };
   team: {
     id: string;
@@ -587,6 +590,15 @@ export function salonPage(v: SalonView): string {
       <button class="full">Enregistrer la fiche</button>
     </form></div>`;
 
+  const summary = html`<div class="card"><h2>Bilan du dimanche</h2>
+    <p class="muted">Les chiffres de ta semaine (du dimanche 20h au dimanche 20h), sur ton WhatsApp perso. Chaque barber reçoit les siens sur le numéro perso de ses réglages. D'un loueur, tu ne reçois que l'occupation de son fauteuil.</p>
+    <form method="post" action="/ecran/salon/bilan" class="stack">
+      <label>Ton WhatsApp perso<input type="tel" name="gerant" value="${s.managerPhone ? `+${s.managerPhone}` : ''}" placeholder="06 12 34 56 78" autocomplete="off"></label>
+      <div class="muted">Ce numéro ne sera jamais traité comme un client. Si tu coupes aussi, mets le même que dans tes réglages de barber : tu recevras un seul bilan. Vide = pas de bilan pour toi.</div>
+      <label>Envoyé le dimanche à<input type="time" name="heure" min="20:00" max="23:30" value="${s.summaryTime.slice(0, 5)}" required></label>
+      <button class="full">Enregistrer</button>
+    </form></div>`;
+
   const me = html`<div class="card"><h2>🔒 Ton accès</h2>
     <p class="muted">Téléphone perdu ou lien transféré ? Crée un nouveau lien : l'ancien ne marchera plus nulle part.</p>
     <div class="stack full">${postButton('/ecran/salon/liens', 'Nouveau lien pour moi', { action: 'moi' }, 'accent', 'Créer un nouveau lien ? L’ancien ne marchera plus.')}
@@ -594,9 +606,10 @@ export function salonPage(v: SalonView): string {
 
   return page(
     s.name,
-    html`${tabs('salon', [['equipe', 'Équipe'], ['fiche', 'Fiche salon'], ['acces', 'Mon accès']])}${flashBox(v.flash)}
+    html`${tabs('salon', [['equipe', 'Équipe'], ['fiche', 'Fiche salon'], ['bilan', 'Bilan'], ['acces', 'Mon accès']])}${flashBox(v.flash)}
       <div data-panel="equipe">${team}</div>
       <div data-panel="fiche" hidden>${fiche}</div>
+      <div data-panel="bilan" hidden>${summary}</div>
       <div data-panel="acces" hidden>${me}</div>`,
   );
 }

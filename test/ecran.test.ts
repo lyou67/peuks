@@ -118,6 +118,24 @@ describe('connexion', () => {
   });
 });
 
+describe('bilan du dimanche : réglages', () => {
+  it('le gérant enregistre son numéro et l’heure ; un barber ne peut pas', async () => {
+    const form = { gerant: '06 12 34 56 78', heure: '21:15' };
+    expect((await post('/ecran/salon/bilan', form, await asBarber(karim.id))).statusCode).toBe(403);
+    const gerant = await asGerant();
+    expect((await post('/ecran/salon/bilan', form, gerant)).headers.location).toBe('/ecran?ok=bilan');
+    const [s] = await db.select().from(salons).where(eq(salons.id, salonId));
+    expect(s).toMatchObject({ managerPhone: '33612345678', summaryTime: '21:15:00' });
+    const home = await get('/ecran', gerant);
+    expect(home.body).toContain('Bilan du dimanche');
+    expect(home.body).toContain('value="21:15"');
+  });
+
+  it('heure avant 20h : refusée', async () => {
+    expect((await post('/ecran/salon/bilan', { heure: '18:00' }, await asGerant())).statusCode).toBe(400);
+  });
+});
+
 describe('mode loueur : le gérant ne voit que l’occupation', () => {
   it('planning, réglages, actions et liens d’un loueur : refusés au gérant', async () => {
     const gerant = await asGerant();

@@ -319,7 +319,41 @@ export const modeles = {
     boutons: ['Je le prends', 'Après le suivant', 'Il reprend RDV'],
     exemples: { client: 'Sami', minutes: '10', heure: '15h' },
   },
+  // Bilan du dimanche (CLAUDE.md §4.9), au numéro perso du barber ou du gérant. Meta refuse un
+  // retour à la ligne DANS une variable : une ligne fixe par chiffre.
+  bilanSemaine: {
+    corps:
+      "Ta semaine ({{periode}}) :\n• RDV pris : {{rdv}}\n• Annulations à l'avance : {{annulations}}\n• Places re-remplies : {{places}}\n• Envoyés chez un collègue : {{collegue}}\n• Prévenus d'un retard : {{retards}}\n• Lapins : {{lapins}}\nBon dimanche !",
+    boutons: [],
+    exemples: { periode: 'du 13 au 20 déc.', rdv: '42', annulations: '4', places: '3 (60 €)', collegue: '2', retards: '5', lapins: '1' },
+  },
+  /** Gérant qui coupe aussi : le total de l'équipe, puis sa ligne à lui. Un seul message. */
+  bilanGerant: {
+    corps:
+      "Ta semaine ({{periode}}) :\n• RDV pris : {{rdv}}\n• Annulations à l'avance : {{annulations}}\n• Places re-remplies : {{places}}\n• Envoyés chez un collègue : {{collegue}}\n• Prévenus d'un retard : {{retards}}\n• Lapins : {{lapins}}\nToi : {{toi}}\nBon dimanche !",
+    boutons: [],
+    exemples: { periode: 'du 13 au 20 déc.', rdv: '42', annulations: '4', places: '3 (60 €)', collegue: '2', retards: '5', lapins: '1', toi: '15 RDV, 1 lapin' },
+  },
+  /** Au gérant : les loueurs, avec leur occupation et rien d'autre (CLAUDE.md §5). */
+  bilanFauteuils: {
+    corps: 'Occupation des fauteuils ({{periode}}) : {{fauteuils}}. Bon dimanche !',
+    boutons: [],
+    exemples: { periode: 'du 13 au 20 déc.', fauteuils: 'Karim 72 %, Yanis 58 %' },
+  },
 } as const;
+
+/** Valeurs des variables des modèles de bilan. */
+export const bilan = {
+  /** « du 13 au 20 déc. » ou « du 27 déc. au 3 janv. » (dates locales). */
+  periode: (debut: string, fin: string) => {
+    const a = decoupe(debut);
+    const b = decoupe(fin);
+    return `du ${a.numero}${a.mois === b.mois ? '' : ` ${MOIS_COURTS[a.mois]}`} au ${b.numero} ${MOIS_COURTS[b.mois]}`;
+  },
+  places: (nombre: number, cents: number) => (nombre === 0 ? '0' : `${nombre} (${prix(cents)})`),
+  toi: (rdv: number, lapins: number) => `${rdv} RDV, ${lapins} ${lapins > 1 ? 'lapins' : 'lapin'}`,
+  fauteuils: (liste: { prenom: string; pourcent: number }[]) => liste.map((f) => `${f.prenom} ${f.pourcent} %`).join(', '),
+};
 
 /** Remplace les {{variables}} d'un modèle par leurs valeurs (version message libre). */
 export function remplir(corps: string, valeurs: Record<string, string>): string {

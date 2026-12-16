@@ -13,7 +13,8 @@ import { and, eq, gte, lt, sql } from 'drizzle-orm';
 import { parisDateTime } from '../agenda/time.js';
 import type { MetaPrices } from '../config.js';
 import type { Db } from '../db/client.js';
-import { appointments, outboundMessages, whatsappNumbers } from '../db/schema.js';
+import { appointments, barbers, outboundMessages, salons, whatsappNumbers } from '../db/schema.js';
+import type { Period } from '../summary/period.js';
 
 export type Billing = 'payant' | 'gratuit' | 'inconnu' | 'simule' | 'echec';
 
@@ -154,6 +155,35 @@ export function monthRange(month: string): { from: Date; to: Date } {
   const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
   // Minuit heure de Paris (parisDateTime gère le changement d'heure).
   return { from: parisDateTime(first, 0), to: parisDateTime(next, 0) };
+}
+
+/**
+ * Coût Meta d'une semaine, par salon (un message compte pour le salon du numéro d'envoi).
+ * Pour Memolyou uniquement (`npm run couts`) : jamais dans le bilan envoyé aux barbers.
+ */
+export async function loadSalonCosts(db: Db, period: Period, prices: MetaPrices): Promise<Map<string, CostBucket>> {
+  const rows = await db
+    .select({
+      status: outboundMessages.status,
+      type: outboundMessages.type,
+      billable: outboundMessages.billable,
+      pricingType: outboundMessages.pricingType,
+      pricingCategory: outboundMessages.pricingCategory,
+      pricingSubtype: outboundMessages.pricingSubtype,
+      salonName: salons.name,
+    })
+    .from(outboundMessages)
+    .innerJoin(whatsappNumbers, eq(whatsappNumbers.id, outboundMessages.whatsappNumberId))
+    .leftJoin(barbers, eq(barbers.id, whatsappNumbers.barberId))
+    .innerJoin(salons, eq(salons.id, sql`coalesce(${whatsappNumbers.salonId}, ${barbers.salonId})`))
+    .where(and(gte(outboundMessages.createdAt, period.from), lt(outboundMessages.createdAt, period.to)))
+    .orderBy(salons.name);
+  const bySalon = new Map<string, CostBucket>();
+  for (const row of rows) {
+    if (!bySalon.has(row.salonName)) bySalon.set(row.salonName, emptyBucket());
+    addToBucket(bySalon.get(row.salonName)!, row, prices);
+  }
+  return bySalon;
 }
 
 /** Lit les messages du mois en base et construit le rapport. */

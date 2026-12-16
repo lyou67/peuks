@@ -12,7 +12,7 @@ import type { Db } from '../db/client.js';
 import { barbers, clients, inboundEvents, outboundMessages, salons, whatsappNumbers } from '../db/schema.js';
 import type { InboundMessageEvent, StatusEvent, WebhookEvent } from '../whatsapp/parse.js';
 import type { Sender } from '../whatsapp/sender.js';
-import { findBarberByPersonalPhone, recordBarberInbound } from '../whatsapp/contacts.js';
+import { findBarberByPersonalPhone, findManagerByPhone, recordBarberInbound, recordManagerInbound } from '../whatsapp/contacts.js';
 import { handleBarberButton } from './barber-buttons.js';
 import { handleClientMessage } from './flow.js';
 import type { Policy } from '../reminders/rules.js';
@@ -183,6 +183,14 @@ async function handleMessage(
         wamid: event.wamid,
       });
     }
+    return;
+  }
+
+  // Le gérant (quand il ne coupe pas lui-même) : même règle. Sa fenêtre de 24 h sert au bilan du dimanche.
+  const manager = await findManagerByPhone(db, number.id, event.from);
+  if (manager) {
+    await recordManagerInbound(db, { whatsappNumberId: number.id, salonId: manager.salonId, at: receivedAt });
+    log.info({ type: event.content.type }, 'Message du numéro perso du gérant : pas traité comme un client');
     return;
   }
 

@@ -17,8 +17,8 @@
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { systemClock, type Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
-import { barberWindows, clients, outboundMessages } from '../db/schema.js';
-import { findBarberByPersonalPhone } from './contacts.js';
+import { barberWindows, clients, managerWindows, outboundMessages } from '../db/schema.js';
+import { findBarberByPersonalPhone, findManagerByPhone } from './contacts.js';
 import { GraphApiError, type GraphApi } from './graph-api.js';
 import { buildPayload, type FreeContent, type OutboundContent } from './payloads.js';
 import { freeContent, templateContent, type TemplateMessage } from './templates.js';
@@ -65,7 +65,8 @@ export type SendResult =
 
 export type Recipient =
   | { kind: 'client'; clientId: string; waId: string }
-  | { kind: 'barber'; barberId: string; waId: string };
+  | { kind: 'barber'; barberId: string; waId: string }
+  | { kind: 'gerant'; salonId: string; waId: string };
 
 export interface SmartSendRequest {
   from: { id: string; phoneNumberId: string };
@@ -187,6 +188,13 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
         .where(and(eq(clients.id, to.clientId), eq(clients.whatsappNumberId, from.id)));
       return row?.at ?? null;
     }
+    if (to.kind === 'gerant') {
+      const [row] = await db
+        .select({ at: managerWindows.lastInboundAt })
+        .from(managerWindows)
+        .where(and(eq(managerWindows.whatsappNumberId, from.id), eq(managerWindows.salonId, to.salonId)));
+      return row?.at ?? null;
+    }
     const [row] = await db
       .select({ at: barberWindows.lastInboundAt })
       .from(barberWindows)
@@ -221,9 +229,12 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
       const now = clock();
       const ctx = { purpose: req.purpose, sendKey: req.sendKey };
 
-      // 1. Un barber n'est jamais traité comme un client.
-      if (req.to.kind === 'client' && (await findBarberByPersonalPhone(db, req.from.id, req.to.waId))) {
-        log.info(ctx, "Envoi annulé : ce numéro est celui d'un barber, pas d'un client");
+      // 1. Ni un barber ni le gérant ne sont traités comme des clients.
+      if (
+        req.to.kind === 'client' &&
+        ((await findBarberByPersonalPhone(db, req.from.id, req.to.waId)) || (await findManagerByPhone(db, req.from.id, req.to.waId)))
+      ) {
+        log.info(ctx, "Envoi annulé : ce numéro est celui d'un barber ou du gérant, pas d'un client");
         return { outcome: 'non_envoye', reason: 'pas_un_client' };
       }
 

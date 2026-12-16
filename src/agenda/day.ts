@@ -8,7 +8,7 @@ import { isOverlapError } from '../db/errors.js';
 import { appointments, clients, services, timeBlocks, workingHours } from '../db/schema.js';
 import { BUSY_STATUSES } from './availability.js';
 import { UPCOMING_STATUSES } from './appointments.js';
-import { addDays, isoWeekday, parisDateTime, timeToMinutes } from './time.js';
+import { addDays, isoWeekday, parisDate, parisDateTime, timeToMinutes } from './time.js';
 
 const dayBounds = (day: string) => ({ from: parisDateTime(day, 0), to: parisDateTime(addDays(day, 1), 0) });
 
@@ -221,7 +221,7 @@ export async function setAttendance(
       if (opts.outcome === 'lapin' && opts.now.getTime() - a.startsAt.getTime() > LAPIN_WINDOW_MS) return 'trop_tard';
       await tx
         .update(appointments)
-        .set({ status: opts.outcome, updatedAt: sql`now()` })
+        .set({ status: opts.outcome, noShowAt: opts.outcome === 'lapin' ? opts.now : null, updatedAt: sql`now()` })
         .where(eq(appointments.id, opts.appointmentId));
       if (a.clientId) {
         const honored = (opts.outcome === 'honore' ? 1 : 0) - (a.status === 'honore' ? 1 : 0);
@@ -297,16 +297,20 @@ const total = (xs: Interval[]) => xs.reduce((n, [s, e]) => n + (e - s), 0);
 const clip = (xs: Interval[], within: Interval[]) =>
   within.flatMap(([ws, we]) => xs.map(([s, e]): Interval => [Math.max(s, ws), Math.min(e, we)]).filter(([s, e]) => s < e));
 
+type Occupancy = { openMinutes: number; bookedMinutes: number; percent: number | null };
+
+/** Occupation sur `days` jours à partir de `fromDay` (écran du gérant). */
+export function occupancy(db: Db, opts: { barberId: string; fromDay: string; days: number }): Promise<Occupancy> {
+  return occupancyBetween(db, { barberId: opts.barberId, from: parisDateTime(opts.fromDay, 0), to: parisDateTime(addDays(opts.fromDay, opts.days), 0) });
+}
+
 /**
- * Occupation sur `days` jours à partir de `fromDay` : minutes ouvertes (horaires moins
- * blocages) et minutes réservées dedans. Aucune donnée client.
+ * Occupation entre deux instants : minutes des RDV réservés ou honorés (ni annulés, ni lapins) ÷
+ * minutes d'ouverture (horaires, moins pauses, créneaux bloqués, jours off et imprévus). Un RDV ne
+ * compte que pour sa partie dans les horaires. Aucune donnée client.
  */
-export async function occupancy(
-  db: Db,
-  opts: { barberId: string; fromDay: string; days: number },
-): Promise<{ openMinutes: number; bookedMinutes: number; percent: number | null }> {
-  const from = parisDateTime(opts.fromDay, 0);
-  const to = parisDateTime(addDays(opts.fromDay, opts.days), 0);
+export async function occupancyBetween(db: Db, opts: { barberId: string; from: Date; to: Date }): Promise<Occupancy> {
+  const { from, to } = opts;
   const [hours, blocks, appts] = await Promise.all([
     db.select().from(workingHours).where(eq(workingHours.barberId, opts.barberId)),
     db
@@ -326,8 +330,8 @@ export async function occupancy(
       ),
   ]);
   const open: Interval[] = [];
-  for (let i = 0; i < opts.days; i++) {
-    const day = addDays(opts.fromDay, i);
+  const lastDay = parisDate(new Date(to.getTime() - 1));
+  for (let day = parisDate(from); day <= lastDay; day = addDays(day, 1)) {
     for (const h of hours.filter((x) => x.weekday === isoWeekday(day))) {
       open.push([
         parisDateTime(day, timeToMinutes(h.startTime)).getTime(),
@@ -335,7 +339,8 @@ export async function occupancy(
       ]);
     }
   }
-  const available = subtract(merge(open), blocks.map((b): Interval => [b.s.getTime(), b.e.getTime()]));
+  const within: Interval[] = [[from.getTime(), to.getTime()]];
+  const available = subtract(clip(merge(open), within), blocks.map((b): Interval => [b.s.getTime(), b.e.getTime()]));
   const booked = clip(merge(appts.map((a): Interval => [a.s.getTime(), a.e.getTime()])), available);
   const openMinutes = Math.round(total(available) / 60_000);
   const bookedMinutes = Math.round(total(booked) / 60_000);
