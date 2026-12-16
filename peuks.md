@@ -1,6 +1,6 @@
 # Peuks : où on en est
 
-## Étape 5, bilan du dimanche : codée le 16 décembre 2026, pas encore en ligne
+## Étape 5, bilan du dimanche : en ligne depuis le 16 décembre 2026
 
 - Chaque dimanche à 20h (réglable par salon), sur le WhatsApp perso, pour la semaine de dimanche 20h à dimanche 20h.
 - Chiffres : RDV pris, annulations à l'avance, places re-remplies (nombre et €), envoyés chez un collègue, prévenus d'un retard, lapins.
@@ -11,10 +11,10 @@
 - Le gérant met son numéro et l'heure d'envoi sur son écran, onglet « Bilan ». Ce numéro n'est jamais traité comme un client.
 - Coût Meta par salon et par semaine : `npm run couts`. Essai sans attendre dimanche : `npm run simulate -- bilan`.
 
-**Pour le mettre en ligne**
-1. ✅ Migration 0009 appliquée sur Supabase le 16 décembre 2026.
-2. Attendre que Meta valide les 3 modèles : `npm run meta:templates -- statut`.
-3. Fusionner `etape-5-bilan` dans `main` et pousser.
+**Ce qui reste**
+1. Attendre que Meta valide les 3 modèles : `npm run meta:templates -- statut`.
+2. Saisir les numéros perso : gérant (onglet « Bilan »), barbers (Réglages, onglet « Retards »).
+3. Vérifier le premier bilan réel, dimanche 20 décembre à 20h.
 
 **Prochaine étape, à faire avant le pilote** : le report vers un collègue du §4.1 (« Karim est complet samedi, Yanis a 15h30 »).
 

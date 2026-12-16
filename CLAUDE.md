@@ -223,7 +223,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
-| 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — à finir : validation des 3 modèles par Meta, déploiement |
+| 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1). À faire avant le pilote. | **prochaine étape** |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -275,7 +275,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **À vérifier sur un vrai téléphone** : les boutons des modèles « T'es à l'heure ? », « retard client » et « imprévu » (format du payload « quick_reply », voir 4A).
 - Limite connue : un RDV pris chez un collègue après un imprévu ne se modifie pas depuis le numéro du 1er barber (même limite que « peu importe le barber » en 4B).
 
-### Étape 5 : ce qui est fait (16/12/2026, code et tests, pas encore en ligne)
+### Étape 5 : ce qui est fait (16/12/2026, en ligne)
 - `src/summary/` : bornes de la semaine (`period.ts`), chiffres (`figures.ts`), messages et tâches (`job.ts` : `bilan_passage` toutes les 10 min, `bilan_envoi` une fois par salon et par semaine). Serveur en panne : rattrapage jusqu'à 15 h après l'heure d'envoi, ensuite le bilan de la semaine ne part plus.
 - 3 modèles utility : `peuks_bilan_semaine`, `peuks_bilan_gerant` (avec la ligne « Toi »), `peuks_bilan_fauteuils`. **Soumis le 16/12/2026**, classés UTILITY, en attente de validation. Les 7 modèles précédents sont approuvés.
 - Écran du gérant, onglet « Bilan » : son WhatsApp perso et l'heure d'envoi.
@@ -283,7 +283,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Migration `0009_bilan_du_dimanche` (table `manager_windows` avec RLS, colonnes `salons.summary_time` et `appointments.no_show_at`) : **appliquée sur Supabase le 16/12/2026** (table, RLS, colonnes et contrainte vérifiées).
 - Limites connues : dans un salon sans numéro de salon ni numéro de salarié, le message au gérant part du numéro d'un loueur (compté dans le quota de ce numéro). Les lapins posés avant la migration sont comptés à l'heure du RDV.
 
-**Prochaine étape : 5bis, report vers un collègue (§4.1), avant le pilote. Restent aussi : finir 4C (test sur un vrai téléphone) et mettre 5 en ligne.**
+**Prochaine étape : 5bis, report vers un collègue (§4.1), avant le pilote. Restent aussi : finir 4C (test sur un vrai téléphone) et vérifier le 1er bilan réel (dimanche 20/12/2026).**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
