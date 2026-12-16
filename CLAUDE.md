@@ -209,7 +209,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
-| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — à finir : migration `0008` sur Supabase, push, test sur un vrai téléphone |
+| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — à finir : push, test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | à faire |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -257,11 +257,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Retard d'un client** (`src/delays/client-late.ts`) : ligne « Je suis en retard » (RDV du jour) ou mot « retard » → 5 / 10 / 15 min + ; le barber décide sur WhatsApp ou sur son écran. « Après le suivant » : le suivant garde son heure. « Il reprend RDV » : annulation par le barber, pas d'annulation tardive, compteur à part `clients.late_rebook_count`. Sans réponse en `CLIENT_LATE_TIMEOUT_MINUTES=5` : place gardée, les boutons ne font plus rien.
 - **Imprévu** (`src/imprevu/`) : plage ou journée, liste des RDV à confirmer, puis annulation et message à chaque client. Fenêtre ouverte : [Prendre avec <collègue>] (report activé des deux côtés) [Autre jour] [J'annule] ; fenêtre fermée : modèle « Reprendre RDV », puis les mêmes choix. Jamais plafonné. **Sur l'agenda d'un loueur, seul le loueur peut le déclencher** (`canDeclareImprevu`, testé). Remplace l'ancien parcours de l'étape 3 (le RDV n'attend plus la case « prévenu » pour être annulé).
 - `npm run simulate -- retard | alertes | page | verif | barber | retard-client | delai | imprevu`.
-- Migration `0008_retards_et_imprevu` (colonnes seulement, pas de nouvelle table) : **pas encore appliquée sur Supabase**. **À appliquer AVANT de déployer ce code** (le code lit les nouvelles colonnes).
+- Migration `0008_retards_et_imprevu` (colonnes seulement, pas de nouvelle table) : **appliquée sur Supabase le 16/12/2026** (12 colonnes et 3 contraintes vérifiées).
 - **À vérifier sur un vrai téléphone** : les boutons des modèles « T'es à l'heure ? », « retard client » et « imprévu » (format du payload « quick_reply », voir 4A).
 - Limite connue : un RDV pris chez un collègue après un imprévu ne se modifie pas depuis le numéro du 1er barber (même limite que « peu importe le barber » en 4B).
 
-**Prochaine étape : finir 4C (migration `0008`, push, test sur un vrai téléphone), puis 5.**
+**Prochaine étape : finir 4C (push, test sur un vrai téléphone), puis 5.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).

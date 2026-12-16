@@ -2,7 +2,7 @@
 
 ## Étape 4C, codée le 16 décembre 2026
 
-Tout est sur la branche `etape-4c`, en local. Rien n'est en ligne : pas de push, rien sur Railway, migration pas appliquée. 436 tests automatiques passent.
+Tout est sur la branche `etape-4c`, en local. Rien n'est en ligne : pas de push, rien sur Railway. La migration 0008 est appliquée sur Supabase. 436 tests automatiques passent.
 
 ### Ce que ça fait
 
@@ -30,7 +30,7 @@ Tout est sur la branche `etape-4c`, en local. Rien n'est en ligne : pas de push,
 
 ### Pour le tester sans téléphone
 
-Serveur lancé (`npm run dev`, `WHATSAPP_DRY_RUN=true`), une fois la migration 0008 appliquée sur la base utilisée :
+Serveur lancé (`npm run dev`, `WHATSAPP_DRY_RUN=true`) :
 
 ```
 npm run simulate -- retard +20
@@ -47,9 +47,8 @@ npm run simulate -- imprevu 14:00 19:00
 
 ### Ce qui reste pour finir 4C
 
-1. Relire et valider la migration `drizzle/0008_retards_et_imprevu.sql`, puis l'appliquer sur Supabase.
-2. Seulement après : push et déploiement Railway. Dans cet ordre, sinon le nouveau code cherche des colonnes qui n'existent pas.
-3. Tester sur un vrai téléphone, en particulier les boutons des messages modèles.
+1. Push et déploiement Railway.
+2. Tester sur un vrai téléphone, en particulier les boutons des messages modèles.
 
 ### Reporté
 
