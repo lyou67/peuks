@@ -288,6 +288,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 **3. Points techniques notés pour les étapes suivantes** : voir la liste ci-dessous.
 
 ### Points techniques à régler plus tard
+- **Fait le 16/12/2026 — pages qui chargeaient sans fin** : sur le pooler Supabase « transaction », ne jamais laisser postgres.js empiler deux requêtes sur une connexion (`max_pipeline: 1` dans `src/db/client.ts`, testé). Sans ça, une requête peut ne jamais finir et la connexion est perdue jusqu'au redémarrage.
 - **Fait à l'étape 4A — file de tâches** : les webhooks sont enregistrés en base avant le 200 et traités par le worker (plus de message perdu au redémarrage).
 - **Plus tard — ménage de la table `jobs`** : les tâches terminées restent (payload vidé pour les webhooks) ; prévoir une purge des tâches « fait / ignore » de plus de 30 jours.
 - **Fait à l'étape 3** : réglages des créneaux, fiche du salon et fiche du loueur modifiables sur l'écran (noms de prestation limités à 24 caractères).
