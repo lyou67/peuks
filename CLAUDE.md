@@ -209,7 +209,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
-| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
+| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — à finir : migration `0008` sur Supabase, push, test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | à faire |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -225,7 +225,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Permissions** (`src/web/permissions.ts`, testées) : le gérant ne voit d'un loueur que l'occupation du fauteuil ; un salarié gère sa journée mais pas ses horaires ni ses prix ; un loueur règle tout chez lui, fiche comprise (colonnes de `barbers`, utilisées par le bot).
 - Planning du jour, **retards** (cascade, trou qui absorbe, seuil > 10 min, jamais « viens plus tôt » imposé), **imprévu** (plage fermée tout de suite, RDV annulé seulement quand le barber coche « prévenu »), bloquer (refusé s'il y a un RDV), venu / lapin (compteurs `honored_count` / `no_show_count`).
 - Pas d'envoi WhatsApp depuis l'écran : bouton « Ouvrir WhatsApp » (lien `wa.me`, message pré-rempli de `fr.ts`) + case « prévenu ».
-- **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4C.
+- **Notifications au barber : tranché** → écran web d'abord, WhatsApp en secours. Les notifications du navigateur sont **reportées** (décidé le 16/12/2026).
 - Migration `0005_ecran_barber` **appliquée sur Supabase le 13/12/2026** (table `access_links` avec RLS, colonnes vérifiées). 183 tests (`npm test`).
 - **En ligne et testé sur un vrai téléphone le 13/12/2026** : `SESSION_SECRET` et `PUBLIC_BASE_URL` sur Railway, lien du gérant de « Salon de test » créé (`npm run access:link -- --gerant`).
 
@@ -249,7 +249,19 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Migration `0007_rappels_et_liste_attente` (table `waitlist_offers` avec RLS, colonnes `salons.reminder_time` et `salons.morning_message_time`) : **appliquée sur Supabase le 16/12/2026** (table, RLS et colonnes vérifiées).
 - Limites connues : avec « peu importe le barber », le RDV est chez un autre barber que celui du numéro du client (pas visible dans « Modifier / Annuler » de ce numéro) ; le créneau offert est l'heure exacte du RDV libéré ; les heures du salon sont lues à la planification.
 
-**Prochaine étape : finir 4B (push, 1er envoi réel de modèle), puis 4C.**
+### Étape 4C : ce qui est fait (16/12/2026, code et tests, pas encore en ligne)
+- **Cascade** (`src/agenda/delays.ts`) : à chaque clic on enregistre le RDV « en cours ou prochain » d'après les heures **décalées** (l'ancre). Bug corrigé : elle regardait les heures prévues, le retard retombait à 0 alors qu'un client attendait encore (test de non-régression : 14h et 14h30, +60 puis +10 à 15h10).
+- **Alertes aux clients** (`src/delays/alerts.ts`) : parties par la file de tâches après `DELAY_GROUPING_SECONDS=120` (+10 puis +10 = un message), seulement au-delà de 10 min **par rapport à la dernière heure donnée**. « Tu peux venir à … si t'es dispo » : une fois, en message libre seulement, jamais en modèle payant. Si l'envoi rate, « Ouvrir WhatsApp » revient sur l'écran.
+- **Page publique** `/r/<code>` (`src/web/public.ts`) : lien secret par RDV, ajouté à « C'est calé », relue toutes les 30 s, aucune donnée personnelle.
+- **« T'es à l'heure ? »** (`src/delays/checkin.ts`) : tâche toutes les 10 min ; seulement ses jours (ven. et sam. par défaut), dans ses horaires, avec un RDV qui commence dans l'heure qui vient, sans clic de retard ni question depuis 2 h. Numéro perso, jours et marche / arrêt : Réglages, onglet « Retards ».
+- **Retard d'un client** (`src/delays/client-late.ts`) : ligne « Je suis en retard » (RDV du jour) ou mot « retard » → 5 / 10 / 15 min + ; le barber décide sur WhatsApp ou sur son écran. « Après le suivant » : le suivant garde son heure. « Il reprend RDV » : annulation par le barber, pas d'annulation tardive, compteur à part `clients.late_rebook_count`. Sans réponse en `CLIENT_LATE_TIMEOUT_MINUTES=5` : place gardée, les boutons ne font plus rien.
+- **Imprévu** (`src/imprevu/`) : plage ou journée, liste des RDV à confirmer, puis annulation et message à chaque client. Fenêtre ouverte : [Prendre avec <collègue>] (report activé des deux côtés) [Autre jour] [J'annule] ; fenêtre fermée : modèle « Reprendre RDV », puis les mêmes choix. Jamais plafonné. **Sur l'agenda d'un loueur, seul le loueur peut le déclencher** (`canDeclareImprevu`, testé). Remplace l'ancien parcours de l'étape 3 (le RDV n'attend plus la case « prévenu » pour être annulé).
+- `npm run simulate -- retard | alertes | page | verif | barber | retard-client | delai | imprevu`.
+- Migration `0008_retards_et_imprevu` (colonnes seulement, pas de nouvelle table) : **pas encore appliquée sur Supabase**. **À appliquer AVANT de déployer ce code** (le code lit les nouvelles colonnes).
+- **À vérifier sur un vrai téléphone** : les boutons des modèles « T'es à l'heure ? », « retard client » et « imprévu » (format du payload « quick_reply », voir 4A).
+- Limite connue : un RDV pris chez un collègue après un imprévu ne se modifie pas depuis le numéro du 1er barber (même limite que « peu importe le barber » en 4B).
+
+**Prochaine étape : finir 4C (migration `0008`, push, test sur un vrai téléphone), puis 5.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -284,7 +296,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
 - **Étape 7 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 7 devra trier.
 - **Étape 7 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur : adresse et accès du salon, plus sa propre fiche.
-- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. **Tranché à l'étape 3** : écran web d'abord, WhatsApp en secours, notifications du navigateur à l'étape 4C.
+- **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. **Tranché à l'étape 3** : écran web d'abord, WhatsApp en secours. Notifications du navigateur : **reporté** (16/12/2026).
 
 ---
 
