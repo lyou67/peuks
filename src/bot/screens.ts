@@ -8,6 +8,7 @@
 import type { BookableDay } from '../agenda/slots.js';
 import type { UpcomingAppointment } from '../agenda/appointments.js';
 import { addDays } from '../agenda/time.js';
+import { LATE_MINUTES_CHOICES, reportButtonId } from '../delays/client-late.js';
 import { fr, heure, jourCourt, majuscule, MENU_BUTTONS } from '../messages/fr.js';
 import { LIMITS } from '../whatsapp/limits.js';
 import type { FreeContent, ListRow, ListSection } from '../whatsapp/payloads.js';
@@ -33,6 +34,8 @@ export const IDS = {
   /** Ancien « Non, je garde », sans code (messages envoyés avant le 13/12/2026). */
   annulerNonAncien: 'annul_non',
   infos: 'infos',
+  /** « ⏱️ Je suis en retard » : ligne du 1er message, seulement s'il a un RDV aujourd'hui. */
+  retard: 'retard_client',
   // Liste d'attente : « a_plage:<jour>:<m|a|s> », « a_qui:<jour>:<plage>:<s|t> »
   attente: 'attente',
   attenteJour: 'a_jour:',
@@ -166,9 +169,13 @@ export function welcomeScreen(opts: {
   /** Fiche du salon (null si vide : pas de ligne « ℹ️ Infos du salon »). */
   salonInfo: string | null;
   infoMode?: boolean;
+  /** Il a un RDV aujourd'hui sans retard annoncé : ligne « ⏱️ Je suis en retard ». */
+  lateRow?: boolean;
   prefix?: Prefix;
 }): Screen {
   const { barberName, services, upcoming, salonInfo, prefix } = opts;
+  const lateButton = { id: IDS.retard, title: fr.ligneRetard };
+  const lateRows: ListRow[] = opts.lateRow ? [lateButton] : [];
   const infoMode = opts.infoMode === true && salonInfo !== null;
   const withRgpd = opts.withRgpd && !infoMode;
   const infoRow = !infoMode && salonInfo !== null;
@@ -177,12 +184,15 @@ export function welcomeScreen(opts: {
   const rgpd = withRgpd ? `\n${fr.infoRgpd(barberName)}` : null;
   const key = (kind: string) => keyOf(`${infoMode ? 'fiche_salon' : 'accueil'}_${kind}${withRgpd ? '+info_rgpd' : ''}`, prefix);
   const intro = infoMode ? `${salonInfo}\n` : fr.bonjour(barberName);
-  const monRdvRows: ListRow[] = hasUpcoming
-    ? [
-        { id: IDS.modifier, title: fr.ligneModifier },
-        { id: IDS.annuler, title: fr.ligneAnnuler },
-      ]
-    : [];
+  const monRdvRows: ListRow[] = [
+    ...lateRows,
+    ...(hasUpcoming
+      ? [
+          { id: IDS.modifier, title: fr.ligneModifier },
+          { id: IDS.annuler, title: fr.ligneAnnuler },
+        ]
+      : []),
+  ];
   const infoRows: ListRow[] = infoRow ? [{ id: IDS.infos, title: fr.ligneInfos }] : [];
   const infoButton = { id: IDS.infos, title: fr.ligneInfos };
   const list = (sections: ListSection[], question: string): Screen => ({
@@ -201,29 +211,47 @@ export function welcomeScreen(opts: {
 
   // Aucune prestation ouverte à la réservation.
   if (services.length === 0) {
-    if (!hasUpcoming) {
+    if (monRdvRows.length === 0) {
       return { key: key('texte'), content: { type: 'text', body: body(prefix, infoMode ? intro : null, fr.pasDePrestation(barberName), rgpd) } };
     }
-    if (infoMode) return list([{ rows: monRdvRows }], fr.tuVeuxFaireQuoi);
-    return buttons([MENU_BUTTONS[1], MENU_BUTTONS[2], ...(infoRow ? [infoButton] : [])]);
+    const choices = [...monRdvRows, ...infoRows];
+    if (infoMode || choices.length > LIMITS.buttons.maxButtons) return list([{ rows: choices }], fr.tuVeuxFaireQuoi);
+    return buttons([...lateRows, ...(hasUpcoming ? [MENU_BUTTONS[1], MENU_BUTTONS[2]] : []), ...(infoRow ? [infoButton] : [])]);
   }
 
   // Les prestations tiennent dans le 1er message.
   if (services.length <= MAX_ROWS - monRdvRows.length - infoRows.length) {
     const sections: ListSection[] = [{ title: fr.sectionPrestations, rows: services.map(serviceRow) }];
-    if (hasUpcoming) sections.push({ title: fr.sectionMonRdv, rows: monRdvRows });
+    if (monRdvRows.length > 0) sections.push({ title: fr.sectionMonRdv, rows: monRdvRows });
     if (infoRow) sections.push({ title: fr.sectionSalon, rows: infoRows });
     return list(sections, hasUpcoming ? fr.tuVeuxFaireQuoi : fr.choisisPrestationPourReserver);
   }
 
   // Trop de prestations : menu, puis liste des prestations (parcours en 2 messages).
-  const menu = [MENU_BUTTONS[0], ...(hasUpcoming ? [MENU_BUTTONS[1], MENU_BUTTONS[2]] : []), ...(infoRow ? [infoButton] : [])];
+  const menu = [MENU_BUTTONS[0], ...(opts.lateRow ? [lateButton] : []), ...(hasUpcoming ? [MENU_BUTTONS[1], MENU_BUTTONS[2]] : []), ...(infoRow ? [infoButton] : [])];
   if (infoMode || menu.length > LIMITS.buttons.maxButtons) {
     const rows: ListRow[] = [{ id: IDS.reserver, title: MENU_BUTTONS[0].title }, ...monRdvRows, ...infoRows];
     return list([{ rows }], fr.tuVeuxFaireQuoi);
   }
   return buttons(menu);
 }
+
+/** « T'as combien de retard ? » [5 min] [10 min] [15 min +] */
+export function lateMinutesScreen(appt: { id: string; startsAt: Date }): Screen {
+  return {
+    key: 'retard_client_combien',
+    content: {
+      type: 'buttons',
+      body: fr.retardClient.combien(appt.startsAt),
+      buttons: LATE_MINUTES_CHOICES.map((m) => ({ id: reportButtonId(appt.id, appt.startsAt, m), title: fr.retardClient.choix[m]! })),
+    },
+  };
+}
+
+export const lateTextScreen = (key: 'note' | 'dejaNote'): Screen => ({
+  key: `retard_client_${key === 'note' ? 'note' : 'deja_note'}`,
+  content: { type: 'text', body: fr.retardClient[key] },
+});
 
 // ---------------------------------------------------------------------------
 // Prestations, jours, créneaux

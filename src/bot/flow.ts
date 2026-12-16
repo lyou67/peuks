@@ -33,6 +33,7 @@ import {
 import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
 import { publicUrlFor } from '../agenda/public-link.js';
 import { parisDate } from '../agenda/time.js';
+import { CLIENT_LATE_IDS, findLateCandidate, mentionsLateness, reportClientLate, type LateCandidate } from '../delays/client-late.js';
 import type { Db } from '../db/client.js';
 import { appointments, barbers, clients, conversations, outboundMessages, services } from '../db/schema.js';
 import { fr } from '../messages/fr.js';
@@ -296,11 +297,15 @@ class BookingFlow {
     this.set({ lastInboundAt: this.ctx.now });
     await this.save();
 
-    if (content.type === 'text') return this.onText();
+    if (content.type === 'text') return this.onText(content.text);
     if (content.type === 'button_reply' || content.type === 'list_reply') return this.onClick(content.id);
   }
 
-  private async onText(): Promise<void> {
+  private async onText(text: string): Promise<void> {
+    if (mentionsLateness(text)) {
+      const late = await this.lateCandidate();
+      if (late) return this.askLateMinutes(late);
+    }
     const step = this.state.step;
     if (step === 'aucune' || step === 'validation') return this.showWelcome();
     if (this.state.nudged) {
@@ -329,6 +334,11 @@ class BookingFlow {
     if (id === I.annulerNonAncien) return this.keepAppointment(null);
     if ((v = arg(I.annulerNon)) !== null) return this.keepAppointment(v);
     if (id === I.infos) return this.showWelcome(undefined, true);
+    if (id === I.retard) {
+      const late = await this.lateCandidate();
+      return late ? this.askLateMinutes(late) : this.showWelcome(P.plusAJour);
+    }
+    if ((v = arg(CLIENT_LATE_IDS.report)) !== null) return this.reportLate(v);
     if (id === I.attente) return this.showWaitlistDays();
     if ((v = arg(I.attenteJour)) !== null) return this.chooseWaitlistDay(v);
     if ((v = arg(I.attentePlage)) !== null) return this.chooseWaitlistPlage(v);
@@ -386,7 +396,7 @@ class BookingFlow {
 
   /** 1er message, ou (infoMode) la fiche du salon suivie du même menu, dans le même message. */
   private async showWelcome(prefix?: S.Prefix, infoMode = false): Promise<void> {
-    const [list, upcoming] = await Promise.all([this.activeServices(), this.upcoming()]);
+    const [list, upcoming, late] = await Promise.all([this.activeServices(), this.upcoming(), this.lateCandidate()]);
     const salonInfo = this.salonInfo();
     const showsInfo = infoMode && salonInfo !== null;
     const withRgpd = this.ctx.client.rgpdNoticeSentAt === null && !showsInfo;
@@ -398,6 +408,7 @@ class BookingFlow {
       withRgpd,
       salonInfo,
       infoMode: showsInfo,
+      lateRow: late !== null && !late.reported,
       prefix,
     });
     const result = await this.send(screen);
@@ -695,6 +706,29 @@ class BookingFlow {
       { always: true, appointmentId: a.id },
     );
     this.finishFlow(newToken());
+  }
+
+  // -------------------------------------------------------------------------
+  // Retard du client
+  // -------------------------------------------------------------------------
+
+  private lateCandidate(): Promise<LateCandidate | null> {
+    return findLateCandidate(this.ctx.db, { clientId: this.ctx.client.id, barberId: this.ctx.barber.id, now: this.ctx.now });
+  }
+
+  /** Demande « t'as combien de retard ? », sans toucher à l'étape du parcours en cours. */
+  private async askLateMinutes(late: LateCandidate): Promise<void> {
+    await this.send(late.reported ? S.lateTextScreen('dejaNote') : S.lateMinutesScreen(late), { appointmentId: late.id });
+  }
+
+  private async reportLate(arg: string): Promise<void> {
+    const r = await reportClientLate(this.ctx.db, { arg, clientId: this.ctx.client.id, now: this.ctx.now, policy: this.policy });
+    if (r === 'invalide') return this.lostContext();
+    if (r === 'deja') {
+      this.ctx.log.info('Retard déjà annoncé pour ce RDV (double clic) : pas de réponse');
+      return;
+    }
+    await this.send(S.lateTextScreen('note'), { always: true });
   }
 
   // -------------------------------------------------------------------------

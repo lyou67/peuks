@@ -5,6 +5,7 @@
  */
 import type { HandlerDeps } from './handle-event.js';
 import { handleCheckinButton } from '../delays/checkin.js';
+import { handleDecisionButton } from '../delays/client-late.js';
 
 export async function handleBarberButton(
   deps: HandlerDeps,
@@ -15,6 +16,11 @@ export async function handleBarberButton(
   if (id.startsWith('vr:')) {
     const ok = await handleCheckinButton(deps.db, { barberId: opts.barberId, id, now, ...(deps.policy ? { policy: deps.policy } : {}) });
     deps.log.info({ applied: ok }, "Réponse du barber à « T'es à l'heure ? »");
+    return;
+  }
+  if (id.startsWith('bc:')) {
+    const ok = await handleDecisionButton(deps.db, { barberId: opts.barberId, id, now, ...(deps.policy ? { policy: deps.policy } : {}) });
+    deps.log.info({ applied: ok }, "Décision du barber sur le retard d'un client");
     return;
   }
   deps.log.info('Bouton de barber inconnu : ignoré');

@@ -17,6 +17,7 @@ import { listWaitlistForBarber } from '../waitlist/entries.js';
 import { enqueueFreedRange } from '../waitlist/offers.js';
 import { DELAY_KINDS, loadDayDelay, markDelayNotified, pressDelay, type DelayKind } from '../agenda/delays.js';
 import { alertsPending } from '../delays/alerts.js';
+import { decideClientLate, listPendingLates, type LateDecision } from '../delays/client-late.js';
 import type { Policy } from '../reminders/rules.js';
 import {
   checkBookingSettings,
@@ -228,6 +229,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
           canLapin: a.startsAt <= now && (now.getTime() - a.startsAt.getTime() <= LAPIN_WINDOW_MS || a.status === 'lapin'),
         })),
       waitlist,
+      clientLates: isToday ? await listPendingLates(db, { barberId: b.id, now, policy: deps.policy }) : [],
       autoAlerts,
       delayNotices: showShifts
         ? appts.flatMap((a) => {
@@ -283,6 +285,20 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!isUuid(f.rdv)) return sendError(reply, 400, 'Erreur', 'RDV inconnu.');
     await markDelayNotified(db, { barberId: t.b.id, appointmentId: f.rdv, now: deps.now() });
     return backToDay(reply, t.b.id, f.jour, 'prevenu');
+  });
+
+  app.post('/ecran/barber/:id/retard-client', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    const f = req.body as Form;
+    const choice = f.choix as LateDecision;
+    const startsAtMs = Number(f.heure);
+    if (!isUuid(f.rdv) || !Number.isFinite(startsAtMs) || !['je_le_prends', 'apres_le_suivant', 'reprend_rdv'].includes(choice)) {
+      return sendError(reply, 400, 'Erreur', 'Choix inconnu.');
+    }
+    const ok = await decideClientLate(db, { barberId: t.b.id, appointmentId: f.rdv, startsAtMs, decision: choice, now: deps.now(), policy: deps.policy });
+    if (!ok) return send(reply, await planningHtml(t.p, t.b, undefined, { kind: 'err', text: 'Trop tard : la place est gardée, ou tu as déjà répondu.' }), 409);
+    return backToDay(reply, t.b.id, undefined, 'retard_client');
   });
 
   app.post('/ecran/barber/:id/bloquer', async (req, reply) => {

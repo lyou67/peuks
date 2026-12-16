@@ -4,6 +4,7 @@
  * pré-remplis des liens wa.me) restent dans src/messages/fr.ts.
  */
 import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
+import { minutesLabel, type PendingLate } from '../delays/client-late.js';
 import type { Shift } from '../agenda/delays.js';
 import { formatRanges, SERVICE_NAME_MAX, SLOT_STEPS } from '../agenda/settings.js';
 import { addDays, parisParts } from '../agenda/time.js';
@@ -26,6 +27,7 @@ export const OK_MESSAGES: Record<string, string> = {
   presence: 'Noté.',
   horaires: 'Horaires enregistrés.',
   reglages: 'Réglages enregistrés.',
+  retard_client: 'Réponse envoyée au client.',
   verif: 'Réglages enregistrés.',
   prestation: 'Prestation enregistrée.',
   fiche: 'Fiche enregistrée.',
@@ -71,6 +73,8 @@ export interface PlanningView {
   appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean; canLapin: boolean }[];
   /** Liste d'attente visible pour les plages de ce barber ce jour-là. */
   waitlist: WaitlistLine[];
+  /** Clients qui ont annoncé un retard et attendent la réponse du barber. */
+  clientLates: PendingLate[];
   /** Les alertes de retard vont partir toutes seules (délai de regroupement en cours). */
   autoAlerts: boolean;
   delayNotices: { appt: PlanningAppt; shift: Shift }[];
@@ -201,6 +205,18 @@ export function planningPage(v: PlanningView): string {
         </div></div>`
     : null;
 
+  const clientLateCards = v.clientLates.map((l) => {
+    const choose = (label: string, choix: string, cls: string) =>
+      postButton(`${base}/retard-client`, label, { rdv: l.appointmentId, heure: String(l.startsAt.getTime()), choix }, cls);
+    return html`<div class="card warn"><h2>${l.clientFirstName ?? 'Un client'} a ${minutesLabel(l.minutes)} min de retard</h2>
+      <p class="muted">RDV de ${heure(l.startsAt)}. Sans réponse de ta part dans les 5 min, sa place est gardée.</p>
+      <div class="stack">
+        ${choose('Je le prends', 'je_le_prends', 'green full')}
+        ${choose('Il passe après le suivant', 'apres_le_suivant', 'light full')}
+        ${choose('Il reprend RDV (annule)', 'reprend_rdv', 'outline-red full')}
+      </div></div>`;
+  });
+
   const noticeCard =
     v.autoAlerts
       ? v.delayNotices.length > 0
@@ -315,7 +331,7 @@ export function planningPage(v: PlanningView): string {
       <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
       <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">▸</a></div>
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
-    ${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${waitlistCard}${panels}`;
+    ${clientLateCards}${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${waitlistCard}${panels}`;
 
   return page(
     `${v.barber.firstName} · planning`,

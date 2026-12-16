@@ -166,6 +166,21 @@ export const fr = {
   peutVenirPlusTot: (possible: Date) =>
     `Ça avance mieux que prévu : tu peux venir à ${heure(possible)} si t'es dispo. Sinon pas de souci, garde l'heure qu'on t'a donnée.`,
 
+  // Retard d'un client (§4.6).
+  ligneRetard: '⏱️ Je suis en retard',
+  boutonReprendreRdv: 'Reprendre RDV',
+  retardClient: {
+    combien: (debut: Date) => `Pour ton RDV de ${heure(debut)}, t'as combien de retard ?`,
+    choix: { 5: '5 min', 10: '10 min', 15: '15 min +' } as Record<number, string>,
+    note: "C'est noté, ton barber te confirme.",
+    dejaNote: "C'est déjà noté, t'inquiète.",
+    jeLePrends: (barber: string, passage: Date) => `C'est bon, ${barber} t'attend. Passage prévu vers ${heure(passage)}.`,
+    apresLeSuivant: (barber: string, passage: Date) => `${barber} prend le client suivant et te prend juste après, vers ${heure(passage)}.`,
+    reprend: (barber: string, debut: Date) =>
+      `Désolé, ${barber} ne pourra pas te prendre : ton RDV de ${heure(debut)} est annulé. Ça ne compte pas comme une annulation de ta part. On t'en trouve un autre ?`,
+    placeGardee: (barber: string) => `${barber} n'a pas pu répondre tout de suite. Ta place est gardée, viens dès que tu peux.`,
+  },
+
   /** Page publique d'un RDV (/r/<code>). Aucune donnée personnelle. */
   pageRetard: {
     aLHeure: (barber: string) => `${barber} est à l'heure`,
