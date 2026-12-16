@@ -208,7 +208,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 2 | Calcul des créneaux + réservation 100 % boutons avec récap. Modifier, annuler. Anti double réservation. Fiche du salon, PS avis Google. | **fait** (en simulation, 12/12/2026) |
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
-| 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — à finir : accord sur la migration `0007` puis application sur Supabase, push, 1er envoi réel de modèle |
+| 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber. | à faire |
 | 5 | Bilan du dimanche. | à faire |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
@@ -242,14 +242,14 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 
 **Pour finir l'étape 4A** : pousser le code (la migration est déjà en base), attendre la validation des modèles (`npm run meta:templates -- statut`), **ajouter un moyen de paiement au compte WhatsApp avant 4B** (aucun le 15/12/2026). Railway : « Serverless » vérifié désactivé le 15/12/2026 (le worker ne se met jamais en veille).
 
-### Étape 4B : ce qui est fait (15/12/2026, code et tests, migration pas encore appliquée)
+### Étape 4B : ce qui est fait (15/12/2026, code et tests, pas encore en ligne)
 - `src/reminders/` : règles (`rules.ts`), tâches (`jobs.ts` : `rappel_veille`, `message_matin`, `liberation_matin`, `marquer_honore`), ids des boutons (`ids.ts`). `src/waitlist/` : inscriptions (`entries.ts`), offres et clic « Je la prends » (`offers.ts`).
 - Écran barber : pastille ✔ confirmé / ● non confirmé, bouton « Lapin » (jusqu'à 24 h après), liste d'attente de ses plages (le gérant ne voit jamais celle d'un loueur).
 - `npm run simulate -- viens | annule | prends | rappeler`.
-- Migration `0007_rappels_et_liste_attente` (table `waitlist_offers` avec RLS, colonnes `salons.reminder_time` et `salons.morning_message_time`) : **à appliquer sur Supabase après accord**.
+- Migration `0007_rappels_et_liste_attente` (table `waitlist_offers` avec RLS, colonnes `salons.reminder_time` et `salons.morning_message_time`) : **appliquée sur Supabase le 16/12/2026** (table, RLS et colonnes vérifiées).
 - Limites connues : avec « peu importe le barber », le RDV est chez un autre barber que celui du numéro du client (pas visible dans « Modifier / Annuler » de ce numéro) ; le créneau offert est l'heure exacte du RDV libéré ; les heures du salon sont lues à la planification.
 
-**Prochaine étape : finir 4B (migration, push), puis 4C.**
+**Prochaine étape : finir 4B (push, 1er envoi réel de modèle), puis 4C.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
