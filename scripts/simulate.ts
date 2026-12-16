@@ -13,6 +13,17 @@
  *   npm run simulate -- rappeler             (avance à MAINTENANT les rappels de la veille planifiés : un RDV de demain,
  *                                             pris avant l'heure d'envoi, reçoit son rappel tout de suite)
  *   npm run simulate -- texte "Salut" --doublon   (envoie 2 fois le même webhook : test d'idempotence)
+ *
+ * Retards et imprévu (étape 4C) :
+ *   npm run simulate -- retard +20           (le barber clique +20 ; aussi +10, -10, heure)
+ *   npm run simulate -- alertes              (les alertes de retard partent sans attendre les 2 min)
+ *   npm run simulate -- page                 (lien de la page « est-ce que mon barber a du retard ? » de ce client)
+ *   npm run simulate -- verif                (envoie « T'es à l'heure ? » au barber, ou dit pourquoi ça ne part pas)
+ *   npm run simulate -- barber "+10"         (clique, en tant que barber, sur le dernier message reçu sur son perso)
+ *   npm run simulate -- retard-client        (le client écrit « j'ai du retard » ; puis : choix "10 min")
+ *   npm run simulate -- barber "Je le prends"   (ou "Après le suivant", "Il reprend RDV")
+ *   npm run simulate -- delai                (les 5 min passent sans réponse du barber)
+ *   npm run simulate -- imprevu 14:00 19:00  (imprévu aujourd'hui sur cette plage ; ou : imprevu journee)
  *   npm run simulate -- statut dernier --pricing utility    (statut Meta avec facturation, voir plus bas)
  *
  * « statut » simule le webhook de statut que Meta envoie après chaque message, avec l'objet
@@ -38,7 +49,16 @@ import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import { loadDotEnv } from '../src/config.js';
-import { createDb } from '../src/db/client.js';
+import { createDb, type Db } from '../src/db/client.js';
+import {
+  barberPersonalPhone,
+  simulateAlertsNow,
+  simulateCheckin,
+  simulateDelay,
+  simulateImprevu,
+  simulateLateTimeout,
+  simulatePublicPage,
+} from '../src/whatsapp/simulate-actions.js';
 import { jobs, outboundMessages, whatsappNumbers } from '../src/db/schema.js';
 import { REMINDER_JOB } from '../src/reminders/jobs.js';
 import { MENU_BUTTONS } from '../src/messages/fr.js';
@@ -48,7 +68,10 @@ import { pickOption, readLastOptions } from '../src/whatsapp/simulation.js';
 
 loadDotEnv();
 
-const { values, positionals } = parseArgs({
+// « -10 » est une valeur, pas une option : on le protège de parseArgs.
+const MINUS_TEN = '\u0000-10';
+const { values, positionals: rawPositionals } = parseArgs({
+  args: process.argv.slice(2).map((a) => (a === '-10' ? MINUS_TEN : a)),
   allowPositionals: true,
   options: {
     from: { type: 'string', default: '33700000001' },
@@ -61,6 +84,8 @@ const { values, positionals } = parseArgs({
   },
 });
 
+const positionals = rawPositionals.map((a) => (a === MINUS_TEN ? '-10' : a));
+
 function stop(message: string): never {
   console.error(message);
   process.exit(1);
@@ -68,9 +93,16 @@ function stop(message: string): never {
 
 const [kind, arg] = positionals;
 const SHORTCUTS = { viens: 'Je viens', annule: "J'annule", prends: 'Je la prends' } as const;
-if (kind !== 'texte' && kind !== 'bouton' && kind !== 'choix' && kind !== 'statut' && kind !== 'rappeler' && !(kind && kind in SHORTCUTS)) {
+/** Commandes qui agissent directement sur la base ; le serveur envoie ensuite les messages. */
+const DB_COMMANDS = ['retard', 'alertes', 'page', 'verif', 'delai', 'imprevu'];
+const WEBHOOK_COMMANDS = ['texte', 'bouton', 'choix', 'statut', 'retard-client', 'barber', ...Object.keys(SHORTCUTS)];
+if (!kind || !(kind === 'rappeler' || DB_COMMANDS.includes(kind) || WEBHOOK_COMMANDS.includes(kind))) {
   stop(
-    'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   viens | annule | prends   |   rappeler   |   bouton reserver|modifier|annuler   |   statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
+    [
+      'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   viens | annule | prends   |   rappeler   |   bouton reserver|modifier|annuler',
+      '        retard +10|+20|-10|heure   |   alertes   |   page   |   verif   |   barber "<bouton>"   |   retard-client   |   delai   |   imprevu 14:00 19:00|journee',
+      '        statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
+    ].join('\n'),
   );
 }
 
@@ -135,7 +167,46 @@ if (kind === 'rappeler') {
 }
 
 const phoneNumberId = await resolvePhoneNumberId();
-const common = { phoneNumberId, from: values.from, name: values.nom, wamid: `wamid.SIMU.${randomUUID()}`, timestamp: nowTs() };
+
+async function withDb<T>(fn: (db: Db) => Promise<T>): Promise<T> {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) stop('DATABASE_URL manquante.');
+  const { db, close } = createDb(url);
+  try {
+    return await fn(db);
+  } catch (err) {
+    console.error(err instanceof Error ? err.message : String(err));
+    await close();
+    process.exit(1);
+  } finally {
+    await close();
+  }
+}
+
+if (DB_COMMANDS.includes(kind)) {
+  const now = new Date();
+  const text = await withDb((db) => {
+    switch (kind) {
+      case 'retard':
+        return simulateDelay(db, { phoneNumberId, arg: arg ?? '', now });
+      case 'alertes':
+        return simulateAlertsNow(db, { now });
+      case 'verif':
+        return simulateCheckin(db, { phoneNumberId, now });
+      case 'delai':
+        return simulateLateTimeout(db, { now });
+      case 'imprevu':
+        return simulateImprevu(db, { phoneNumberId, args: positionals.slice(1), now });
+      default:
+        return simulatePublicPage(db, { waId: values.from, baseUrl: `http://localhost:${process.env.PORT ?? 3000}`, now });
+    }
+  });
+  console.log(text);
+  process.exit(0);
+}
+
+const from = kind === 'barber' ? await withDb((db) => barberPersonalPhone(db, { phoneNumberId })) : values.from;
+const common = { phoneNumberId, from, name: values.nom, wamid: `wamid.SIMU.${randomUUID()}`, timestamp: nowTs() };
 
 let payload;
 if (kind === 'statut') {
@@ -146,9 +217,11 @@ if (kind === 'statut') {
   payload = statusWebhook({ phoneNumberId, wamid, status: values.statut, pricing: preset });
 } else if (kind === 'texte') {
   payload = textWebhook({ ...common, text: arg ?? 'Salut' });
-} else if (kind === 'choix' || kind in SHORTCUTS) {
-  const choice = kind === 'choix' ? (arg ?? '') : SHORTCUTS[kind as keyof typeof SHORTCUTS];
-  const options = readLastOptions(values.from);
+} else if (kind === 'retard-client') {
+  payload = textWebhook({ ...common, text: "Désolé, j'ai du retard" });
+} else if (kind === 'choix' || kind === 'barber' || kind in SHORTCUTS) {
+  const choice = kind === 'choix' || kind === 'barber' ? (arg ?? '') : SHORTCUTS[kind as keyof typeof SHORTCUTS];
+  const options = readLastOptions(from);
   if (options === null) stop('Ce client n’a encore rien reçu en simulation. Commence par : npm run simulate -- texte "Salut"');
   if (options.length === 0) stop('Le dernier message reçu n’a ni bouton ni liste : rien à cliquer.');
   const option = pickOption(options, choice);
