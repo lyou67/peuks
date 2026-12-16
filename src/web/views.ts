@@ -23,7 +23,8 @@ export const OK_MESSAGES: Record<string, string> = {
   prevenu: 'Noté : client prévenu.',
   bloque: 'Créneau bloqué.',
   debloque: 'Blocage supprimé.',
-  imprevu: 'Imprévu enregistré : préviens les clients ci-dessous.',
+  imprevu: 'Imprévu enregistré : Peuks prévient les clients.',
+  imprevu_vide: 'Plage fermée : aucun client à prévenir.',
   presence: 'Noté.',
   horaires: 'Horaires enregistrés.',
   reglages: 'Réglages enregistrés.',
@@ -80,6 +81,8 @@ export interface PlanningView {
   delayNotices: { appt: PlanningAppt; shift: Shift }[];
   earlier: { appt: PlanningAppt; at: Date }[];
   imprevu: PlanningAppt[];
+  /** RDV annulés pour imprévu dont le message est en train de partir. */
+  imprevuSending: Set<string>;
   blocks: PlanningBlock[];
   defaults: { imprevuStart: string; imprevuEnd: string };
   flash: Flash | null;
@@ -243,8 +246,10 @@ export function planningPage(v: PlanningView): string {
       ${
         a.imprevuNotifiedAt
           ? html`<div class="muted">✓ prévenu, RDV annulé</div>`
-          : html`<div class="row">${waLink(a.clientWaId, fr.barberEcrit.imprevu(a.clientFirstName, a.startsAt, v.isToday))}
-            ${postButton(`${base}/imprevu/prevenu`, '✓ Prévenu (annule le RDV)', q({ rdv: a.id }), 'red')}</div>`
+          : v.imprevuSending.has(a.id)
+            ? html`<div class="muted">RDV annulé. Peuks est en train de le prévenir…</div>`
+            : html`<div class="row">${waLink(a.clientWaId, fr.barberEcrit.imprevu(a.clientFirstName, a.startsAt, v.isToday))}
+              ${postButton(`${base}/imprevu/prevenu`, a.imprevuAt ? '✓ Prévenu' : '✓ Prévenu (annule le RDV)', q({ rdv: a.id }), a.imprevuAt ? 'light' : 'red')}</div>`
       }</div>`,
   );
   const imprevuCard =
@@ -252,7 +257,9 @@ export function planningPage(v: PlanningView): string {
       ? null
       : v.imprevu.some((a) => !a.imprevuNotifiedAt)
         ? html`<div class="card warn"><h2>Imprévu : clients à prévenir</h2>
-          <p class="muted">Le RDV reste valable tant que tu n'as pas coché « Prévenu ». Cocher annule le RDV.</p>${imprevuList}</div>`
+          ${v.imprevu.some((a) => !a.imprevuNotifiedAt && !v.imprevuSending.has(a.id))
+            ? html`<p class="muted">Peuks n'a pas pu prévenir certains clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « Prévenu ».</p>`
+            : null}${imprevuList}</div>`
         : html`<details class="card"><summary class="muted">✓ Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
 
   const apptCard = ({ appt, shift, canMark, canLapin }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
@@ -299,7 +306,7 @@ export function planningPage(v: PlanningView): string {
       ${postButton(`${base}/debloquer`, 'Supprimer', q({ bloc: b.id }), 'light')}</div>`,
   );
 
-  const timeFields = (start: string, end: string, required: boolean) =>
+  const timeFields = (start: string, end: string, required = false) =>
     html`<div class="times">${[
       { name: 'debut', label: 'De', value: start },
       { name: 'fin', label: 'à', value: end },
@@ -322,8 +329,9 @@ export function planningPage(v: PlanningView): string {
     <div class="card" id="p-imprevu" hidden><h2>Imprévu</h2>
       <form method="post" action="${`${base}/imprevu`}" class="stack">
         <input type="hidden" name="jour" value="${v.day}">
-        ${timeFields(v.defaults.imprevuStart, v.defaults.imprevuEnd, true)}
-        <div class="muted">Plus personne ne pourra réserver sur cette plage. Les clients déjà pris s'affichent pour que tu les préviennes.</div>
+        ${timeFields(v.defaults.imprevuStart, v.defaults.imprevuEnd)}
+        <label class="sw"><input type="checkbox" name="journee"> Toute la journée</label>
+        <div class="muted">Plus personne ne pourra réserver sur cette plage. S'il y a des RDV, tu les verras avant de confirmer.</div>
         <button class="red full">Déclarer un imprévu</button>
       </form></div>`;
 
@@ -345,6 +353,37 @@ export function planningPage(v: PlanningView): string {
       left: v.viewerIsManager ? pill('/ecran', '‹ Salon', 'Retour au salon') : null,
       right: pill(`${base}/reglages`, '⚙ Réglages', 'Réglages'),
     },
+  );
+}
+
+/** « Ces RDV vont être annulés » : dernière étape avant d'envoyer les messages d'imprévu. */
+export function imprevuConfirmPage(v: {
+  barberId: string;
+  form: Record<string, string | undefined>;
+  wholeDay: boolean;
+  start: Date;
+  end: Date;
+  affected: { startsAt: Date; clientFirstName: string | null; serviceName: string | null }[];
+}): string {
+  const base = `/ecran/barber/${v.barberId}`;
+  const day = v.form.jour ?? '';
+  const n = v.affected.length;
+  const fields: Record<string, string> = { jour: day, confirme: '1' };
+  for (const k of ['debut', 'fin', 'journee', 'raison'] as const) {
+    const value = v.form[k];
+    if (value) fields[k] = value;
+  }
+  return page(
+    'Imprévu',
+    html`<div class="card warn"><h2>${n > 1 ? `${n} RDV vont être annulés` : '1 RDV va être annulé'}</h2>
+      <p class="muted">${majuscule(jourLong(day))}, ${v.wholeDay ? 'toute la journée' : `${heure(v.start)} – ${heure(v.end)}`}. Peuks écrit à chaque client tout de suite, pour lui proposer un autre créneau.</p>
+      ${v.affected.map((a) => html`<div class="item"><p><b>${a.clientFirstName ?? 'Client'}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p></div>`)}
+      </div>
+      <div class="stack">
+        ${postButton(`${base}/imprevu`, 'Annuler ces RDV et prévenir', fields, 'red full')}
+        <a class="btn light full" href="${`${base}?jour=${day}`}">Ne rien faire</a>
+      </div>`,
+    { title: 'Imprévu' },
   );
 }
 

@@ -181,6 +181,21 @@ export const fr = {
     placeGardee: (barber: string) => `${barber} n'a pas pu répondre tout de suite. Ta place est gardée, viens dès que tu peux.`,
   },
 
+  // Imprévu du barber (§4.7). Fenêtre fermée, c'est le modèle `imprevu` qui part.
+  imprevu: {
+    message: (barber: string, debut: Date) => `Désolé, ${barber} a un imprévu et ne peut pas te prendre ${quand(debut)}. On te trouve un autre créneau ?`,
+    onFaitComment: (debut: Date) => `Ton RDV de ${quand(debut)} est annulé. On fait comment ?`,
+    collegue: (barber: string, creneau: Date) => `${barber} peut te prendre à ${heure(creneau)}.`,
+    prendreAvec: (barber: string) => `Prendre avec ${barber}`,
+    avec: (barber: string) => `Avec ${barber}`,
+    autreJour: 'Autre jour',
+    jAnnule: "J'annule",
+    recap: (barber: string, creneau: Date, prestation: string) => `${majuscule(quand(creneau))} avec ${barber}, ${prestation.toLowerCase()}, c'est bon ?`,
+    plusDePlace: "Plus de place chez un collègue ce jour-là. On regarde un autre jour ?",
+    pasDeSouci: "Pas de souci, et encore désolé. Écris-moi quand tu veux reprendre un RDV.",
+    gererChezCollegue: (barber: string) => `Pour modifier ou annuler ce RDV, préviens ${barber} au salon.`,
+  },
+
   /** Page publique d'un RDV (/r/<code>). Aucune donnée personnelle. */
   pageRetard: {
     aLHeure: (barber: string) => `${barber} est à l'heure`,

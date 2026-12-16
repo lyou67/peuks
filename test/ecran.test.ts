@@ -169,14 +169,71 @@ describe('planning du jour', () => {
     expect(page).not.toContain('https://wa.me/33600000001');
   });
 
-  it('imprévu : lien WhatsApp « RDV annulé », puis « prévenu » annule le RDV', async () => {
+  it('imprévu : confirmation d’abord, puis RDV annulé ; si l’envoi a raté, lien WhatsApp + « Prévenu »', async () => {
     const a = await addAppt(karim.id, 16, 0);
     const cookie = await asBarber(karim.id);
-    expect((await post(`/ecran/barber/${karim.id}/imprevu`, { jour: DAY, debut: '15:00', fin: '19:00' }, cookie)).statusCode).toBe(303);
+    const form = { jour: DAY, debut: '15:00', fin: '19:00' };
+    const status = async () => (await db.select().from(appointments).where(eq(appointments.id, a.id)))[0]!;
+
+    // 1er clic : la liste des clients concernés, et rien n'a encore bougé.
+    const ask = await post(`/ecran/barber/${karim.id}/imprevu`, form, cookie);
+    expect(ask.statusCode).toBe(200);
+    expect(ask.body).toContain('1 RDV va être annulé');
+    expect(ask.body).toContain('Sami');
+    expect((await status()).status).toBe('confirme');
+
+    expect((await post(`/ecran/barber/${karim.id}/imprevu`, { ...form, confirme: '1' }, cookie)).statusCode).toBe(303);
+    expect(await status()).toMatchObject({ status: 'annule', cancelledBy: 'barber', imprevuNotifiedAt: null });
+    const sending = (await get(`/ecran/barber/${karim.id}?jour=${DAY}`, cookie)).body;
+    expect(sending).toContain('Peuks est en train de le prévenir');
+    expect(waTexts(sending)).toEqual([]);
+
+    await db.update(jobs).set({ status: 'echec', attempts: 5 }).where(eq(jobs.type, 'imprevu_envoi'));
     const page = (await get(`/ecran/barber/${karim.id}?jour=${DAY}`, cookie)).body;
     expect(waTexts(page).join()).toContain("Salut Sami, imprévu aujourd'hui : ton RDV de 16h est annulé");
     await post(`/ecran/barber/${karim.id}/imprevu/prevenu`, { jour: DAY, rdv: a.id }, cookie);
-    expect((await db.select().from(appointments).where(eq(appointments.id, a.id)))[0]!.status).toBe('annule');
+    expect((await status()).imprevuNotifiedAt).not.toBeNull();
+  });
+
+  it('imprévu sur une plage sans RDV : fermée directement, sans écran de confirmation', async () => {
+    const cookie = await asBarber(karim.id);
+    const res = await post(`/ecran/barber/${karim.id}/imprevu`, { jour: DAY, debut: '15:00', fin: '19:00' }, cookie);
+    expect(res.statusCode).toBe(303);
+    expect(res.headers.location).toContain('ok=imprevu_vide');
+  });
+
+  describe('imprévu en mode loueur', () => {
+    const form = { jour: DAY, debut: '15:00', fin: '19:00', confirme: '1' };
+    const statusOf = async (id: string) => (await db.select().from(appointments).where(eq(appointments.id, id)))[0]!.status;
+
+    it('le gérant ne peut jamais le déclencher : 403, aucun RDV annulé, aucune tâche', async () => {
+      const a = await addAppt(yanis, 16, 0);
+      const gerant = await asGerant();
+      expect((await post(`/ecran/barber/${yanis}/imprevu`, form, gerant)).statusCode).toBe(403);
+      expect((await post(`/ecran/barber/${yanis}/imprevu`, { ...form, confirme: '' }, gerant)).statusCode).toBe(403);
+      expect((await post(`/ecran/barber/${yanis}/imprevu`, { jour: DAY, journee: 'on', confirme: '1' }, gerant)).statusCode).toBe(403);
+      expect((await post(`/ecran/barber/${yanis}/imprevu/prevenu`, { jour: DAY, rdv: a.id }, gerant)).statusCode).toBe(403);
+      expect(await statusOf(a.id)).toBe('confirme');
+      expect(await db.select().from(jobs).where(eq(jobs.type, 'imprevu_envoi'))).toEqual([]);
+    });
+
+    it('un collègue salarié non plus', async () => {
+      const a = await addAppt(yanis, 16, 0);
+      expect((await post(`/ecran/barber/${yanis}/imprevu`, form, await asBarber(karim.id))).statusCode).toBe(403);
+      expect(await statusOf(a.id)).toBe('confirme');
+    });
+
+    it('le loueur lui-même : oui', async () => {
+      const a = await addAppt(yanis, 16, 0);
+      expect((await post(`/ecran/barber/${yanis}/imprevu`, form, await asBarber(yanis))).statusCode).toBe(303);
+      expect(await statusOf(a.id)).toBe('annule');
+    });
+
+    it('le gérant peut le déclencher pour un salarié', async () => {
+      const a = await addAppt(karim.id, 16, 0);
+      expect((await post(`/ecran/barber/${karim.id}/imprevu`, form, await asGerant())).statusCode).toBe(303);
+      expect(await statusOf(a.id)).toBe('annule');
+    });
   });
 
   it('bloquer une plage déjà prise : refusé avec un message clair', async () => {

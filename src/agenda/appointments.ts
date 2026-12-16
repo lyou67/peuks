@@ -61,7 +61,7 @@ export type WriteResult = { ok: true; appointmentId: string } | { ok: false; rea
 /** Crée le RDV, directement confirmé (le client vient de cliquer « Oui », ou « Je la prends » sur une offre). */
 export async function createAppointment(
   db: Db,
-  opts: SlotChoice & { barberId: string; clientId: string; source?: 'bot' | 'liste_attente' },
+  opts: SlotChoice & { barberId: string; clientId: string; source?: 'bot' | 'liste_attente' | 'report_collegue' },
 ): Promise<WriteResult> {
   try {
     const [row] = await db

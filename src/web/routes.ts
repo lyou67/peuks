@@ -12,12 +12,13 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
-import { blockRange, declareImprevu, imprevuAffected, LAPIN_WINDOW_MS, loadPlanning, markImprevuNotified, occupancy, removeBlock, setAttendance } from '../agenda/day.js';
+import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanning, markImprevuNotified, occupancy, removeBlock, setAttendance } from '../agenda/day.js';
 import { listWaitlistForBarber } from '../waitlist/entries.js';
 import { enqueueFreedRange } from '../waitlist/offers.js';
 import { DELAY_KINDS, loadDayDelay, markDelayNotified, pressDelay, type DelayKind } from '../agenda/delays.js';
 import { alertsPending } from '../delays/alerts.js';
 import { decideClientLate, listPendingLates, type LateDecision } from '../delays/client-late.js';
+import { applyImprevu, imprevuSending, listAffected, markCancelledNotified } from '../imprevu/imprevu.js';
 import type { Policy } from '../reminders/rules.js';
 import {
   checkBookingSettings,
@@ -55,6 +56,7 @@ import {
 import {
   canEditRenterProfile,
   canEditSalon,
+  canDeclareImprevu,
   canEditSchedule,
   canManageLinks,
   canOperateDay,
@@ -62,7 +64,7 @@ import {
   canViewOccupancy,
   type TargetBarber,
 } from './permissions.js';
-import { errorPage, newLinkPage, OK_MESSAGES, planningPage, salonPage, settingsPage, timeInput, type Flash } from './views.js';
+import { errorPage, imprevuConfirmPage, newLinkPage, OK_MESSAGES, planningPage, salonPage, settingsPage, timeInput, type Flash } from './views.js';
 
 export interface WebDeps {
   db: Db;
@@ -244,6 +246,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
           })
         : [],
       imprevu: imprevuAffected(appts, blocks),
+      imprevuSending: await imprevuSending(db, imprevuAffected(appts, blocks).filter((a) => a.imprevuAt && !a.imprevuNotifiedAt)),
       blocks,
       defaults: { imprevuStart: isToday && nowClock < lastEnd ? nowClock : (hours[0]?.startTime.slice(0, 5) ?? '10:00'), imprevuEnd: lastEnd },
       flash,
@@ -330,22 +333,30 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     return backToDay(reply, t.b.id, f.jour, 'debloque');
   });
 
+  // Deux temps : on montre d'abord les RDV qui vont sauter, puis le barber confirme.
   app.post('/ecran/barber/:id/imprevu', async (req, reply) => {
-    const t = await target(req, reply, canOperateDay);
+    const t = await target(req, reply, canDeclareImprevu);
     if (!t) return reply;
     const f = req.body as Form;
     const r = readRange(f);
     if (typeof r === 'string') return send(reply, await planningHtml(t.p, t.b, f.jour, { kind: 'err', text: r }), 400);
-    await declareImprevu(db, { barberId: t.b.id, start: r.start, end: r.end, reason: f.raison ?? null });
-    return backToDay(reply, t.b.id, f.jour, 'imprevu');
+    const now = deps.now();
+    if (f.confirme !== '1') {
+      const affected = await listAffected(db, { barberId: t.b.id, start: r.start, end: r.end, now });
+      if (affected.length > 0) return send(reply, imprevuConfirmPage({ barberId: t.b.id, form: f, wholeDay: r.wholeDay, start: r.start, end: r.end, affected }));
+    }
+    const res = await applyImprevu(db, { barberId: t.b.id, start: r.start, end: r.end, now, reason: f.raison ?? null });
+    return backToDay(reply, t.b.id, f.jour, res.ok && res.cancelled > 0 ? 'imprevu' : 'imprevu_vide');
   });
 
   app.post('/ecran/barber/:id/imprevu/prevenu', async (req, reply) => {
-    const t = await target(req, reply, canOperateDay);
+    const t = await target(req, reply, canDeclareImprevu);
     if (!t) return reply;
     const f = req.body as Form;
     if (!isUuid(f.rdv)) return sendError(reply, 400, 'Erreur', 'RDV inconnu.');
-    await markImprevuNotified(db, { barberId: t.b.id, appointmentId: f.rdv });
+    if (!(await markCancelledNotified(db, { barberId: t.b.id, appointmentId: f.rdv, now: deps.now() }))) {
+      await markImprevuNotified(db, { barberId: t.b.id, appointmentId: f.rdv });
+    }
     return backToDay(reply, t.b.id, f.jour, 'prevenu');
   });
 

@@ -27,6 +27,14 @@ export const canViewAgenda = (p: Principal, b: TargetBarber) => isSelf(p, b) || 
 /** Gestion de la journée : retards, blocages, imprévu, venu / lapin. */
 export const canOperateDay = canViewAgenda;
 
+/**
+ * « Imprévu » : annule les RDV d'une plage et écrit aux clients. Le barber lui-même, ou le gérant
+ * pour un salarié. Sur l'agenda d'un loueur : LE LOUEUR SEUL, jamais le gérant (§5). Fonction à
+ * part de `canOperateDay` : élargir un jour les droits du gérant ne doit pas ouvrir celui-ci.
+ */
+export const canDeclareImprevu = (p: Principal, b: TargetBarber) =>
+  b.status === 'loueur' ? isSelf(p, b) : isSelf(p, b) || isManagerOfEmployee(p, b);
+
 /** Horaires (pauses comprises), prestations et prix, écart entre créneaux, délai minimum. */
 export const canEditSchedule = (p: Principal, b: TargetBarber) =>
   (isSelf(p, b) && b.status === 'loueur') || isManagerOfEmployee(p, b);

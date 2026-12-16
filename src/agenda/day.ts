@@ -23,6 +23,8 @@ export interface PlanningAppt {
   clientWaId: string | null;
   notifiedShiftMinutes: number;
   imprevuNotifiedAt: Date | null;
+  /** RDV annulé par un « Imprévu » à cette date. */
+  imprevuAt: Date | null;
 }
 
 export interface PlanningBlock {
@@ -49,6 +51,7 @@ export async function loadPlanning(db: Db, barberId: string, day: string) {
         clientWaId: clients.waId,
         notifiedShiftMinutes: appointments.notifiedShiftMinutes,
         imprevuNotifiedAt: appointments.imprevuNotifiedAt,
+        imprevuAt: appointments.imprevuAt,
       })
       .from(appointments)
       .leftJoin(services, eq(services.id, appointments.serviceId))
@@ -61,6 +64,7 @@ export async function loadPlanning(db: Db, barberId: string, day: string) {
           or(
             inArray(appointments.status, [...BUSY_STATUSES, 'lapin']),
             isNotNull(appointments.imprevuNotifiedAt),
+            isNotNull(appointments.imprevuAt),
           ),
         ),
       )
@@ -84,7 +88,7 @@ export function imprevuAffected(appts: PlanningAppt[], blocks: PlanningBlock[]):
   const imprevus = blocks.filter((b) => b.kind === 'imprevu');
   return appts.filter(
     (a) =>
-      (UPCOMING_STATUSES as readonly string[]).includes(a.status) || a.imprevuNotifiedAt !== null
+      (UPCOMING_STATUSES as readonly string[]).includes(a.status) || a.imprevuNotifiedAt !== null || a.imprevuAt !== null
         ? imprevus.some((b) => a.startsAt < b.endsAt && a.endsAt > b.startsAt)
         : false,
   );

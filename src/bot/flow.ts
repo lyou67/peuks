@@ -33,6 +33,7 @@ import {
 import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
 import { publicUrlFor } from '../agenda/public-link.js';
 import { parisDate } from '../agenda/time.js';
+import { choicesContent, findColleagueSlot, findImprevuAppointment, IMPREVU_IDS } from '../imprevu/imprevu.js';
 import { CLIENT_LATE_IDS, findLateCandidate, mentionsLateness, reportClientLate, type LateCandidate } from '../delays/client-late.js';
 import type { Db } from '../db/client.js';
 import { appointments, barbers, clients, conversations, outboundMessages, services } from '../db/schema.js';
@@ -98,6 +99,7 @@ const P = {
 } satisfies Record<string, S.Prefix>;
 
 const newToken = () => randomBytes(6).toString('base64url');
+const keyed = (base: string, prefix?: S.Prefix) => (prefix ? `${base}+${prefix.tag}` : base);
 
 type Intent = 'reserver' | 'modifier' | 'annuler';
 
@@ -339,6 +341,8 @@ class BookingFlow {
       return late ? this.askLateMinutes(late) : this.showWelcome(P.plusAJour);
     }
     if ((v = arg(CLIENT_LATE_IDS.report)) !== null) return this.reportLate(v);
+    if ((v = arg(IMPREVU_IDS.confirm)) !== null) return this.imprevuConfirm(v);
+    if ((v = arg(IMPREVU_IDS.choice)) !== null) return this.imprevuChoice(v);
     if (id === I.attente) return this.showWaitlistDays();
     if ((v = arg(I.attenteJour)) !== null) return this.chooseWaitlistDay(v);
     if ((v = arg(I.attentePlage)) !== null) return this.chooseWaitlistPlage(v);
@@ -729,6 +733,106 @@ class BookingFlow {
       return;
     }
     await this.send(S.lateTextScreen('note'), { always: true });
+  }
+
+  // -------------------------------------------------------------------------
+  // Imprévu du barber : ses choix, côté client
+  // -------------------------------------------------------------------------
+
+  /** « im:<rdv>:<r|c|j|n> » : Reprendre RDV (modèle) · Prendre avec un collègue · Autre jour · J'annule. */
+  private async imprevuChoice(arg: string): Promise<void> {
+    const [id, code] = arg.split(':');
+    const a = id ? await findImprevuAppointment(this.ctx.db, { appointmentId: id, clientId: this.ctx.client.id }) : null;
+    if (!a) return this.lostContext();
+    const linked = { always: true, appointmentId: a.id };
+    switch (code) {
+      case 'r': {
+        const colleague = await findColleagueSlot(this.ctx.db, { appointmentId: a.id, now: this.ctx.now });
+        await this.send({ key: 'imprevu_choix', content: choicesContent(a.id, fr.imprevu.onFaitComment(a.startsAt), colleague) }, linked);
+        return;
+      }
+      case 'c':
+        return this.imprevuRecap(a);
+      case 'j':
+        return this.imprevuOtherDay(a.serviceId);
+      case 'n':
+        await this.send({ key: 'imprevu_refus', content: { type: 'text', body: fr.imprevu.pasDeSouci } }, linked);
+        this.go('aucune', { ...EMPTY_FLOW });
+        return;
+      default:
+        return this.lostContext();
+    }
+  }
+
+  private async imprevuOtherDay(serviceId: string | null, prefix?: S.Prefix): Promise<void> {
+    const service = await this.service(serviceId);
+    if (!service) return this.showServices(0, 'reserver', prefix);
+    this.set({ ...EMPTY_FLOW, intent: 'reserver', serviceId: service.id });
+    return this.showDays(prefix);
+  }
+
+  /** « Prendre avec Yanis » : récap d'abord. Le RDV n'est écrit qu'au « Oui », comme partout. */
+  private async imprevuRecap(a: { id: string; serviceId: string | null }, prefix?: S.Prefix): Promise<void> {
+    const slot = await findColleagueSlot(this.ctx.db, { appointmentId: a.id, now: this.ctx.now });
+    if (!slot) return this.imprevuOtherDay(a.serviceId, { tag: 'plus_de_collegue', text: fr.imprevu.plusDePlace });
+    const token = newToken();
+    this.go('menu', { ...EMPTY_FLOW, pendingToken: token });
+    await this.send({
+      key: keyed('imprevu_recap', prefix),
+      content: {
+        type: 'buttons',
+        body: [prefix?.text, fr.imprevu.recap(slot.barberName, slot.startsAt, slot.serviceName)].filter(Boolean).join('\n'),
+        buttons: [
+          { id: `${IMPREVU_IDS.confirm}${a.id}:${slot.startsAt.getTime()}:${token}`, title: fr.oui },
+          { id: S.IDS.changer, title: fr.changer },
+        ],
+      },
+    });
+    // « Changer » ramène aux jours de ce barber, avec la même prestation.
+    this.set({ intent: 'reserver', serviceId: (await this.service(a.serviceId))?.id ?? null });
+  }
+
+  /** « Oui » du récap chez le collègue : « im_oui:<rdv annulé>:<heure en ms>:<code> ». */
+  private async imprevuConfirm(arg: string): Promise<void> {
+    const [id, ms, token] = arg.split(':');
+    if (!id || !ms || !token) return this.lostContext();
+    const previousDone = this.state.doneToken;
+    if (!(await claimToken(this.ctx.db, this.state.id, token))) return this.staleClick(token);
+    Object.assign(this.state, { step: 'validation', pendingToken: null, doneToken: token });
+
+    const a = await findImprevuAppointment(this.ctx.db, { appointmentId: id, clientId: this.ctx.client.id });
+    if (!a) {
+      this.set({ doneToken: previousDone });
+      return this.lostContext();
+    }
+    // On recalcule : le créneau doit toujours être le meilleur libre, à l'heure montrée au client.
+    const slot = await findColleagueSlot(this.ctx.db, { appointmentId: a.id, now: this.ctx.now });
+    const result =
+      slot && slot.startsAt.getTime() === Number(ms)
+        ? await createAppointment(this.ctx.db, { ...slot, clientId: this.ctx.client.id, source: 'report_collegue' })
+        : ({ ok: false, reason: 'pris' } as const);
+    if (!slot || !result.ok) {
+      this.set({ doneToken: previousDone });
+      return this.imprevuRecap(a, P.creneauPris);
+    }
+
+    await this.linkFlowMessages(result.appointmentId);
+    await planAppointmentJobs(this.ctx.db, { appointmentId: result.appointmentId, now: this.ctx.now });
+    await this.send(
+      S.confirmationScreen({
+        kind: 'cree',
+        barberName: slot.barberName,
+        start: slot.startsAt,
+        serviceName: slot.serviceName,
+        priceCents: slot.priceCents,
+        salonName: this.ctx.salon.name,
+        address: this.ctx.salon.address,
+        delayUrl: await publicUrlFor(this.ctx.db, this.ctx.publicBaseUrl, result.appointmentId),
+        manageLine: fr.imprevu.gererChezCollegue(slot.barberName),
+      }),
+      { always: true, appointmentId: result.appointmentId },
+    );
+    this.finishFlow(token);
   }
 
   // -------------------------------------------------------------------------
