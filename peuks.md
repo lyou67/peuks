@@ -1,8 +1,8 @@
 # Peuks : où on en est
 
-## Étape 4C, codée le 16 décembre 2026
+## Étape 4C, en ligne depuis le 16 décembre 2026
 
-Tout est sur la branche `etape-4c`, en local. Rien n'est en ligne : pas de push, rien sur Railway. La migration 0008 est appliquée sur Supabase. 436 tests automatiques passent.
+Fusionné dans `main` et déployé sur Railway. La migration 0008 est appliquée sur Supabase. 436 tests automatiques passent.
 
 ### Ce que ça fait
 
@@ -47,8 +47,7 @@ npm run simulate -- imprevu 14:00 19:00
 
 ### Ce qui reste pour finir 4C
 
-1. Push et déploiement Railway.
-2. Tester sur un vrai téléphone, en particulier les boutons des messages modèles.
+Tester sur un vrai téléphone, en particulier les boutons des messages modèles.
 
 ### Reporté
 

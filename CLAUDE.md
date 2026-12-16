@@ -209,7 +209,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 3 | Écran barber (page web mobile) : planning du jour, horaires, bloquer un créneau, boutons de retard. | **fait** (13/12/2026) |
 | 4A | File de tâches persistée en base + modèles WhatsApp soumis à Meta + suivi du coût par RDV (messages payants et gratuits, coût par RDV, par numéro et par mois). | **codée** (15/12/2026) — à finir : validation des modèles par Meta (soumis le 15/12/2026), push |
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
-| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — à finir : push, test sur un vrai téléphone |
+| 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | à faire |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
@@ -249,7 +249,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Migration `0007_rappels_et_liste_attente` (table `waitlist_offers` avec RLS, colonnes `salons.reminder_time` et `salons.morning_message_time`) : **appliquée sur Supabase le 16/12/2026** (table, RLS et colonnes vérifiées).
 - Limites connues : avec « peu importe le barber », le RDV est chez un autre barber que celui du numéro du client (pas visible dans « Modifier / Annuler » de ce numéro) ; le créneau offert est l'heure exacte du RDV libéré ; les heures du salon sont lues à la planification.
 
-### Étape 4C : ce qui est fait (16/12/2026, code et tests, pas encore en ligne)
+### Étape 4C : ce qui est fait (16/12/2026, en ligne)
 - **Cascade** (`src/agenda/delays.ts`) : à chaque clic on enregistre le RDV « en cours ou prochain » d'après les heures **décalées** (l'ancre). Bug corrigé : elle regardait les heures prévues, le retard retombait à 0 alors qu'un client attendait encore (test de non-régression : 14h et 14h30, +60 puis +10 à 15h10).
 - **Alertes aux clients** (`src/delays/alerts.ts`) : parties par la file de tâches après `DELAY_GROUPING_SECONDS=120` (+10 puis +10 = un message), seulement au-delà de 10 min **par rapport à la dernière heure donnée**. « Tu peux venir à … si t'es dispo » : une fois, en message libre seulement, jamais en modèle payant. Si l'envoi rate, « Ouvrir WhatsApp » revient sur l'écran.
 - **Page publique** `/r/<code>` (`src/web/public.ts`) : lien secret par RDV, ajouté à « C'est calé », relue toutes les 30 s, aucune donnée personnelle.
@@ -261,7 +261,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **À vérifier sur un vrai téléphone** : les boutons des modèles « T'es à l'heure ? », « retard client » et « imprévu » (format du payload « quick_reply », voir 4A).
 - Limite connue : un RDV pris chez un collègue après un imprévu ne se modifie pas depuis le numéro du 1er barber (même limite que « peu importe le barber » en 4B).
 
-**Prochaine étape : finir 4C (push, test sur un vrai téléphone), puis 5.**
+**Prochaine étape : finir 4C (test sur un vrai téléphone), puis 5.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
