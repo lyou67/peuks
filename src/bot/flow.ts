@@ -31,6 +31,7 @@ import {
   type WriteResult,
 } from '../agenda/appointments.js';
 import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
+import { publicUrlFor } from '../agenda/public-link.js';
 import { parisDate } from '../agenda/time.js';
 import type { Db } from '../db/client.js';
 import { appointments, barbers, clients, conversations, outboundMessages, services } from '../db/schema.js';
@@ -67,6 +68,8 @@ export interface FlowContext {
   sendKeyPrefix?: string;
   /** Règles métier (annulation tardive, durée des offres…). */
   policy?: Policy;
+  /** Adresse publique du serveur : lien « Voir si … a du retard » dans « C'est calé ». */
+  publicBaseUrl?: string | undefined;
   /** Report vers un collègue activé pour ce barber : « peu importe le barber » est proposé à la liste d'attente. */
   referralEnabled?: boolean;
   barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur'; ownProfile?: S.RenterOwnProfile };
@@ -549,6 +552,7 @@ class BookingFlow {
         salonName: this.ctx.salon.name,
         address: this.ctx.salon.address,
         reviewUrl,
+        delayUrl: await publicUrlFor(this.ctx.db, this.ctx.publicBaseUrl, result.appointmentId),
       }),
       { always: true, appointmentId: result.appointmentId },
     );
@@ -790,6 +794,7 @@ class BookingFlow {
             salonName: this.ctx.salon.name,
             address: this.ctx.salon.address,
             reviewUrl,
+            delayUrl: await publicUrlFor(this.ctx.db, this.ctx.publicBaseUrl, r.appointmentId),
           }),
           { always: true, appointmentId: r.appointmentId },
         );

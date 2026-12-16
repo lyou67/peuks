@@ -154,6 +154,32 @@ export const fr = {
   lignePrestation: (prestation: string, cents: number) => `✂️ ${prestation} · ${prix(cents)}`,
   ligneAdresse: (salon: string, adresse: string | null) => `📍 ${adresse ? `${salon}, ${adresse}` : salon}`,
   pourModifier: 'Pour modifier ou annuler, écris-moi ici.',
+  /** Ligne de « C'est calé » : lien vers la page publique du RDV (pas de message en plus). */
+  ligneSuiviRetard: (barber: string, lien: string) => `⏱️ Voir si ${barber} a du retard → ${lien}`,
+
+  // Retard du barber. Fenêtre fermée, c'est le modèle `alerteRetard` qui part (mêmes infos).
+  alerteRetard: (barber: string, prevue: Date, nouvelle: Date, lien: string | null) =>
+    `Info retard : ${barber} a du retard aujourd'hui. Pour ton RDV de ${heure(prevue)}, viens plutôt vers ${heure(nouvelle)}. Désolé pour l'attente !${
+      lien ? `\nSuivre en direct → ${lien}` : ''
+    }`,
+  /** Jamais d'obligation de venir plus tôt (CLAUDE.md §4.5). */
+  peutVenirPlusTot: (possible: Date) =>
+    `Ça avance mieux que prévu : tu peux venir à ${heure(possible)} si t'es dispo. Sinon pas de souci, garde l'heure qu'on t'a donnée.`,
+
+  /** Page publique d'un RDV (/r/<code>). Aucune donnée personnelle. */
+  pageRetard: {
+    aLHeure: (barber: string) => `${barber} est à l'heure`,
+    retard: (barber: string, minutes: number) => `${barber} a ~${minutes} min de retard`,
+    decale: 'Ton passage est décalé',
+    passageA: (instant: Date) => `Passage prévu à ${heure(instant)}`,
+    passageVers: (instant: Date) => `Passage prévu vers ${heure(instant)}`,
+    plusTard: (barber: string, instant: Date) => `Ton RDV avec ${barber} est ${quand(instant)}`,
+    reviens: 'Reviens ici le jour J pour voir s’il a du retard.',
+    annule: "Ce RDV n'est plus prévu.",
+    passe: 'Ce RDV est passé.',
+    invalide: 'Ce lien ne marche pas.',
+    majAuto: 'La page se met à jour toute seule.',
+  },
   /**
    * Dernière ligne de « C'est calé », au plus une fois tous les 60 jours par client, seulement pour
    * un habitué (3 RDV honorés) et si le salon a donné son lien d'avis. Exception voulue à la règle

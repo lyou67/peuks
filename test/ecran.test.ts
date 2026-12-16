@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp, type App } from '../src/app.js';
 import { parisDateTime } from '../src/agenda/time.js';
 import type { Db } from '../src/db/client.js';
-import { appointments, barbers, clients, salons, services, workingHours } from '../src/db/schema.js';
+import { appointments, barbers, clients, jobs, salons, services, workingHours } from '../src/db/schema.js';
 import { createAccessLink } from '../src/web/access.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { createTestDb, fakeGraphApi, seedBarber } from './helpers.js';
@@ -150,11 +150,17 @@ describe('mode loueur : le gérant ne voit que l’occupation', () => {
 });
 
 describe('planning du jour', () => {
-  it('retard : les clients décalés de plus de 10 min apparaissent avec un lien WhatsApp pré-rempli', async () => {
+  it('retard : Peuks annonce qu’il va prévenir ; si l’envoi n’a pas marché, lien WhatsApp pré-rempli', async () => {
     await addAppt(karim.id, 14, 0, 'Ali', '33600000001');
     await addAppt(karim.id, 14, 30, 'Sami', '33600000002');
     const cookie = await asBarber(karim.id);
     await post(`/ecran/barber/${karim.id}/retard`, { kind: 'plus_20' }, cookie);
+    // Pendant le délai de regroupement : pas de lien, sinon le client recevrait deux messages.
+    const pending = (await get(`/ecran/barber/${karim.id}`, cookie)).body;
+    expect(pending).toContain('Peuks prévient tes clients');
+    expect(pending).not.toContain('https://wa.me/33600000002');
+    // Une tentative a raté : la main revient au barber.
+    await db.update(jobs).set({ attempts: 1 }).where(eq(jobs.type, 'alerte_retard'));
     const page = (await get(`/ecran/barber/${karim.id}`, cookie)).body;
     expect(page).toContain('20 min');
     expect(page).toContain('https://wa.me/33600000002?text=');

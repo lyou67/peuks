@@ -33,6 +33,12 @@ export interface Config {
   waitlistOfferMinutes: number;
   /** Nombre de personnes qui reçoivent l'offre en même temps (par vague). */
   waitlistWaveSize: number;
+  /** Retards du barber : attente avant d'envoyer les alertes, pour regrouper les clics rapprochés (secondes). */
+  delayGroupingSeconds: number;
+  /** « T'es à l'heure ? » : au plus une fois toutes les N minutes. */
+  delayCheckinIntervalMinutes: number;
+  /** Retard d'un client : sans décision du barber après N minutes, la place est gardée. */
+  clientLateTimeoutMinutes: number;
   /** Attente du worker entre deux tours quand il n'y a rien à faire (ms). */
   workerPollMs: number;
   /** Tarifs Meta par catégorie, en MILLIONIÈMES d'euro (0,0283 € → 28300). Absent = non renseigné. */
@@ -117,6 +123,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     lateCancelHours: readInt(env, 'LATE_CANCEL_HOURS', 3, 0),
     waitlistOfferMinutes: readInt(env, 'WAITLIST_OFFER_MINUTES', 30, 1),
     waitlistWaveSize: readInt(env, 'WAITLIST_WAVE_SIZE', 3, 1),
+    delayGroupingSeconds: readInt(env, 'DELAY_GROUPING_SECONDS', 120, 0),
+    delayCheckinIntervalMinutes: readInt(env, 'DELAY_CHECKIN_INTERVAL_MINUTES', 120, 1),
+    clientLateTimeoutMinutes: readInt(env, 'CLIENT_LATE_TIMEOUT_MINUTES', 5, 1),
     workerPollMs: readInt(env, 'WORKER_POLL_MS', 1000, 100),
     metaPrices: readMetaPrices(env),
   };

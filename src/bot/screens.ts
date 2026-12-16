@@ -431,6 +431,10 @@ export function confirmationScreen(opts: {
   address: string | null;
   /** Lien d'avis Google : ajoute le PS en dernière ligne (décidé par le parcours). */
   reviewUrl?: string | null;
+  /** Page publique du RDV : ajoute « Voir si <barber> a du retard ». */
+  delayUrl?: string | null;
+  /** Remplace « Pour modifier ou annuler, écris-moi ici. » (RDV pris chez un collègue). */
+  manageLine?: string | null;
 }): Screen {
   const o = opts;
   const ps = o.reviewUrl ? ['', fr.psAvis(o.reviewUrl)] : [];
@@ -443,8 +447,9 @@ export function confirmationScreen(opts: {
         fr.ligneQuand(o.start),
         fr.lignePrestation(o.serviceName, o.priceCents),
         fr.ligneAdresse(o.salonName, o.address),
+        ...(o.delayUrl ? [fr.ligneSuiviRetard(o.barberName, o.delayUrl)] : []),
         '',
-        fr.pourModifier,
+        o.manageLine ?? fr.pourModifier,
         ...ps,
       ].join('\n'),
     },

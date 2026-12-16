@@ -70,6 +70,8 @@ export interface PlanningView {
   appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean; canLapin: boolean }[];
   /** Liste d'attente visible pour les plages de ce barber ce jour-là. */
   waitlist: WaitlistLine[];
+  /** Les alertes de retard vont partir toutes seules (délai de regroupement en cours). */
+  autoAlerts: boolean;
   delayNotices: { appt: PlanningAppt; shift: Shift }[];
   earlier: { appt: PlanningAppt; at: Date }[];
   imprevu: PlanningAppt[];
@@ -199,9 +201,15 @@ export function planningPage(v: PlanningView): string {
     : null;
 
   const noticeCard =
-    v.delayNotices.length + v.earlier.length > 0
+    v.autoAlerts
+      ? v.delayNotices.length > 0
+        ? html`<div class="card"><h2>Peuks prévient tes clients</h2>
+          <p class="muted">Le message part dans 2 minutes environ. Tu peux encore changer le retard d'ici là.</p>
+          ${v.delayNotices.map(({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p></div>`)}</div>`
+        : null
+      : v.delayNotices.length + v.earlier.length > 0
       ? html`<div class="card warn"><h2>À prévenir (retard de plus de 10 min)</h2>
-        <p class="muted">Pour l'instant, c'est toi qui préviens : ouvre WhatsApp (le message est prêt), envoie, puis coche « Prévenu ».</p>
+        <p class="muted">Peuks n'a pas prévenu ces clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « Prévenu ».</p>
         ${v.delayNotices.map(
           ({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p>
             <div class="row">${waLink(appt.clientWaId, fr.barberEcrit.retard(appt.clientFirstName, appt.startsAt, shift.newStartsAt))}

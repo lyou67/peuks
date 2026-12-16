@@ -29,6 +29,8 @@ export interface HandlerDeps {
   maxBotMessagesPerBooking?: number;
   /** Règles métier : annulation tardive, durée des offres de la liste d'attente… */
   policy?: Policy;
+  /** Adresse publique du serveur (PUBLIC_BASE_URL), pour les liens envoyés aux clients. */
+  publicBaseUrl?: string | undefined;
 }
 
 /** Clé d'idempotence : un message = son wamid ; un statut = wamid + statut. */
@@ -226,6 +228,7 @@ async function handleMessage(
       now: deps.now?.() ?? new Date(),
       maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
       ...(deps.policy ? { policy: deps.policy } : {}),
+      publicBaseUrl: deps.publicBaseUrl,
       referralEnabled: (number.barberStatus === 'loueur' ? number.barberReferral : number.salonReferral) ?? false,
       number: { id: number.id, phoneNumberId: number.phoneNumberId },
       sendKeyPrefix: `reply:${event.wamid}`,

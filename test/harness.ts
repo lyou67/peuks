@@ -22,7 +22,7 @@ export const LUNDI_9H = '2026-12-14T08:00:00Z';
 
 export type Payload = Record<string, unknown>;
 
-export async function createHarness(opts: { policy?: Partial<Policy>; start?: string } = {}) {
+export async function createHarness(opts: { policy?: Partial<Policy>; start?: string; publicBaseUrl?: string; sessionSecret?: string } = {}) {
   const { db } = await createTestDb();
   const karim = await seedBarber(db, { firstName: 'Karim' });
   await installDemoAgenda(db, { barberId: karim.barber.id, salonId: karim.salon.id, today: '2026-12-14', address: '12 rue Oberkampf, 75011 Paris' });
@@ -37,6 +37,8 @@ export async function createHarness(opts: { policy?: Partial<Policy>; start?: st
     logLevel: 'silent',
     now: clock,
     ...(opts.policy ? { policy: opts.policy } : {}),
+    ...(opts.publicBaseUrl ? { publicBaseUrl: opts.publicBaseUrl } : {}),
+    ...(opts.sessionSecret ? { sessionSecret: opts.sessionSecret } : {}),
   });
   let seq = 0;
 

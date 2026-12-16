@@ -16,6 +16,8 @@ import { blockRange, declareImprevu, imprevuAffected, LAPIN_WINDOW_MS, loadPlann
 import { listWaitlistForBarber } from '../waitlist/entries.js';
 import { enqueueFreedRange } from '../waitlist/offers.js';
 import { DELAY_KINDS, loadDayDelay, markDelayNotified, pressDelay, type DelayKind } from '../agenda/delays.js';
+import { alertsPending } from '../delays/alerts.js';
+import type { Policy } from '../reminders/rules.js';
 import {
   checkBookingSettings,
   checkRenterProfile,
@@ -67,6 +69,7 @@ export interface WebDeps {
   publicBaseUrl: string | undefined;
   secureCookies: boolean;
   now: () => Date;
+  policy: Policy;
 }
 
 type Form = Record<string, string | undefined>;
@@ -199,7 +202,9 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const week: ({ day: string } & Awaited<ReturnType<typeof loadPlanning>>)[] = [];
     for (const d of weekDays) week.push({ day: d, ...(await loadPlanning(db, b.id, d)) });
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
-    const showShifts = isToday && delay.declaredMinutes > 0;
+    // La cascade a bougé aujourd'hui : clic de retard, ou décision sur le retard d'un client.
+    const showShifts = isToday && delay.revision + delay.declaredMinutes > 0;
+    const autoAlerts = showShifts && (await alertsPending(db, { barberId: b.id, day, revision: delay.revision }));
     const lastEnd = hours.length ? hours[hours.length - 1]!.endTime.slice(0, 5) : '19:00';
     const nowClock = timeInput(new Date(Math.floor(now.getTime() / 300_000) * 300_000));
     return planningPage({
@@ -221,6 +226,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
           canLapin: a.startsAt <= now && (now.getTime() - a.startsAt.getTime() <= LAPIN_WINDOW_MS || a.status === 'lapin'),
         })),
       waitlist,
+      autoAlerts,
       delayNotices: showShifts
         ? appts.flatMap((a) => {
             const s = shiftOf.get(a.id);
@@ -264,7 +270,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!t) return reply;
     const kind = (req.body as Form).kind;
     if (!DELAY_KINDS.includes(kind as DelayKind)) return sendError(reply, 400, 'Erreur', 'Bouton inconnu.');
-    await pressDelay(db, { barberId: t.b.id, kind: kind as DelayKind, now: deps.now() });
+    await pressDelay(db, { barberId: t.b.id, kind: kind as DelayKind, now: deps.now(), groupingSeconds: deps.policy.delayGroupingSeconds });
     return backToDay(reply, t.b.id, undefined, 'retard');
   });
 

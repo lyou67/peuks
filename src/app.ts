@@ -7,6 +7,8 @@ import { timingSafeEqual } from 'node:crypto';
 import type { HandlerDeps } from './bot/handle-event.js';
 import { systemClock } from './clock.js';
 import type { Db } from './db/client.js';
+import { DELAY_ALERT_JOB, delayAlertHandler } from './delays/alerts.js';
+import { publicRoutes } from './web/public.js';
 import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
 import { createWorker, type JobHandler } from './jobs/worker.js';
 import { reminderHandlers } from './reminders/jobs.js';
@@ -76,6 +78,7 @@ export function buildApp(deps: AppDeps) {
     sender: deps.sender,
     log: app.log,
     policy,
+    publicBaseUrl: deps.publicBaseUrl,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.maxBotMessagesPerBooking ? { maxBotMessagesPerBooking: deps.maxBotMessagesPerBooking } : {}),
   };
@@ -90,6 +93,7 @@ export function buildApp(deps: AppDeps) {
       [FREED_SLOT_JOB]: freedSlotHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       [OFFER_EXPIRE_JOB]: offerExpireHandler({ db: deps.db, clock }),
       [ENTRY_EXPIRE_JOB]: entryExpireHandler(deps.db),
+      [DELAY_ALERT_JOB]: delayAlertHandler({ db: deps.db, sender: deps.sender, clock, log: app.log, publicBaseUrl: deps.publicBaseUrl }),
       ...deps.jobHandlers,
       [WEBHOOK_JOB]: webhookJobHandler(handlerDeps),
     },
@@ -157,7 +161,11 @@ export function buildApp(deps: AppDeps) {
     publicBaseUrl: deps.publicBaseUrl,
     secureCookies: deps.secureCookies ?? false,
     now: deps.now ?? (() => new Date()),
+    policy,
   });
+
+  // Page publique d'un RDV (retard du barber), ouverte par son lien secret.
+  app.register(publicRoutes, { db: deps.db, now: deps.now ?? (() => new Date()) });
 
   return Object.assign(app, {
     worker,
