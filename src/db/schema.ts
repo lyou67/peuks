@@ -141,6 +141,11 @@ export const salons = pgTable('salons', {
   morningMessageTime: time('morning_message_time').notNull().default('08:00'),
   /** Heure (Paris) d'envoi du rappel, la veille du RDV. */
   reminderTime: time('reminder_time').notNull().default('18:00'),
+  /**
+   * Heure (Paris) d'envoi du bilan, le dimanche. Jamais avant 20h : la semaine du bilan se ferme le
+   * dimanche à 20h (src/summary/period.ts).
+   */
+  summaryTime: time('summary_time').notNull().default('20:00'),
   managerFirstName: text('manager_first_name'),
   /** Numéro WhatsApp perso du gérant, au format international sans « + » (ex. 33612345678). */
   managerPhone: text('manager_phone'),
@@ -165,6 +170,7 @@ export const salons = pgTable('salons', {
   reviewPsEnabled: boolean('review_ps_enabled').notNull().default(true),
   createdAt: createdAt(),
 }, (t) => [
+  check('salons_summary_time_ck', sql`${t.summaryTime} between '20:00' and '23:30'`),
   check('salons_address_len_ck', sql`char_length(${t.address}) <= 150`),
   check('salons_access_info_len_ck', sql`char_length(${t.accessInfo}) <= 120`),
   check('salons_payment_methods_len_ck', sql`char_length(${t.paymentMethods}) <= 120`),
@@ -387,6 +393,8 @@ export const appointments = pgTable(
     confirmedAt: tstz('confirmed_at'),
     cancelledAt: tstz('cancelled_at'),
     cancelledBy: cancelledByEnum('cancelled_by'),
+    /** Quand le barber a posé « Lapin » (le bilan compte les lapins signalés dans la semaine). */
+    noShowAt: tstz('no_show_at'),
     /** Retard annoncé par le client (« j'ai 10 min de retard »). */
     clientLateMinutes: integer('client_late_minutes'),
     clientLateReportedAt: tstz('client_late_reported_at'),
@@ -599,6 +607,25 @@ export const barberWindows = pgTable(
     lastInboundAt: tstz('last_inbound_at').notNull(),
   },
   (t) => [unique('barber_windows_number_barber_uq').on(t.whatsappNumberId, t.barberId)],
+);
+
+/**
+ * Fenêtre de 24 h du GÉRANT : date du dernier message reçu de `salons.manager_phone`, par couple
+ * (numéro WhatsApp Peuks, salon). Un gérant qui est aussi barber passe par `barber_windows`.
+ */
+export const managerWindows = pgTable(
+  'manager_windows',
+  {
+    id: id(),
+    whatsappNumberId: uuid('whatsapp_number_id')
+      .notNull()
+      .references(() => whatsappNumbers.id, { onDelete: 'cascade' }),
+    salonId: uuid('salon_id')
+      .notNull()
+      .references(() => salons.id, { onDelete: 'cascade' }),
+    lastInboundAt: tstz('last_inbound_at').notNull(),
+  },
+  (t) => [unique('manager_windows_number_salon_uq').on(t.whatsappNumberId, t.salonId)],
 );
 
 // ---------------------------------------------------------------------------

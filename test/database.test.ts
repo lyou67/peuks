@@ -16,7 +16,7 @@ describe('sécurité et intégrité de la base', () => {
       from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = 'public' and c.relkind = 'r'`);
     const rows = (res as unknown as { rows: { relname: string; relrowsecurity: boolean }[] }).rows;
-    expect(rows.length).toBe(19);
+    expect(rows.length).toBe(20);
     const sansRls = rows.filter((r) => !r.relrowsecurity).map((r) => r.relname);
     expect(sansRls).toEqual([]);
   });
