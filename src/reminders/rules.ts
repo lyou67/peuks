@@ -16,6 +16,12 @@ export interface Policy {
   secondWaveMinNoticeMinutes: number;
   /** Le message de 10h n'a de sens que si le RDV commence au moins N minutes après l'heure limite. */
   morningGapMinutes: number;
+  /** Attente avant d'envoyer les alertes de retard : les clics rapprochés ne font qu'un message (DELAY_GROUPING_SECONDS). */
+  delayGroupingSeconds: number;
+  /** « T'es à l'heure ? » : au plus une fois toutes les N minutes, et pas après un clic de retard de moins de N minutes (DELAY_CHECKIN_INTERVAL_MINUTES). */
+  delayCheckinIntervalMinutes: number;
+  /** Retard d'un client : sans décision du barber après N minutes, la place est gardée (CLIENT_LATE_TIMEOUT_MINUTES). */
+  clientLateTimeoutMinutes: number;
 }
 
 export const DEFAULT_POLICY: Policy = {
@@ -24,6 +30,9 @@ export const DEFAULT_POLICY: Policy = {
   waitlistWaveSize: 3,
   secondWaveMinNoticeMinutes: 120,
   morningGapMinutes: 60,
+  delayGroupingSeconds: 120,
+  delayCheckinIntervalMinutes: 120,
+  clientLateTimeoutMinutes: 5,
 };
 
 const HOUR_MS = 60 * 60_000;

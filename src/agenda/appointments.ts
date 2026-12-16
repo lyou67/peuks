@@ -105,6 +105,13 @@ export async function rescheduleAppointment(
         priceCents: opts.priceCents,
         status: 'confirme',
         confirmedAt: sql`now()`,
+        // Nouvelle heure : tout ce qui concernait le retard de l'ancienne ne vaut plus.
+        notifiedShiftMinutes: 0,
+        clientLateMinutes: null,
+        clientLateReportedAt: null,
+        clientLateDecision: null,
+        clientLateDecidedAt: null,
+        passAfterAppointmentId: null,
         updatedAt: sql`now()`,
       })
       .where(
