@@ -1,5 +1,13 @@
 # Peuks : où on en est
 
+## Site vitrine : codé le 19 décembre 2026, pas encore en ligne
+
+- Dépôt à part `peuks-site` (HTML/CSS/JS sans framework), hébergement prévu sur Cloudflare Pages ; ne touche pas au bot ni à Railway.
+- Une page (hero photo, fonctionnement, fonctions, prix « à partir de 29 € HT / mois », FAQ) + confidentialité, suppression des données, mentions légales (FR + EN, pour la validation Meta).
+- Lighthouse mobile en local : performance 93, accessibilité 100, bonnes pratiques 100, SEO 100.
+- Reste : remplir les placeholders (`npm run placeholders`), acheter peuks.fr (libre au 19/12), créer le dépôt GitHub et le projet Cloudflare Pages.
+- À coder côté bot avant la validation Meta : le mot « SUPPRIMER » (annoncé sur la page de suppression, pas encore géré).
+
 ## Étape 5, bilan du dimanche : en ligne depuis le 16 décembre 2026
 
 - Chaque dimanche à 20h (réglable par salon), sur le WhatsApp perso, pour la semaine de dimanche 20h à dimanche 20h.
