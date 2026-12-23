@@ -146,6 +146,11 @@ export const salons = pgTable('salons', {
    * dimanche à 20h (src/summary/period.ts).
    */
   summaryTime: time('summary_time').notNull().default('20:00'),
+  /**
+   * La fiche de barber du gérant, s'il coupe (même salon, jamais un loueur). Reliée par un script
+   * Peuks, ou créée par « Je coupe aussi ». Qu'il coupe en ce moment = cette fiche est active.
+   */
+  managerBarberId: uuid('manager_barber_id').references((): AnyPgColumn => barbers.id, { onDelete: 'set null' }),
   managerFirstName: text('manager_first_name'),
   /** Numéro WhatsApp perso du gérant, au format international sans « + » (ex. 33612345678). */
   managerPhone: text('manager_phone'),

@@ -28,7 +28,8 @@ export async function findBarberByPersonalPhone(
   const [row] = await db
     .select({ id: barbers.id, firstName: barbers.firstName })
     .from(barbers)
-    .where(and(eq(barbers.salonId, salonId), eq(barbers.personalPhone, waId)))
+    // Fiche inactive (parti, ou gérant qui ne coupe plus) : ce n'est plus un « numéro barber ».
+    .where(and(eq(barbers.salonId, salonId), eq(barbers.personalPhone, waId), eq(barbers.active, true)))
     .limit(1);
   return row ?? null;
 }

@@ -3,7 +3,7 @@
  * les jours / créneaux de PLUSIEURS barbers réunis (« Avec qui ? » → « Peu importe », report vers
  * un collègue).
  */
-import { and, asc, eq, gt, inArray, lt, or } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { appointments, barbers, salons, services, timeBlocks, whatsappNumbers, workingHours } from '../db/schema.js';
 import type { ReferralSettings } from '../referral/rules.js';
@@ -25,14 +25,14 @@ export interface TeamService {
   priceCents: number;
 }
 
-/** Tous les barbers actifs du salon, par prénom (`keep` : celui du numéro, même désactivé). */
-export async function loadTeam(db: Db, salonId: string, keep?: string | null): Promise<TeamBarber[]> {
+/** Tous les barbers actifs du salon, par prénom. */
+export async function loadTeam(db: Db, salonId: string): Promise<TeamBarber[]> {
   const rows = await db
     .select({ b: barbers, salonReferral: salons.colleagueReferralEnabled, numberId: whatsappNumbers.id, display: whatsappNumbers.displayPhoneNumber })
     .from(barbers)
     .innerJoin(salons, eq(salons.id, barbers.salonId))
     .leftJoin(whatsappNumbers, and(eq(whatsappNumbers.barberId, barbers.id), eq(whatsappNumbers.active, true)))
-    .where(and(eq(barbers.salonId, salonId), keep ? or(eq(barbers.active, true), eq(barbers.id, keep)) : eq(barbers.active, true)))
+    .where(and(eq(barbers.salonId, salonId), eq(barbers.active, true)))
     .orderBy(asc(barbers.firstName), asc(barbers.id), asc(whatsappNumbers.createdAt));
   const team = new Map<string, TeamBarber>();
   for (const { b, salonReferral, numberId, display } of rows) {

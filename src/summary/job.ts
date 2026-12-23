@@ -59,7 +59,7 @@ export async function buildSummaryMessages(
   opts: { salonId: string; period: Period; lateCancelHours: number },
 ): Promise<SummaryMessage[]> {
   const [salon] = await db
-    .select({ id: salons.id, managerPhone: salons.managerPhone })
+    .select({ id: salons.id, managerPhone: salons.managerPhone, managerBarberId: salons.managerBarberId })
     .from(salons)
     .where(eq(salons.id, opts.salonId));
   if (!salon) return [];
@@ -76,7 +76,10 @@ export async function buildSummaryMessages(
 
   const team = everyone.filter((b) => b.status !== 'loueur');
   const manager = salon.managerPhone;
-  const managerBarber = manager ? (everyone.find((b) => b.phone === manager) ?? null) : null;
+  // Sa fiche reliée s'il coupe ; salon pas encore relié : la fiche active qui a son numéro.
+  const managerBarber = manager
+    ? (everyone.find((b) => b.active && (salon.managerBarberId ? b.id === salon.managerBarberId : b.phone === manager)) ?? null)
+    : null;
   const teamTotal = manager && team.length > 0 ? await figuresOf(team.map((b) => b.id)) : null;
 
   // Le gérant reçoit le total de l'équipe. Seul cas sans total : il est lui-même toute l'équipe.

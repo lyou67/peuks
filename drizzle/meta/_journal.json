@@ -78,6 +78,13 @@
       "when": 1798045358763,
       "tag": "0010_report_collegue",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798048776828,
+      "tag": "0011_gerant_barber",
+      "breakpoints": true
     }
   ]
 }

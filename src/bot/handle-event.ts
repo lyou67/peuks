@@ -49,6 +49,8 @@ async function findNumber(db: Db, phoneNumberId: string) {
       id: whatsappNumbers.id,
       phoneNumberId: whatsappNumbers.phoneNumberId,
       barberId: whatsappNumbers.barberId,
+      barberActive: barbers.active,
+      barberStatus: barbers.status,
       salonId: salons.id,
       salon: {
         name: salons.name,
@@ -183,6 +185,15 @@ async function handleMessage(
     return;
   }
 
+  // Le barber de ce numéro ne coupe plus. Loueur parti : ses clients sont à lui, personne ne les
+  // reprend. Sinon (salarié parti, gérant qui ne coupe plus) : c'est un numéro du salon, « Avec qui ? ».
+  const off = number.barberId !== null && number.barberActive === false;
+  if (off && number.barberStatus === 'loueur') {
+    log.info('Numéro d\'un loueur qui n\'est plus là : pas de réponse');
+    return;
+  }
+  const numberBarberId = off ? null : number.barberId;
+
   // Client : créé au premier message, rattaché au numéro WhatsApp du barber.
   const [client] = await db
     .insert(clients)
@@ -219,8 +230,8 @@ async function handleMessage(
     log.warn('Numéro sans salon : pas de réponse');
     return;
   }
-  const team = await loadTeam(db, number.salonId, number.barberId);
-  if (!number.barberId && !team.some((b) => b.status !== 'loueur')) {
+  const team = await loadTeam(db, number.salonId);
+  if (!numberBarberId && !team.some((b) => b.status !== 'loueur')) {
     log.warn('Numéro de salon sans aucun barber : pas de réponse');
     return;
   }
@@ -234,7 +245,7 @@ async function handleMessage(
       maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
       ...(deps.policy ? { policy: deps.policy } : {}),
       publicBaseUrl: deps.publicBaseUrl,
-      number: { id: number.id, phoneNumberId: number.phoneNumberId, barberId: number.barberId },
+      number: { id: number.id, phoneNumberId: number.phoneNumberId, barberId: numberBarberId },
       team,
       sendKeyPrefix: `reply:${event.wamid}`,
       salon: { id: number.salonId, ...number.salon },

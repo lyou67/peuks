@@ -6,6 +6,7 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { barbers, managerWindows, salons, services, workingHours } from '../db/schema.js';
+import { forgetBarberWindows } from './staff.js';
 
 export type Check<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -137,7 +138,17 @@ export function checkDelayCheckSettings(f: Record<string, string | undefined>): 
 }
 
 export async function updateDelayCheckSettings(db: Db, barberId: string, v: DelayCheckInput) {
-  await db.update(barbers).set(v).where(eq(barbers.id, barberId));
+  await db.transaction(async (tx) => {
+    const [before] = await tx.select({ phone: barbers.personalPhone }).from(barbers).where(eq(barbers.id, barberId));
+    await tx.update(barbers).set(v).where(eq(barbers.id, barberId));
+    if (!before || before.phone === v.personalPhone) return;
+    await forgetBarberWindows(tx, barberId);
+    // Gérant qui coupe : un seul numéro perso, celui du bilan suit.
+    const [managed] = await tx.select({ id: salons.id }).from(salons).where(eq(salons.managerBarberId, barberId));
+    if (!managed) return;
+    await tx.update(salons).set({ managerPhone: v.personalPhone }).where(eq(salons.id, managed.id));
+    await tx.delete(managerWindows).where(eq(managerWindows.salonId, managed.id));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -292,10 +303,18 @@ export function checkSummarySettings(f: Record<string, string | undefined>): Che
 
 export async function updateSummarySettings(db: Db, salonId: string, v: SummarySettings): Promise<void> {
   await db.transaction(async (tx) => {
-    const [before] = await tx.select({ phone: salons.managerPhone }).from(salons).where(eq(salons.id, salonId));
+    const [before] = await tx
+      .select({ phone: salons.managerPhone, barberId: salons.managerBarberId })
+      .from(salons)
+      .where(eq(salons.id, salonId));
     await tx.update(salons).set(v).where(eq(salons.id, salonId));
     // Autre numéro : la fenêtre de 24 h de l'ancien ne vaut rien pour le nouveau.
-    if (before && before.phone !== v.managerPhone) await tx.delete(managerWindows).where(eq(managerWindows.salonId, salonId));
+    if (!before || before.phone === v.managerPhone) return;
+    await tx.delete(managerWindows).where(eq(managerWindows.salonId, salonId));
+    // Gérant qui coupe : un seul numéro perso, celui de sa fiche de barber suit.
+    if (!before.barberId) return;
+    await tx.update(barbers).set({ personalPhone: v.managerPhone }).where(eq(barbers.id, before.barberId));
+    await forgetBarberWindows(tx, before.barberId);
   });
 }
 
