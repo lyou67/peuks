@@ -9,7 +9,7 @@
 - Le bot rend le bonjour : « Wesh », « Salam », « Bonsoir »… sinon « Salut ».
 - Le RDV porte « reporté depuis Karim » et compte dans son bilan.
 
-**Ce qui reste** : appliquer la migration 0010 sur Supabase, PUIS pousser (dans cet ordre), tester sur un vrai téléphone.
+**Ce qui reste** : pousser le code (la migration 0010 est sur Supabase depuis le 23/12/2026), tester sur un vrai téléphone.
 
 ## Site vitrine : codé le 19 décembre 2026, pas encore en ligne
 

@@ -226,7 +226,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
-| 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — à finir : migration `0010` sur Supabase, push, test sur un vrai téléphone |
+| 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — à finir : push, test sur un vrai téléphone |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -293,7 +293,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - « Modifier / Annuler » montre tous les RDV pris sur ce numéro, y compris chez un collègue.
 - Suivi : « reporté depuis Luffy » sur le planning du collègue, compté dans le bilan de Luffy.
 - `npm run simulate -- collegue [numero] | complet | lien | collegue retirer` (voir README).
-- Migration `0010_report_collegue` (table `referral_codes` avec RLS ; colonnes sur `appointments`, `barbers`, `clients`, `conversations`) : **pas encore appliquée sur Supabase**. **L'appliquer AVANT de pousser le code** : le nouveau code lit ces colonnes.
+- Migration `0010_report_collegue` (table `referral_codes` avec RLS ; colonnes sur `appointments`, `barbers`, `clients`, `conversations`) : **appliquée sur Supabase le 23/12/2026** (table, RLS, colonnes et 7 clés étrangères vérifiées).
 - Limites connues : un RDV pris par le lien `wa.me` se modifie depuis le numéro du collègue, pas depuis le premier ; les anciens RDV ne sont pas comptés comme reportés.
 
 **Prochaine étape : mettre 5bis en ligne et la tester sur un vrai téléphone. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
