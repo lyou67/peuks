@@ -70,7 +70,9 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - Le client peut modifier ou annuler tout seul.
 - Si le barber est complet : proposer un collègue du salon (si le report est activé) avec un lien `wa.me` vers le WhatsApp du collègue et le créneau pré-rempli, ou l'inscription en liste d'attente :
   « Karim est complet samedi aprèm. Yanis a 15h30 au salon → [Prendre avec Yanis] [Préviens-moi si Karim se libère] ».
-- **État au 16/12/2026 : ce report « complet → collègue » n'est pas encore codé** (seule la liste d'attente l'est). **C'est la prochaine étape, à faire avant le pilote.**
+- **Report vers un collègue : fait** (23/12/2026, voir « Étape 5bis »). Coupé par défaut ; en mode loueur il faut « envoyer » chez A ET « recevoir » chez B.
+- **Numéro du salon : « Avec qui ? »** (habitué : « Avec Luffy comme d'habitude ? » ; nouveau : la liste des barbers + « Peu importe »).
+- **Salutation miroir** : le 1er message (et celui d'un retour après 24 h) reprend le bonjour du client (« Salam », « Wesh »… sinon « Salut »). Jamais un autre mot de son message, jamais dans un modèle.
 - **Salon hybride** : le bot ne gère que les plages sur RDV. Pour les autres : « Sans RDV de 10h à 19h, passe direct. »
 - **Ordre de construction** : d'abord un parcours **100 % boutons** (Réserver / Modifier / Annuler → prestation → jour → créneau → récap → Oui). L'IA vient après, par-dessus. **Si l'IA ne comprend pas, on retombe sur les boutons. Le bot ne bloque jamais.**
 
@@ -141,7 +143,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
   - RDV pris par Peuks : RDV créés (bot, liste d'attente, chez un collègue) ;
   - annulations à l'avance : annulés par le client, au moins `LATE_CANCEL_HOURS` h avant le RDV ;
   - places re-remplies : RDV pris par « Je la prends » et pas réannulés, nombre et somme des prix, ex. « 3 (60 €) » ;
-  - envoyés chez un collègue : clients du numéro de ce barber ayant pris RDV chez un autre (imprévu, liste « peu importe le barber ») ;
+  - envoyés chez un collègue : clients avec un RDV « reporté depuis » ce barber, pris chez un autre (barber complet, imprévu, liste « peu importe le barber ») ;
   - prévenus d'un retard : RDV distincts avec une alerte de retard partie (« tu peux venir plus tôt » ne compte pas) ;
   - lapins signalés : « Lapin » posé dans la période (date du clic).
 - Jamais de chiffre estimé du type « lapins évités ». Jamais de coût Meta dans le bilan (`npm run couts` seulement).
@@ -224,7 +226,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4B | Rappels J-1 + liste d'attente à 3. | **codée** (15/12/2026, 306 tests) — migration `0007` appliquée sur Supabase le 16/12/2026 — à finir : push, 1er envoi réel de modèle |
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
-| 5bis | **Report vers un collègue** quand le barber est complet (§4.1). À faire avant le pilote. | **prochaine étape** |
+| 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — à finir : migration `0010` sur Supabase, push, test sur un vrai téléphone |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -283,7 +285,18 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Migration `0009_bilan_du_dimanche` (table `manager_windows` avec RLS, colonnes `salons.summary_time` et `appointments.no_show_at`) : **appliquée sur Supabase le 16/12/2026** (table, RLS, colonnes et contrainte vérifiées).
 - Limites connues : dans un salon sans numéro de salon ni numéro de salarié, le message au gérant part du numéro d'un loueur (compté dans le quota de ce numéro). Les lapins posés avant la migration sont comptés à l'heure du RDV.
 
-**Prochaine étape : 5bis, report vers un collègue (§4.1), avant le pilote. Restent aussi : finir 4C (test sur un vrai téléphone) et vérifier le 1er bilan réel (dimanche 20/12/2026).**
+### Étape 5bis : ce qui est fait (23/12/2026, code et tests, pas encore en ligne)
+- **Report** (`src/referral/`, `src/agenda/team.ts`) : dans la liste des jours, « Luffy complet · Yanis dispo » ; créneaux de 2 collègues au plus (premier créneau libre d'abord) à leur prix, avec « 🔔 Préviens-moi » (ce barber seul) et « Autre jour ». Même prestation = même nom. Pas de collègue en imprévu ou congé ce jour-là. Réglages et disponibilité revérifiés au « Oui ».
+- **Autre numéro** : bouton « Écrire à Yanis » (lien `wa.me`, code `RDV-XXXX`, 30 min, une seule fois). Rien n'est créé chez le collègue avant que le client lui écrive. Un loueur sans numéro n'est pas proposé.
+- **Réglages** : gérant → écran Salon, onglet « Équipe » ; loueur → deux cases « envoyer » / « recevoir » (lui seul, testé).
+- **« Avec qui ? »** (numéro de salon) : salariés et apprentis seulement (un loueur a son numéro) ; le « dernier barber » est celui de son dernier RDV non annulé ; « absent aujourd'hui » si congé ou imprévu toute la journée.
+- « Modifier / Annuler » montre tous les RDV pris sur ce numéro, y compris chez un collègue.
+- Suivi : « reporté depuis Luffy » sur le planning du collègue, compté dans le bilan de Luffy.
+- `npm run simulate -- collegue [numero] | complet | lien | collegue retirer` (voir README).
+- Migration `0010_report_collegue` (table `referral_codes` avec RLS ; colonnes sur `appointments`, `barbers`, `clients`, `conversations`) : **pas encore appliquée sur Supabase**. **L'appliquer AVANT de pousser le code** : le nouveau code lit ces colonnes.
+- Limites connues : un RDV pris par le lien `wa.me` se modifie depuis le numéro du collègue, pas depuis le premier ; les anciens RDV ne sont pas comptés comme reportés.
+
+**Prochaine étape : mettre 5bis en ligne et la tester sur un vrai téléphone. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
@@ -316,7 +329,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Fait à l'étape 3** : réglages des créneaux, fiche du salon et fiche du loueur modifiables sur l'écran (noms de prestation limités à 24 caractères).
 - **Bloquer un créneau** (fait à l'étape 3) : refusé s'il y a un RDV, avec renvoi vers « Imprévu ». Petite fenêtre de course restante : un client qui valide son « Oui » pendant le clic « Bloquer » (les blocages ne sont pas dans la contrainte d'exclusion).
 - **Fait à l'étape 4B — RDV honorés automatiquement** : 24 h après l'heure du RDV, sauf lapin (tâche `marquer_honore`).
-- **Numéro unique du salon (« Avec qui ? »)** : pas encore construit. Sur un numéro rattaché à un salon, le bot ne répond pas (loggué).
+- **Fait à l'étape 5bis — numéro unique du salon (« Avec qui ? »)**.
 - **Étape 7 — texte libre hors parcours** : aujourd'hui tout texte reçu quand rien n'est en cours renvoie le 1er message (même « merci »). Le filtre anti-perso de l'étape 7 devra trier.
 - **Étape 7 — questions écrites** (« c'est où ? », « vous prenez la CB ? », « vous coupez les enfants ? ») : l'IA y répondra **à partir de la fiche du salon uniquement**, en **un seul message**, court, sans bavardage. Si la réponse n'est pas dans la fiche, elle n'invente rien : dans le doute, le bot ne répond pas et laisse le barber répondre (§4.8). Pour un barber loueur : adresse et accès du salon, plus sa propre fiche.
 - **Étapes 3 et 4 — notifications au barber** (« Sami a 10 min de retard », etc.). Un message WhatsApp envoyé par le bot au numéro perso du barber est facturé par Meta, et hors fenêtre de 24 h il exige un modèle approuvé. **Tranché à l'étape 3** : écran web d'abord, WhatsApp en secours. Notifications du navigateur : **reporté** (16/12/2026).

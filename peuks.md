@@ -1,5 +1,16 @@
 # Peuks : où on en est
 
+## Étape 5bis, report vers un collègue : codée le 23 décembre 2026, pas encore en ligne
+
+- Barber complet : la liste des jours montre « Karim complet · Yanis dispo », avec les heures et le prix de Yanis (2 collègues au plus).
+- Numéro différent : lien WhatsApp avec un code valable 30 min ; Yanis ne voit rien tant que le client ne lui écrit pas.
+- Coupé par défaut : le gérant l'active pour ses salariés ; un loueur choisit « envoyer » et « recevoir ».
+- Numéro unique du salon : « Avec Karim comme d'habitude ? », ou la liste des barbers + « Peu importe ».
+- Le bot rend le bonjour : « Wesh », « Salam », « Bonsoir »… sinon « Salut ».
+- Le RDV porte « reporté depuis Karim » et compte dans son bilan.
+
+**Ce qui reste** : appliquer la migration 0010 sur Supabase, PUIS pousser (dans cet ordre), tester sur un vrai téléphone.
+
 ## Site vitrine : codé le 19 décembre 2026, pas encore en ligne
 
 - Dépôt à part `peuks-site` (HTML/CSS/JS sans framework), hébergement prévu sur Cloudflare Pages ; ne touche pas au bot ni à Railway.
