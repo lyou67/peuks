@@ -332,3 +332,14 @@ describe('report vers un collègue', () => {
     expect((await post('/ecran/salon/report', { report: 'on' }, salarie)).statusCode).toBe(403);
   });
 });
+
+describe('prestations', () => {
+  it('couper la dernière prestation active : refusé avec un message clair', async () => {
+    const [s] = await db.insert(services).values({ barberId: yanis, name: 'Coupe', durationMinutes: 30, priceCents: 2000 }).returning();
+    const res = await post(`/ecran/barber/${yanis}/prestations`, { id: s!.id, nom: 'Coupe', duree: '30', prix: '20' }, await asBarber(yanis));
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toContain('Garde au moins une prestation active');
+    const [after] = await db.select().from(services).where(eq(services.id, s!.id));
+    expect(after!.active).toBe(true);
+  });
+});

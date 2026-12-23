@@ -192,25 +192,35 @@ export async function listServices(db: Db, barberId: string) {
     .orderBy(asc(services.sortOrder), asc(services.createdAt));
 }
 
-/** Ajoute (sans `serviceId`) ou modifie une prestation de ce barber. */
+export type SaveServiceResult = 'ok' | 'introuvable' | 'derniere';
+
+/**
+ * Ajoute (sans `serviceId`) ou modifie une prestation de ce barber. Couper sa dernière prestation
+ * active est refusé (« derniere ») : ses clients recevraient « Les RDV en ligne ne sont pas encore
+ * ouverts ici ».
+ */
 export async function saveService(
   db: Db,
   barberId: string,
   input: ServiceInput & { serviceId?: string | null; active: boolean },
-): Promise<boolean> {
+): Promise<SaveServiceResult> {
   const values = { name: input.name, durationMinutes: input.durationMinutes, priceCents: input.priceCents, active: input.active };
   if (input.serviceId) {
+    if (!input.active) {
+      const active = (await listServices(db, barberId)).filter((s) => s.active);
+      if (active.length === 1 && active[0]!.id === input.serviceId) return 'derniere';
+    }
     const rows = await db
       .update(services)
       .set(values)
       .where(and(eq(services.id, input.serviceId), eq(services.barberId, barberId)))
       .returning({ id: services.id });
-    return rows.length > 0;
+    return rows.length > 0 ? 'ok' : 'introuvable';
   }
   const existing = await listServices(db, barberId);
   const sortOrder = existing.reduce((m, s) => Math.max(m, s.sortOrder), 0) + 1;
   await db.insert(services).values({ ...values, barberId, sortOrder });
-  return true;
+  return 'ok';
 }
 
 // ---------------------------------------------------------------------------

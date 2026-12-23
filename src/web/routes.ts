@@ -600,8 +600,12 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const f = req.body as Form;
     const c = checkService(f.nom ?? '', f.duree ?? '', f.prix ?? '');
     if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
-    const ok = await saveService(db, t.b.id, { ...c.value, serviceId: isUuid(f.id) ? f.id : null, active: f.actif === 'on' });
-    if (!ok) return sendError(reply, 404, 'Erreur', 'Prestation introuvable.');
+    const saved = await saveService(db, t.b.id, { ...c.value, serviceId: isUuid(f.id) ? f.id : null, active: f.actif === 'on' });
+    if (saved === 'introuvable') return sendError(reply, 404, 'Erreur', 'Prestation introuvable.');
+    if (saved === 'derniere') {
+      const text = 'Garde au moins une prestation active, sinon les clients ne peuvent plus réserver avec ce barber.';
+      return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text }), 400);
+    }
     return backToSettings(reply, t, 'prestation');
   });
 
