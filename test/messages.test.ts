@@ -39,6 +39,8 @@ const rdv = (iso: string): UpcomingAppointment => ({
   serviceId: PRESTA_LONGUE.id,
   serviceName: PRESTA_LONGUE.name,
   priceCents: 3550,
+  barberId: '22222222-2222-4222-8222-222222222222',
+  barberName: 'Karim',
 });
 const PREFIX = { tag: 'relance', text: fr.relanceBoutons };
 /** Fiche du salon remplie au maximum de ce que la base accepte (migration 0004). */

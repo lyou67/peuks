@@ -67,11 +67,66 @@ export function duree(minutes: number): string {
 export const enPhrase = (nom: string) => (nom ? nom[0]!.toLowerCase() + nom.slice(1) : nom);
 
 // ---------------------------------------------------------------------------
+// Salutation miroir : ce que le client dit en premier → ce que le bot répond. Accents, majuscules
+// et lettres répétées sont ignorés (« wshhh », « Salaaam »). Tout le reste → « Salut ».
+// ---------------------------------------------------------------------------
+
+export const SALUTATION_PAR_DEFAUT = 'Salut';
+
+export const SALUTATIONS: readonly (readonly [variantes: readonly string[], reponse: string])[] = [
+  [['salam', 'slm'], 'Salam'],
+  [['salam aleykoum', 'assalamou aleykoum', 'salam alaykoum'], 'Wa aleykoum salam'],
+  [['wsh', 'wesh'], 'Wesh'],
+  [['shalom'], 'Shalom'],
+  [['bonjour'], 'Bonjour'],
+  [['bonsoir'], 'Bonsoir'],
+  [['yo'], 'Yo'],
+  [['hey'], 'Hey'],
+  [['cc'], 'Cc'],
+  [['coucou'], 'Coucou'],
+];
+
+// ---------------------------------------------------------------------------
 // Textes
 // ---------------------------------------------------------------------------
 
 export const fr = {
-  bonjour: (nom: string) => `Salut ! Ici le WhatsApp de ${nom} ✂️`,
+  bonjour: (nom: string, salutation: string = SALUTATION_PAR_DEFAUT) => `${salutation} ! Ici le WhatsApp de ${nom} ✂️`,
+
+  // Numéro du salon : « Avec qui ? »
+  equipe: {
+    commeDHabitude: (barber: string, absent: boolean) =>
+      `Avec ${barber} comme d'habitude ?${absent ? ` (${barber} est absent aujourd'hui)` : ''}`,
+    autreBarber: 'Autre barber',
+    monRdv: 'Mon RDV',
+    quoiMonRdv: 'Tu veux faire quoi avec ton RDV ?',
+    avecQui: 'Avec qui ?',
+    boutonListe: 'Choisir',
+    section: 'Les barbers',
+    peuImporteDescription: 'Le premier créneau libre',
+    absent: "absent aujourd'hui",
+    avec: (barber: string) => `Avec ${barber}.`,
+    /** Dans « dis-le à … » quand aucun barber n'est encore choisi. */
+    tonBarber: 'ton barber',
+  },
+
+  // Report vers un collègue (le barber est complet).
+  report: {
+    jourComplet: (complet: string, collegues: string[]) => `${complet} complet · ${collegues.join(' et ')} dispo`,
+    intro: (complet: string, date: string, collegues: string[]) =>
+      `${complet} est complet ${jourCourt(date)}. ${collegues.join(' et ')} ${collegues.length > 1 ? 'ont' : 'a'} de la place au salon :`,
+    section: (barber: string, cents: number) => `${barber} · ${prix(cents)}`,
+    avecPrix: (barber: string, cents: number) => `avec ${barber} · ${prix(cents)}`,
+    sinon: 'Sinon',
+    prevenir: '🔔 Préviens-moi',
+    prevenirDescription: (barber: string, date: string) => `Si ${barber} se libère ${jourCourt(date).split(' ')[0]}`,
+    lien: (barber: string, instant: Date) =>
+      `Pour prendre ${quand(instant)} avec ${barber}, écris-lui : appuie sur le bouton, puis envoie le message tout prêt. Le lien marche 30 min.`,
+    boutonLien: (barber: string) => (`Écrire à ${barber}`.length <= 20 ? `Écrire à ${barber}` : 'Écrire au barber'),
+    codeInvalide: "Ce lien n'est plus valable 🙂",
+    /** Sur le planning du collègue. */
+    reporteDepuis: (barber: string) => `reporté depuis ${barber}`,
+  },
   tuVeuxFaireQuoi: 'Tu veux faire quoi ?',
   choisisPrestationPourReserver: 'Choisis ta prestation pour réserver 👇',
   dejaUnRdv: (instant: Date) => `📅 Tu as déjà un RDV ${quand(instant)}.`,
@@ -92,6 +147,8 @@ export const fr = {
   sectionSalon: 'Le salon',
   ligneInfos: 'ℹ️ Infos du salon',
   descriptionPrestation: (minutes: number, cents: number) => `${duree(minutes)} · ${prix(cents)}`,
+  /** « Peu importe » : les prix changent d'un barber à l'autre. */
+  descriptionPrestationDes: (minutes: number, cents: number) => `${duree(minutes)} · dès ${prix(cents)}`,
   pasDePrestation: (nom: string) => `Les RDV en ligne ne sont pas encore ouverts ici. ${nom} te répond dès que possible 🙂`,
 
   // Liste des prestations
@@ -142,6 +199,8 @@ export const fr = {
 
   // Récap
   recap: (instant: Date, prestation: string) => `${majuscule(quand(instant))}, ${enPhrase(prestation)}, c'est bon ?`,
+  recapAvec: (instant: Date, barber: string, prestation: string, cents: number) =>
+    `${majuscule(quand(instant))} avec ${barber}, ${enPhrase(prestation)}, ${prix(cents)}, c'est bon ?`,
   recapModif: (nouveau: Date, ancien: Date, prestation: string) =>
     `${majuscule(quand(nouveau))} au lieu de ${quand(ancien)}, ${enPhrase(prestation)}, c'est bon ?`,
   oui: 'Oui',
@@ -193,7 +252,6 @@ export const fr = {
     recap: (barber: string, creneau: Date, prestation: string) => `${majuscule(quand(creneau))} avec ${barber}, ${prestation.toLowerCase()}, c'est bon ?`,
     plusDePlace: "Plus de place chez un collègue ce jour-là. On regarde un autre jour ?",
     pasDeSouci: "Pas de souci, et encore désolé. Écris-moi quand tu veux reprendre un RDV.",
-    gererChezCollegue: (barber: string) => `Pour modifier ou annuler ce RDV, préviens ${barber} au salon.`,
   },
 
   /** Page publique d'un RDV (/r/<code>). Aucune donnée personnelle. */

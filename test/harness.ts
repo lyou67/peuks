@@ -65,8 +65,9 @@ export async function createHarness(opts: { policy?: Partial<Policy>; start?: st
   };
 
   /** Un faux client WhatsApp. */
-  function client(from: string, name = 'Sami') {
-    const sent = () => meta.sent.filter((s) => s.payload.to === from).map((s) => s.payload);
+  function client(from: string, name = 'Sami', phoneNumberId?: string) {
+    const sent = () =>
+      meta.sent.filter((s) => s.payload.to === from && (!phoneNumberId || s.phoneNumberId === phoneNumberId)).map((s) => s.payload);
     const c = {
       from,
       sent,
@@ -77,18 +78,19 @@ export async function createHarness(opts: { policy?: Partial<Policy>; start?: st
       },
       body: () => bodyOf(c.last()),
       titles: () => extractOptions(c.last()).map((o) => o.title),
-      texte: (text: string) => post(textWebhook({ from, name, text, wamid: `wamid.IN.${++seq}`, timestamp: ts() })),
+      texte: (text: string) => post(textWebhook({ from, name, text, phoneNumberId, wamid: `wamid.IN.${++seq}`, timestamp: ts() })),
       click(choice: string, message: Payload = c.last()) {
         const options = extractOptions(message);
         const option = pickOption(options, choice);
         if (!option) throw new Error(`Option « ${choice} » absente. Options : ${options.map((o) => o.title).join(' | ')}`);
-        return clickWebhook(option, { from, name, wamid: `wamid.IN.${++seq}`, timestamp: ts() });
+        return clickWebhook(option, { from, name, phoneNumberId, wamid: `wamid.IN.${++seq}`, timestamp: ts() });
       },
       choix: (choice: string, message?: Payload) => post(c.click(choice, message)),
       /** Clic sur un identifiant précis (offre de place libérée…), comme un bouton de modèle. */
       pressId: (id: string, title = 'bouton') =>
-        post(clickWebhook({ kind: 'template', id, title }, { from, name, wamid: `wamid.IN.${++seq}`, timestamp: ts() })),
-      clickId: (id: string, title = 'bouton') => clickWebhook({ kind: 'template', id, title }, { from, name, wamid: `wamid.IN.${++seq}`, timestamp: ts() }),
+        post(clickWebhook({ kind: 'template', id, title }, { from, name, phoneNumberId, wamid: `wamid.IN.${++seq}`, timestamp: ts() })),
+      clickId: (id: string, title = 'bouton') =>
+        clickWebhook({ kind: 'template', id, title }, { from, name, phoneNumberId, wamid: `wamid.IN.${++seq}`, timestamp: ts() }),
     };
     return c;
   }

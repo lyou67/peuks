@@ -10,7 +10,7 @@
  * - le premier qui clique « Je la prends » gagne : la contrainte d'exclusion Postgres tranche.
  *   Les autres reçoivent « déjà pris, tu restes sur la liste ».
  */
-import { and, asc, eq, gt, inArray, isNull, lte, ne, notExists, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lte, ne, notExists, or, sql, isNotNull, type SQL } from 'drizzle-orm';
 import { createAppointment } from '../agenda/appointments.js';
 import { findDaySlots, isSlotAvailable } from '../agenda/availability.js';
 import { addDays, parisDate } from '../agenda/time.js';
@@ -32,6 +32,7 @@ import type { JobHandler } from '../jobs/worker.js';
 import { heure, jourCourt } from '../messages/fr.js';
 import { offerButtonId } from '../reminders/ids.js';
 import type { Policy } from '../reminders/rules.js';
+import { receivesReferral } from '../referral/rules.js';
 import type { Sender } from '../whatsapp/sender.js';
 import { TEMPLATES } from '../whatsapp/templates.js';
 
@@ -170,9 +171,10 @@ async function loadBarber(db: Db, barberId: string) {
       active: barbers.active,
       slotStepMinutes: barbers.slotStepMinutes,
       minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
-      ownReferral: barbers.colleagueReferralEnabled,
+      ownSend: barbers.colleagueReferralEnabled,
+      ownReceive: barbers.colleagueReceiveEnabled,
       salonId: barbers.salonId,
-      salonReferral: salons.colleagueReferralEnabled,
+      salon: salons.colleagueReferralEnabled,
     })
     .from(barbers)
     .innerJoin(salons, eq(salons.id, barbers.salonId))
@@ -180,9 +182,15 @@ async function loadBarber(db: Db, barberId: string) {
   return row ?? null;
 }
 
-/** Ce barber accepte-t-il des clients « peu importe le barber » d'autres barbers du salon ? */
-export const acceptsAnyBarberClients = (b: { status: string; ownReferral: boolean; salonReferral: boolean }) =>
-  b.status === 'loueur' ? b.ownReferral : b.salonReferral;
+/**
+ * Quelles inscriptions « peu importe le barber » ce barber peut-il servir ? S'il reçoit les clients
+ * d'un collègue : toutes. Sinon, s'il est salarié : seulement celles prises sur le numéro du salon
+ * (le client n'y a pas de barber à lui). null = aucune.
+ */
+function anyBarberEntries(b: Parameters<typeof receivesReferral>[0]): SQL | null {
+  if (receivesReferral(b)) return isNull(waitlistEntries.barberId);
+  return b.status === 'loueur' ? null : and(isNull(waitlistEntries.barberId), isNotNull(whatsappNumbers.salonId))!;
+}
 
 interface FreedPayload {
   barberId: string;
@@ -209,6 +217,7 @@ export function freedSlotHandler(deps: OfferDeps): JobHandler {
       const barber = await loadBarber(db, p.barberId);
       if (!barber || !barber.active) return 'ignore';
 
+      const anyBarber = anyBarberEntries(barber);
       const candidates = await db
         .select({
           entryId: waitlistEntries.id,
@@ -231,9 +240,7 @@ export function freedSlotHandler(deps: OfferDeps): JobHandler {
             gt(waitlistEntries.wantedTo, slotStart),
             eq(clients.excluded, false),
             p.excludeClientId ? ne(clients.id, p.excludeClientId) : undefined,
-            acceptsAnyBarberClients(barber)
-              ? or(eq(waitlistEntries.barberId, barber.id), isNull(waitlistEntries.barberId))
-              : eq(waitlistEntries.barberId, barber.id),
+            anyBarber ? or(eq(waitlistEntries.barberId, barber.id), anyBarber) : eq(waitlistEntries.barberId, barber.id),
             // Jamais deux offres au même client pour le même créneau (vague 2 comprise).
             notExists(
               db
@@ -344,6 +351,8 @@ export async function claimOffer(db: Db, opts: { offerId: string; clientId: stri
       status: waitlistOffers.status,
       expiresAt: waitlistOffers.expiresAt,
       entryId: waitlistOffers.entryId,
+      entryBarberId: waitlistEntries.barberId,
+      numberBarberId: whatsappNumbers.barberId,
       barberId: waitlistOffers.barberId,
       slotStartsAt: waitlistOffers.slotStartsAt,
       freedSlotKey: waitlistOffers.freedSlotKey,
@@ -354,6 +363,8 @@ export async function claimOffer(db: Db, opts: { offerId: string; clientId: stri
     })
     .from(waitlistOffers)
     .innerJoin(waitlistEntries, eq(waitlistEntries.id, waitlistOffers.entryId))
+    .innerJoin(clients, eq(clients.id, waitlistOffers.clientId))
+    .innerJoin(whatsappNumbers, eq(whatsappNumbers.id, clients.whatsappNumberId))
     .leftJoin(services, eq(services.id, waitlistEntries.serviceId))
     .where(and(eq(waitlistOffers.id, opts.offerId), eq(waitlistOffers.clientId, opts.clientId)));
   if (!offer) return { kind: 'introuvable' };
@@ -404,6 +415,9 @@ export async function claimOffer(db: Db, opts: { offerId: string; clientId: stri
         durationMinutes: offer.durationMinutes!,
         priceCents: offer.priceCents!,
         source: 'liste_attente',
+        // « Peu importe » et un autre barber que le sien : il a été envoyé par le sien.
+        referredFromBarberId:
+          offer.entryBarberId === null && offer.numberBarberId !== barber.id ? offer.numberBarberId : null,
       });
       if (!created.ok) throw new SlotTaken();
 

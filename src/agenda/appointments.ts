@@ -7,7 +7,7 @@
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { isOverlapError } from '../db/errors.js';
-import { appointments, clients, services } from '../db/schema.js';
+import { appointments, barbers, clients, services } from '../db/schema.js';
 import { isLateCancel } from '../reminders/rules.js';
 
 /** Statuts d'un RDV que le client peut encore modifier ou annuler. */
@@ -20,12 +20,17 @@ export interface UpcomingAppointment {
   serviceId: string | null;
   serviceName: string | null;
   priceCents: number;
+  barberId: string;
+  barberName: string;
 }
 
-/** RDV à venir d'un client chez ce barber, du plus proche au plus lointain. */
+/**
+ * RDV à venir d'un client, du plus proche au plus lointain. Sans `barberId` : tous ceux pris sur
+ * son numéro, y compris chez un collègue.
+ */
 export async function listUpcomingAppointments(
   db: Db,
-  opts: { clientId: string; barberId: string; now: Date },
+  opts: { clientId: string; barberId?: string; now: Date },
 ): Promise<UpcomingAppointment[]> {
   return db
     .select({
@@ -35,13 +40,16 @@ export async function listUpcomingAppointments(
       serviceId: appointments.serviceId,
       serviceName: services.name,
       priceCents: appointments.priceCents,
+      barberId: appointments.barberId,
+      barberName: barbers.firstName,
     })
     .from(appointments)
+    .innerJoin(barbers, eq(barbers.id, appointments.barberId))
     .leftJoin(services, eq(services.id, appointments.serviceId))
     .where(
       and(
         eq(appointments.clientId, opts.clientId),
-        eq(appointments.barberId, opts.barberId),
+        opts.barberId ? eq(appointments.barberId, opts.barberId) : undefined,
         inArray(appointments.status, [...UPCOMING_STATUSES]),
         gt(appointments.startsAt, opts.now),
       ),
@@ -61,7 +69,13 @@ export type WriteResult = { ok: true; appointmentId: string } | { ok: false; rea
 /** Crée le RDV, directement confirmé (le client vient de cliquer « Oui », ou « Je la prends » sur une offre). */
 export async function createAppointment(
   db: Db,
-  opts: SlotChoice & { barberId: string; clientId: string; source?: 'bot' | 'liste_attente' | 'report_collegue' },
+  opts: SlotChoice & {
+    barberId: string;
+    clientId: string;
+    source?: 'bot' | 'liste_attente' | 'report_collegue';
+    /** Le barber complet (ou absent) qui a envoyé le client chez celui-ci. */
+    referredFromBarberId?: string | null;
+  },
 ): Promise<WriteResult> {
   try {
     const [row] = await db
@@ -75,6 +89,7 @@ export async function createAppointment(
         priceCents: opts.priceCents,
         status: 'confirme',
         source: opts.source ?? 'bot',
+        referredFromBarberId: opts.referredFromBarberId ?? null,
         confirmedAt: sql`now()`,
       })
       .returning({ id: appointments.id });

@@ -23,6 +23,7 @@ import type { JobHandler, WorkerLog } from '../jobs/worker.js';
 import { fr, heure, jourCourt } from '../messages/fr.js';
 import { LIMITS } from '../whatsapp/limits.js';
 import type { FreeContent } from '../whatsapp/payloads.js';
+import { receivesReferral, sendsReferral } from '../referral/rules.js';
 import type { Sender } from '../whatsapp/sender.js';
 import { TEMPLATES } from '../whatsapp/templates.js';
 
@@ -116,9 +117,6 @@ export async function imprevuSending(db: Db, appts: { id: string; startsAt: Date
 // Le collègue
 // ---------------------------------------------------------------------------
 
-/** Report activé ? En mode loueur c'est le réglage du barber, sinon celui du salon (§5). */
-const referralOn = (b: { status: string; own: boolean; salon: boolean }) => (b.status === 'loueur' ? b.own : b.salon);
-
 export interface ColleagueSlot {
   barberId: string;
   barberName: string;
@@ -141,7 +139,8 @@ export async function findColleagueSlot(db: Db, opts: { appointmentId: string; n
       barberId: barbers.id,
       salonId: barbers.salonId,
       status: barbers.status,
-      own: barbers.colleagueReferralEnabled,
+      ownSend: barbers.colleagueReferralEnabled,
+      ownReceive: barbers.colleagueReceiveEnabled,
       salon: salons.colleagueReferralEnabled,
     })
     .from(appointments)
@@ -149,14 +148,15 @@ export async function findColleagueSlot(db: Db, opts: { appointmentId: string; n
     .innerJoin(salons, eq(salons.id, barbers.salonId))
     .innerJoin(services, eq(services.id, appointments.serviceId))
     .where(eq(appointments.id, opts.appointmentId));
-  if (!origin || !referralOn(origin)) return null;
+  if (!origin || !sendsReferral(origin)) return null;
 
   const colleagues = await db
     .select({
       id: barbers.id,
       firstName: barbers.firstName,
       status: barbers.status,
-      own: barbers.colleagueReferralEnabled,
+      ownSend: barbers.colleagueReferralEnabled,
+      ownReceive: barbers.colleagueReceiveEnabled,
       slotStepMinutes: barbers.slotStepMinutes,
       minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
       serviceId: services.id,
@@ -179,7 +179,7 @@ export async function findColleagueSlot(db: Db, opts: { appointmentId: string; n
   let best: ColleagueSlot | null = null;
   const distance = (d: Date) => Math.abs(d.getTime() - origin.startsAt.getTime());
   for (const c of colleagues) {
-    if (!referralOn({ status: c.status, own: c.own, salon: origin.salon })) continue;
+    if (!receivesReferral({ ...c, salon: origin.salon })) continue;
     const slots = await findDaySlots(
       db,
       { barber: { id: c.id, slotStepMinutes: c.slotStepMinutes, minBookingNoticeMinutes: c.minBookingNoticeMinutes }, durationMinutes: c.durationMinutes, now: opts.now },
@@ -305,7 +305,7 @@ export async function markCancelledNotified(db: Db, opts: { barberId: string; ap
 export async function findImprevuAppointment(db: Db, opts: { appointmentId: string; clientId: string }) {
   if (!/^[0-9a-f-]{36}$/i.test(opts.appointmentId)) return null;
   const [a] = await db
-    .select({ id: appointments.id, startsAt: appointments.startsAt, serviceId: appointments.serviceId, barberName: barbers.firstName })
+    .select({ id: appointments.id, startsAt: appointments.startsAt, barberId: appointments.barberId, serviceId: appointments.serviceId, barberName: barbers.firstName })
     .from(appointments)
     .innerJoin(barbers, eq(barbers.id, appointments.barberId))
     .where(and(eq(appointments.id, opts.appointmentId), eq(appointments.clientId, opts.clientId), isNotNull(appointments.imprevuAt)));

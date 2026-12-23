@@ -1,0 +1,200 @@
+/**
+ * L'équipe d'un salon vue par le bot : qui est là, sur quel numéro, avec quelles prestations, et
+ * les jours / créneaux de PLUSIEURS barbers réunis (« Avec qui ? » → « Peu importe », report vers
+ * un collègue).
+ */
+import { and, asc, eq, gt, inArray, lt, or } from 'drizzle-orm';
+import type { Db } from '../db/client.js';
+import { appointments, barbers, salons, services, timeBlocks, whatsappNumbers, workingHours } from '../db/schema.js';
+import type { ReferralSettings } from '../referral/rules.js';
+import { BUSY_STATUSES, findBookableDays, findDaySlots, findFullDays, type BarberSettings } from './availability.js';
+import { DAYS_SHOWN, type BookableDay } from './slots.js';
+import { addDays, isoWeekday, parisDateTime, timeToMinutes } from './time.js';
+
+export interface TeamBarber extends BarberSettings, ReferralSettings {
+  firstName: string;
+  profile: { paymentMethods: string | null; displayedPrices: string | null; childMinAge: number | null; latePolicy: string | null };
+  /** Son propre numéro Peuks actif, s'il en a un. */
+  number: { id: string; displayPhoneNumber: string } | null;
+}
+
+export interface TeamService {
+  id: string;
+  name: string;
+  durationMinutes: number;
+  priceCents: number;
+}
+
+/** Tous les barbers actifs du salon, par prénom (`keep` : celui du numéro, même désactivé). */
+export async function loadTeam(db: Db, salonId: string, keep?: string | null): Promise<TeamBarber[]> {
+  const rows = await db
+    .select({ b: barbers, salonReferral: salons.colleagueReferralEnabled, numberId: whatsappNumbers.id, display: whatsappNumbers.displayPhoneNumber })
+    .from(barbers)
+    .innerJoin(salons, eq(salons.id, barbers.salonId))
+    .leftJoin(whatsappNumbers, and(eq(whatsappNumbers.barberId, barbers.id), eq(whatsappNumbers.active, true)))
+    .where(and(eq(barbers.salonId, salonId), keep ? or(eq(barbers.active, true), eq(barbers.id, keep)) : eq(barbers.active, true)))
+    .orderBy(asc(barbers.firstName), asc(barbers.id), asc(whatsappNumbers.createdAt));
+  const team = new Map<string, TeamBarber>();
+  for (const { b, salonReferral, numberId, display } of rows) {
+    if (team.has(b.id)) continue;
+    team.set(b.id, {
+      id: b.id,
+      firstName: b.firstName,
+      status: b.status,
+      slotStepMinutes: b.slotStepMinutes,
+      minBookingNoticeMinutes: b.minBookingNoticeMinutes,
+      ownSend: b.colleagueReferralEnabled,
+      ownReceive: b.colleagueReceiveEnabled,
+      salon: salonReferral,
+      profile: {
+        paymentMethods: b.paymentMethods,
+        displayedPrices: b.displayedPrices,
+        childMinAge: b.childMinAge,
+        latePolicy: b.latePolicy,
+      },
+      number: numberId && display ? { id: numberId, displayPhoneNumber: display } : null,
+    });
+  }
+  return [...team.values()];
+}
+
+/** Prestations actives de ces barbers, dans l'ordre d'affichage de chacun. */
+export async function loadServices(db: Db, barberIds: string[]): Promise<(TeamService & { barberId: string })[]> {
+  if (barberIds.length === 0) return [];
+  return db
+    .select({
+      id: services.id,
+      barberId: services.barberId,
+      name: services.name,
+      durationMinutes: services.durationMinutes,
+      priceCents: services.priceCents,
+    })
+    .from(services)
+    .where(and(inArray(services.barberId, barberIds), eq(services.active, true)))
+    .orderBy(asc(services.sortOrder), asc(services.name));
+}
+
+/** « La même prestation » chez deux barbers = le même nom. */
+export const sameServiceName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+export interface Candidate {
+  barber: TeamBarber;
+  service: TeamService;
+}
+
+/** Ces barbers-là font-ils la prestation `name` ? */
+export async function candidatesFor(db: Db, team: TeamBarber[], name: string): Promise<Candidate[]> {
+  const all = await loadServices(db, team.map((b) => b.id));
+  const out: Candidate[] = [];
+  for (const barber of team) {
+    const service = all.find((s) => s.barberId === barber.id && sameServiceName(s.name, name));
+    if (service) out.push({ barber, service });
+  }
+  return out;
+}
+
+const query = (c: Candidate, now: Date) => ({ barber: c.barber, durationMinutes: c.service.durationMinutes, now });
+
+export interface TeamSlot extends Candidate {
+  start: Date;
+}
+
+/**
+ * Les créneaux d'un jour, tous candidats réunis : un seul par heure. Si plusieurs sont libres, on
+ * prend celui qui a le moins de RDV ce jour-là (puis l'ordre des prénoms).
+ */
+export async function findTeamSlots(db: Db, candidates: Candidate[], date: string, now: Date): Promise<TeamSlot[]> {
+  if (candidates.length === 0) return [];
+  const load = await db
+    .select({ barberId: appointments.barberId })
+    .from(appointments)
+    .where(
+      and(
+        inArray(appointments.barberId, candidates.map((c) => c.barber.id)),
+        inArray(appointments.status, [...BUSY_STATUSES]),
+        lt(appointments.startsAt, parisDateTime(addDays(date, 1), 0)),
+        gt(appointments.endsAt, parisDateTime(date, 0)),
+      ),
+    );
+  const count = (id: string) => load.filter((a) => a.barberId === id).length;
+  const ordered = [...candidates].sort((a, b) => count(a.barber.id) - count(b.barber.id));
+  const byStart = new Map<number, TeamSlot>();
+  // L'un après l'autre : le pooler Supabase n'aime pas les rafales de requêtes.
+  for (const c of ordered) {
+    for (const start of await findDaySlots(db, query(c, now), date)) {
+      if (!byStart.has(start.getTime())) byStart.set(start.getTime(), { ...c, start });
+    }
+  }
+  return [...byStart.values()].sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
+/** Les prochains jours où au moins un candidat a de la place, avec l'union de leurs heures. */
+export async function findTeamDays(db: Db, candidates: Candidate[], now: Date): Promise<BookableDay[]> {
+  const byDate = new Map<string, Set<number>>();
+  for (const c of candidates) {
+    for (const d of await findBookableDays(db, query(c, now))) {
+      const slots = byDate.get(d.date) ?? new Set<number>();
+      for (const s of d.slots) slots.add(s.getTime());
+      byDate.set(d.date, slots);
+    }
+  }
+  return [...byDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(0, DAYS_SHOWN)
+    .map(([date, slots]) => ({ date, slots: [...slots].sort((a, b) => a - b).map((t) => new Date(t)) }));
+}
+
+/** Jours où quelqu'un est complet et où personne n'a de place : là, la liste d'attente a un sens. */
+export async function findTeamFullDays(db: Db, candidates: Candidate[], now: Date): Promise<string[]> {
+  const full = new Set<string>();
+  for (const c of candidates) for (const d of await findFullDays(db, query(c, now))) full.add(d);
+  const out: string[] = [];
+  for (const date of [...full].sort()) {
+    if ((await findTeamSlots(db, candidates, date, now)).length === 0) out.push(date);
+  }
+  return out;
+}
+
+/**
+ * Congé ou imprévu ce jour-là. `any` : au moins un bout de la journée (pas de report vers lui) ;
+ * `allDay` : toutes ses heures de travail sont couvertes (« absent aujourd'hui »).
+ */
+export async function findAbsences(db: Db, barberIds: string[], date: string): Promise<{ any: Set<string>; allDay: Set<string> }> {
+  const any = new Set<string>();
+  const allDay = new Set<string>();
+  if (barberIds.length === 0) return { any, allDay };
+  const from = parisDateTime(date, 0);
+  const to = parisDateTime(addDays(date, 1), 0);
+  const blocks = await db
+    .select({ barberId: timeBlocks.barberId, start: timeBlocks.startsAt, end: timeBlocks.endsAt })
+    .from(timeBlocks)
+    .where(
+      and(
+        inArray(timeBlocks.barberId, barberIds),
+        inArray(timeBlocks.kind, ['jour_off', 'imprevu']),
+        lt(timeBlocks.startsAt, to),
+        gt(timeBlocks.endsAt, from),
+      ),
+    )
+    .orderBy(asc(timeBlocks.startsAt));
+  if (blocks.length === 0) return { any, allDay };
+  const hours = await db
+    .select({ barberId: workingHours.barberId, start: workingHours.startTime, end: workingHours.endTime })
+    .from(workingHours)
+    .where(and(inArray(workingHours.barberId, barberIds), eq(workingHours.weekday, isoWeekday(date))));
+
+  for (const id of barberIds) {
+    const mine = blocks.filter((b) => b.barberId === id);
+    if (mine.length === 0) continue;
+    any.add(id);
+    const ranges = hours.filter((h) => h.barberId === id);
+    // Les blocages (triés par début) couvrent-ils chaque plage de travail de bout en bout ?
+    const covered = ranges.every((r) => {
+      let reached = parisDateTime(date, timeToMinutes(r.start)).getTime();
+      for (const b of mine) if (b.start.getTime() <= reached) reached = Math.max(reached, b.end.getTime());
+      return reached >= parisDateTime(date, timeToMinutes(r.end)).getTime();
+    });
+    if (ranges.length > 0 && covered) allDay.add(id);
+  }
+  return { any, allDay };
+}

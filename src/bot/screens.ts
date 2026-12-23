@@ -41,6 +41,18 @@ export const IDS = {
   attenteJour: 'a_jour:',
   attentePlage: 'a_plage:',
   attenteBarber: 'a_qui:',
+  /** Liste d'attente pour ce barber seul : « a_jour_seul:<jour> » (depuis le report). */
+  attenteSeul: 'a_jour_seul:',
+  // Numéro du salon : « b:<barber> », « b_ok:<barber> » (comme d'habitude)
+  barber: 'b:',
+  memeBarber: 'b_ok:',
+  autreBarber: 'b_autre',
+  tousBarbers: 'b_tous',
+  monRdv: 'mon_rdv',
+  // Report : « r:<jour> », « rh:<barber>:<instant> », « rp:<jour>:<page> »
+  jourReport: 'r:',
+  creneauReport: 'rh:',
+  pageReport: 'rp:',
 } as const;
 
 /** Une liste WhatsApp a au plus 10 lignes (doc Meta). */
@@ -74,6 +86,8 @@ export interface ServiceInfo {
   name: string;
   durationMinutes: number;
   priceCents: number;
+  /** « Peu importe » : ce prix est le plus bas, les autres barbers sont plus chers. */
+  fromPrice?: boolean;
 }
 
 function cut(text: string, max: number): string {
@@ -90,7 +104,7 @@ function serviceRow(s: ServiceInfo): ListRow {
   return {
     id: `${IDS.prestation}${s.id}`,
     title: cut(s.name, LIMITS.list.rowTitle),
-    description: fr.descriptionPrestation(s.durationMinutes, s.priceCents),
+    description: (s.fromPrice ? fr.descriptionPrestationDes : fr.descriptionPrestation)(s.durationMinutes, s.priceCents),
   };
 }
 
@@ -171,6 +185,8 @@ export function welcomeScreen(opts: {
   infoMode?: boolean;
   /** Il a un RDV aujourd'hui sans retard annoncé : ligne « ⏱️ Je suis en retard ». */
   lateRow?: boolean;
+  /** Salutation du client (« Wesh »…). */
+  greeting?: string | null;
   prefix?: Prefix;
 }): Screen {
   const { barberName, services, upcoming, salonInfo, prefix } = opts;
@@ -183,7 +199,7 @@ export function welcomeScreen(opts: {
 
   const rgpd = withRgpd ? `\n${fr.infoRgpd(barberName)}` : null;
   const key = (kind: string) => keyOf(`${infoMode ? 'fiche_salon' : 'accueil'}_${kind}${withRgpd ? '+info_rgpd' : ''}`, prefix);
-  const intro = infoMode ? `${salonInfo}\n` : fr.bonjour(barberName);
+  const intro = infoMode ? `${salonInfo}\n` : fr.bonjour(barberName, opts.greeting ?? undefined);
   const monRdvRows: ListRow[] = [
     ...lateRows,
     ...(hasUpcoming
@@ -285,13 +301,16 @@ export function daysScreen(opts: {
   modifying?: UpcomingAppointment | null;
   /** Il y a au moins un jour complet : on propose la liste d'attente. */
   waitlist?: boolean;
+  /** Jours où ce barber est complet et où un collègue a de la place. */
+  referralDays?: { date: string; complet: string; collegues: string[] }[];
   prefix?: Prefix;
 }): Screen {
   const { service, days, today, modifying, prefix } = opts;
+  const referralDays = opts.referralDays ?? [];
   const waitlist = opts.waitlist === true && !modifying;
   const current = modifying ? fr.rdvActuel(modifying.startsAt) : null;
 
-  if (days.length === 0) {
+  if (days.length === 0 && referralDays.length === 0) {
     return {
       key: keyOf('aucun_jour', prefix),
       content: {
@@ -306,15 +325,31 @@ export function daysScreen(opts: {
   }
 
   const tomorrow = addDays(today, 1);
-  const rows: ListRow[] = days.map((d) => ({
-    id: `${IDS.jour}${d.date}`,
-    title: cut(majuscule(jourCourt(d.date)), LIMITS.list.rowTitle),
-    description: fr.descriptionJour(
-      d.slots.length,
-      d.slots[0]!,
-      d.date === today ? fr.aujourdhui : d.date === tomorrow ? fr.demain : null,
-    ),
-  }));
+  const title = (date: string) => cut(majuscule(jourCourt(date)), LIMITS.list.rowTitle);
+  const dated = [
+    ...days.map((d) => ({
+      date: d.date,
+      row: {
+        id: `${IDS.jour}${d.date}`,
+        title: title(d.date),
+        description: fr.descriptionJour(
+          d.slots.length,
+          d.slots[0]!,
+          d.date === today ? fr.aujourdhui : d.date === tomorrow ? fr.demain : null,
+        ),
+      },
+    })),
+    ...referralDays.map((d) => ({
+      date: d.date,
+      row: {
+        id: `${IDS.jourReport}${d.date}`,
+        title: title(d.date),
+        description: cut(fr.report.jourComplet(d.complet, d.collegues), LIMITS.list.rowDescription),
+      },
+    })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  // Une liste a 10 lignes : on garde les jours les plus proches.
+  const rows: ListRow[] = dated.slice(0, MAX_ROWS - 1 - (waitlist ? 1 : 0)).map((d) => d.row);
   if (waitlist) rows.push({ id: IDS.attente, title: fr.ligneAttente, description: fr.descriptionAttente });
   rows.push({ id: IDS.autrePrestation, title: fr.autrePrestation });
 
@@ -353,13 +388,16 @@ export function waitlistDaysScreen(service: ServiceInfo, fullDays: string[], pre
 }
 
 /** Matin / après-midi / soir, en trois boutons. */
-export function waitlistPlageScreen(date: string): Screen {
+export function waitlistPlageScreen(date: string, onlyThisBarber = false): Screen {
   return {
     key: 'attente_plage',
     content: {
       type: 'buttons',
       body: fr.attentePlage(date),
-      buttons: (['m', 'a', 's'] as const).map((k) => ({ id: `${IDS.attentePlage}${date}:${k}`, title: fr.plages[k] })),
+      buttons: (['m', 'a', 's'] as const).map((k) => ({
+        id: onlyThisBarber ? `${IDS.attenteBarber}${date}:${k}:s` : `${IDS.attentePlage}${date}:${k}`,
+        title: fr.plages[k],
+      })),
     },
   };
 }
@@ -392,9 +430,11 @@ export function slotsScreen(opts: {
   date: string;
   slots: Date[];
   page: number;
+  /** « Peu importe » : « avec Yanis · 20 € » sous chaque heure. */
+  describe?: (start: Date) => string;
   prefix?: Prefix;
 }): Screen & { page: number } {
-  const { service, date, slots, prefix } = opts;
+  const { service, date, slots, describe, prefix } = opts;
   const lastPage = slotsLastPage(slots.length);
   const page = Math.min(Math.max(opts.page, 0), lastPage);
   const start = slotsPageStart(page);
@@ -404,7 +444,13 @@ export function slotsScreen(opts: {
   if (page > 0) {
     rows.push({ id: `${IDS.pageCreneaux}${page - 1}`, title: fr.plusTot, description: fr.avant(shown[0]!) });
   }
-  rows.push(...shown.map((s) => ({ id: `${IDS.creneau}${s.toISOString()}`, title: heure(s) })));
+  rows.push(
+    ...shown.map((s) => ({
+      id: `${IDS.creneau}${s.toISOString()}`,
+      title: heure(s),
+      ...(describe ? { description: cut(describe(s), LIMITS.list.rowDescription) } : {}),
+    })),
+  );
   if (page < lastPage) {
     rows.push({ id: `${IDS.pageCreneaux}${page + 1}`, title: fr.plusTard, description: fr.apres(shown.at(-1)!) });
   }
@@ -432,14 +478,23 @@ export function recapScreen(opts: {
   service: ServiceInfo;
   token: string;
   oldStart?: Date | null;
+  /** Numéro de salon ou report : le récap dit avec qui, et à quel prix. */
+  barberName?: string | null;
   prefix?: Prefix;
 }): Screen {
-  const { start, service, token, oldStart, prefix } = opts;
+  const { start, service, token, oldStart, barberName, prefix } = opts;
   return {
     key: keyOf(oldStart ? 'recap_modif' : 'recap', prefix),
     content: {
       type: 'buttons',
-      body: body(prefix, oldStart ? fr.recapModif(start, oldStart, service.name) : fr.recap(start, service.name)),
+      body: body(
+        prefix,
+        oldStart
+          ? fr.recapModif(start, oldStart, service.name)
+          : barberName
+            ? fr.recapAvec(start, barberName, service.name, service.priceCents)
+            : fr.recap(start, service.name),
+      ),
       buttons: [
         { id: `${IDS.oui}${token}`, title: fr.oui },
         { id: IDS.changer, title: fr.changer },
@@ -489,12 +544,21 @@ export function confirmationScreen(opts: {
 // ---------------------------------------------------------------------------
 
 /** Liste des RDV à venir du client (au plus 10, les plus proches). */
-export function chooseAppointmentScreen(upcoming: UpcomingAppointment[], intent: 'modifier' | 'annuler', prefix?: Prefix): Screen {
-  const rows: ListRow[] = upcoming.slice(0, MAX_ROWS).map((a) => ({
-    id: `${IDS.rdv}${a.id}`,
-    title: cut(fr.ligneRdv(a.startsAt), LIMITS.list.rowTitle),
-    ...(a.serviceName ? { description: cut(a.serviceName, LIMITS.list.rowDescription) } : {}),
-  }));
+export function chooseAppointmentScreen(
+  upcoming: UpcomingAppointment[],
+  intent: 'modifier' | 'annuler',
+  prefix?: Prefix,
+  /** Des RDV chez plusieurs barbers : on écrit avec qui. */
+  withBarber = false,
+): Screen {
+  const rows: ListRow[] = upcoming.slice(0, MAX_ROWS).map((a) => {
+    const description = [a.serviceName, withBarber ? a.barberName : null].filter(Boolean).join(' · ');
+    return {
+      id: `${IDS.rdv}${a.id}`,
+      title: cut(fr.ligneRdv(a.startsAt), LIMITS.list.rowTitle),
+      ...(description ? { description: cut(description, LIMITS.list.rowDescription) } : {}),
+    };
+  });
   return {
     key: keyOf(intent === 'modifier' ? 'choix_rdv_modifier' : 'choix_rdv_annuler', prefix),
     content: {
@@ -521,10 +585,179 @@ export function confirmCancelScreen(appt: UpcomingAppointment, token: string, pr
   };
 }
 
-export function cancelledScreen(appt: UpcomingAppointment): Screen {
+export function cancelledScreen(appt: { startsAt: Date }): Screen {
   return { key: 'annulation_faite', content: { type: 'text', body: fr.annule(appt.startsAt) } };
 }
 
 export function capScreen(barberName: string): Screen {
   return { key: 'plafond_messages', content: { type: 'text', body: fr.plafond(barberName) } };
+}
+
+// ---------------------------------------------------------------------------
+// Numéro du salon : « Avec qui ? »
+// ---------------------------------------------------------------------------
+
+export interface BarberChoice {
+  id: string;
+  name: string;
+  absent: boolean;
+}
+
+const RGPD = (withRgpd: boolean) => (withRgpd ? `\n${fr.infoRgpd(fr.equipe.tonBarber)}` : null);
+const rgpdKey = (base: string, withRgpd: boolean) => (withRgpd ? `${base}+info_rgpd` : base);
+
+/** « Avec Luffy comme d'habitude ? » [Oui] [Autre barber] (+ « Mon RDV » ou « Infos du salon »). */
+export function usualBarberScreen(opts: {
+  intro: string;
+  usual: BarberChoice;
+  upcoming: UpcomingAppointment[];
+  hasSalonInfo: boolean;
+  withRgpd: boolean;
+  prefix?: Prefix;
+}): Screen {
+  const { intro, usual, upcoming, prefix } = opts;
+  const third =
+    upcoming.length > 0
+      ? { id: IDS.monRdv, title: fr.equipe.monRdv }
+      : opts.hasSalonInfo
+        ? { id: IDS.infos, title: fr.ligneInfos }
+        : null;
+  return {
+    key: keyOf(rgpdKey('accueil_habitue', opts.withRgpd), prefix),
+    content: {
+      type: 'buttons',
+      body: body(prefix, intro, upcomingLine(upcoming), fr.equipe.commeDHabitude(usual.name, usual.absent), RGPD(opts.withRgpd)),
+      buttons: [
+        { id: `${IDS.memeBarber}${usual.id}`, title: fr.oui },
+        { id: IDS.autreBarber, title: fr.equipe.autreBarber },
+        ...(third ? [third] : []),
+      ],
+    },
+  };
+}
+
+/** La liste des barbers + « Peu importe », avec « Mon RDV » et la fiche en dessous. */
+export function barberListScreen(opts: {
+  intro: string;
+  barbers: BarberChoice[];
+  upcoming: UpcomingAppointment[];
+  lateRow: boolean;
+  infoRow: boolean;
+  withRgpd: boolean;
+  prefix?: Prefix;
+}): Screen {
+  const { intro, barbers, upcoming, prefix } = opts;
+  const mine: ListRow[] = [
+    ...(opts.lateRow ? [{ id: IDS.retard, title: fr.ligneRetard }] : []),
+    ...(upcoming.length > 0
+      ? [
+          { id: IDS.modifier, title: fr.ligneModifier },
+          { id: IDS.annuler, title: fr.ligneAnnuler },
+        ]
+      : []),
+  ];
+  const info: ListRow[] = opts.infoRow ? [{ id: IDS.infos, title: fr.ligneInfos }] : [];
+  const rows: ListRow[] = barbers.slice(0, MAX_ROWS - 1 - mine.length - info.length).map((b) => ({
+    id: `${IDS.barber}${b.id}`,
+    title: cut(b.name, LIMITS.list.rowTitle),
+    ...(b.absent ? { description: fr.equipe.absent } : {}),
+  }));
+  rows.push({ id: IDS.tousBarbers, title: fr.peuImporte, description: fr.equipe.peuImporteDescription });
+  const sections: ListSection[] = [{ title: fr.equipe.section, rows }];
+  if (mine.length > 0) sections.push({ title: fr.sectionMonRdv, rows: mine });
+  if (info.length > 0) sections.push({ title: fr.sectionSalon, rows: info });
+  return {
+    key: keyOf(rgpdKey('accueil_equipe', opts.withRgpd), prefix),
+    content: {
+      type: 'list',
+      body: body(prefix, intro, upcomingLine(upcoming), fr.equipe.avecQui, RGPD(opts.withRgpd)),
+      buttonLabel: fr.equipe.boutonListe,
+      sections,
+    },
+  };
+}
+
+/** « Mon RDV » (habitué) : modifier, annuler, et le reste. */
+export function myAppointmentScreen(opts: { upcoming: UpcomingAppointment[]; lateRow: boolean; infoRow: boolean }): Screen {
+  const rows: ListRow[] = [
+    ...(opts.lateRow ? [{ id: IDS.retard, title: fr.ligneRetard }] : []),
+    { id: IDS.modifier, title: fr.ligneModifier },
+    { id: IDS.annuler, title: fr.ligneAnnuler },
+    ...(opts.infoRow ? [{ id: IDS.infos, title: fr.ligneInfos }] : []),
+  ];
+  return {
+    key: 'mon_rdv',
+    content: {
+      type: 'list',
+      body: body(undefined, upcomingLine(opts.upcoming), fr.equipe.quoiMonRdv),
+      buttonLabel: fr.equipe.boutonListe,
+      sections: [{ rows }],
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Report vers un collègue
+// ---------------------------------------------------------------------------
+
+/** Heures par collègue et par page : 6 s'il est seul, 3 chacun s'ils sont deux. */
+const referralPageSize = (colleagues: number) => (colleagues === 1 ? 6 : 3);
+
+/** Les créneaux des collègues ce jour-là, puis « Préviens-moi » et « Autre jour ». */
+export function referralScreen(opts: {
+  date: string;
+  fullBarberName: string;
+  colleagues: { id: string; name: string; priceCents: number; slots: Date[] }[];
+  page: number;
+  prefix?: Prefix;
+}): Screen & { page: number } {
+  const { date, fullBarberName, colleagues, prefix } = opts;
+  const size = referralPageSize(colleagues.length);
+  const lastPage = Math.max(0, ...colleagues.map((c) => Math.ceil(c.slots.length / size) - 1));
+  const page = Math.min(Math.max(opts.page, 0), lastPage);
+
+  const sections: ListSection[] = colleagues
+    .map((c) => ({
+      title: cut(fr.report.section(c.name, c.priceCents), LIMITS.list.sectionTitle),
+      rows: c.slots.slice(page * size, (page + 1) * size).map((s) => ({
+        id: `${IDS.creneauReport}${c.id}:${s.toISOString()}`,
+        title: heure(s),
+        description: cut(fr.report.avecPrix(c.name, c.priceCents), LIMITS.list.rowDescription),
+      })),
+    }))
+    .filter((section) => section.rows.length > 0);
+
+  sections.push({
+    title: fr.report.sinon,
+    rows: [
+      ...(page > 0 ? [{ id: `${IDS.pageReport}${date}:${page - 1}`, title: fr.plusTot }] : []),
+      ...(page < lastPage ? [{ id: `${IDS.pageReport}${date}:${page + 1}`, title: fr.plusTard }] : []),
+      { id: `${IDS.attenteSeul}${date}`, title: fr.report.prevenir, description: cut(fr.report.prevenirDescription(fullBarberName, date), LIMITS.list.rowDescription) },
+      { id: IDS.autreJour, title: fr.autreJour },
+    ],
+  });
+
+  return {
+    key: keyOf('report_creneaux', prefix),
+    page,
+    content: {
+      type: 'list',
+      body: body(prefix, fr.report.intro(fullBarberName, date, colleagues.map((c) => c.name))),
+      buttonLabel: fr.boutonListeHeures,
+      sections,
+    },
+  };
+}
+
+/** Le collègue a son propre numéro : un bouton qui ouvre sa conversation, message pré-rempli. */
+export function referralLinkScreen(opts: { barberName: string; start: Date; url: string }): Screen {
+  return {
+    key: 'report_lien',
+    content: {
+      type: 'cta_url',
+      body: fr.report.lien(opts.barberName, opts.start),
+      buttonLabel: fr.report.boutonLien(opts.barberName),
+      url: opts.url,
+    },
+  };
 }

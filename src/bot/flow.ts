@@ -17,6 +17,11 @@
  *   (→ ce barber ou « peu importe », si le report est activé) → inscription à la liste d'attente.
  * - Boutons des rappels (« Je viens », « J'annule ») et des offres (« Je la prends ») : traités ici,
  *   sans toucher à l'étape du parcours en cours.
+ * - Numéro du salon : « Avec qui ? » (habitué : « Avec Luffy comme d'habitude ? »), ou « Peu
+ *   importe » (créneaux de tous les barbers réunis).
+ * - Report : les jours complets où un collègue a de la place. Même numéro → tout se passe ici ;
+ *   autre numéro → lien wa.me avec un code « RDV-7F3K », repris par le bot du collègue.
+ * - Salutation miroir : « Wesh » → « Wesh ! Ici le WhatsApp de… ».
  */
 import { randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
@@ -30,13 +35,27 @@ import {
   type UpcomingAppointment,
   type WriteResult,
 } from '../agenda/appointments.js';
-import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable, type BarberSettings } from '../agenda/availability.js';
+import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable } from '../agenda/availability.js';
 import { publicUrlFor } from '../agenda/public-link.js';
+import {
+  candidatesFor,
+  findAbsences,
+  findTeamDays,
+  findTeamFullDays,
+  findTeamSlots,
+  loadServices,
+  sameServiceName,
+  type TeamBarber,
+  type TeamSlot,
+} from '../agenda/team.js';
 import { parisDate } from '../agenda/time.js';
+import { claimReferralCode, codeMessage, createReferralCode, parseReferralCode } from '../referral/codes.js';
+import { findColleagueOptions, type ColleagueOption } from '../referral/colleagues.js';
+import { canRefer, receivesReferral, sendsReferral } from '../referral/rules.js';
 import { choicesContent, findColleagueSlot, findImprevuAppointment, IMPREVU_IDS } from '../imprevu/imprevu.js';
 import { CLIENT_LATE_IDS, findLateCandidate, mentionsLateness, reportClientLate, type LateCandidate } from '../delays/client-late.js';
 import type { Db } from '../db/client.js';
-import { appointments, barbers, clients, conversations, outboundMessages, services } from '../db/schema.js';
+import { appointments, clients, conversations, outboundMessages, services } from '../db/schema.js';
 import { fr } from '../messages/fr.js';
 import { parseReminderArg, REMINDER_IDS } from '../reminders/ids.js';
 import { planAppointmentJobs } from '../reminders/jobs.js';
@@ -54,6 +73,7 @@ import {
   type Conversation,
   type ConversationPatch,
 } from './conversation.js';
+import { detectGreeting } from './greeting.js';
 import * as S from './screens.js';
 
 export interface FlowContext {
@@ -62,7 +82,8 @@ export interface FlowContext {
   log: FastifyBaseLogger;
   now: Date;
   maxBotMessages: number;
-  number: { id: string; phoneNumberId: string };
+  /** `barberId` null = numéro du salon : le bot demande « Avec qui ? ». */
+  number: { id: string; phoneNumberId: string; barberId: string | null };
   /**
    * Préfixe des clés d'envoi (« reply:<wamid reçu> ») : si le traitement d'un message est rejoué
    * par la file de tâches, les réponses déjà parties ne repartent pas.
@@ -72,11 +93,10 @@ export interface FlowContext {
   policy?: Policy;
   /** Adresse publique du serveur : lien « Voir si … a du retard » dans « C'est calé ». */
   publicBaseUrl?: string | undefined;
-  /** Report vers un collègue activé pour ce barber : « peu importe le barber » est proposé à la liste d'attente. */
-  referralEnabled?: boolean;
-  barber: BarberSettings & { firstName: string; status: 'salarie' | 'apprenti' | 'loueur'; ownProfile?: S.RenterOwnProfile };
-  salon: S.SalonProfile & { id?: string; googleReviewUrl: string | null; reviewPsEnabled: boolean };
-  client: { id: string; waId: string; rgpdNoticeSentAt: Date | null };
+  /** Les barbers du salon (report, « Avec qui ? »). */
+  team: TeamBarber[];
+  salon: S.SalonProfile & { id: string; googleReviewUrl: string | null; reviewPsEnabled: boolean };
+  client: { id: string; waId: string; rgpdNoticeSentAt: Date | null; greeting: string | null };
 }
 
 /** PS avis Google : au moins ce nombre de RDV honorés… */
@@ -124,6 +144,44 @@ class BookingFlow {
   ) {}
 
   // -------------------------------------------------------------------------
+  // Qui coupe ?
+  // -------------------------------------------------------------------------
+
+  private byId(id: string | null): TeamBarber | null {
+    return (id && this.ctx.team.find((b) => b.id === id)) || null;
+  }
+
+  /** Le barber du parcours : celui choisi dans la conversation, sinon celui du numéro. */
+  private get current(): TeamBarber | null {
+    return this.byId(this.state.barberId ?? this.ctx.number.barberId);
+  }
+
+  /** Comme `current`, là où un barber est forcément choisi. */
+  private get barber(): TeamBarber {
+    const b = this.current;
+    if (!b) throw new Error('Aucun barber choisi à cette étape');
+    return b;
+  }
+
+  private get salonNumber(): boolean {
+    return this.ctx.number.barberId === null;
+  }
+
+  /** Sur un numéro de salon : les salariés et apprentis. Un loueur a son propre numéro (§5). */
+  private get chairs(): TeamBarber[] {
+    return this.ctx.team.filter((b) => b.status !== 'loueur');
+  }
+
+  /** Il faut un barber (ou « Peu importe ») pour aller plus loin. */
+  private get needsChoice(): boolean {
+    return !this.state.anyBarber && !this.current;
+  }
+
+  private get barberLabel(): string {
+    return this.current?.firstName ?? this.ctx.salon.name;
+  }
+
+  // -------------------------------------------------------------------------
   // État
   // -------------------------------------------------------------------------
 
@@ -167,7 +225,7 @@ class BookingFlow {
       return null;
     }
     const capReached = !opts.always && this.state.botMessages >= max - 1;
-    const toSend = capReached ? S.capScreen(this.ctx.barber.firstName) : screen;
+    const toSend = capReached ? S.capScreen(this.barberLabel) : screen;
     const result = await this.ctx.sender.send({
       from: this.ctx.number,
       to: this.ctx.client.waId,
@@ -189,26 +247,42 @@ class BookingFlow {
   // -------------------------------------------------------------------------
 
   private async activeServices(): Promise<S.ServiceInfo[]> {
-    return this.ctx.db
-      .select({ id: services.id, name: services.name, durationMinutes: services.durationMinutes, priceCents: services.priceCents })
-      .from(services)
-      .where(and(eq(services.barberId, this.ctx.barber.id), eq(services.active, true)))
-      .orderBy(asc(services.sortOrder), asc(services.name));
+    if (this.state.anyBarber) return this.teamServices();
+    const barber = this.current;
+    if (!barber) return [];
+    return loadServices(this.ctx.db, [barber.id]);
+  }
+
+  /** « Peu importe » : les prestations de tous, une ligne par nom, au prix le plus bas. */
+  private async teamServices(): Promise<S.ServiceInfo[]> {
+    const all = await loadServices(this.ctx.db, this.chairs.map((b) => b.id));
+    const out: S.ServiceInfo[] = [];
+    for (const s of all) {
+      const known = out.find((o) => sameServiceName(o.name, s.name));
+      if (!known) out.push({ ...s });
+      else if (s.priceCents !== known.priceCents) {
+        known.priceCents = Math.min(known.priceCents, s.priceCents);
+        known.fromPrice = true;
+      }
+    }
+    return out;
   }
 
   private async service(id: string | null): Promise<S.ServiceInfo | null> {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
+    const owners = this.current ? [this.current.id] : this.state.anyBarber ? this.chairs.map((b) => b.id) : [];
+    if (owners.length === 0) return null;
     const [row] = await this.ctx.db
       .select({ id: services.id, name: services.name, durationMinutes: services.durationMinutes, priceCents: services.priceCents })
       .from(services)
-      .where(and(eq(services.id, id), eq(services.barberId, this.ctx.barber.id), eq(services.active, true)));
+      .where(and(eq(services.id, id), inArray(services.barberId, owners), eq(services.active, true)));
     return row ?? null;
   }
 
   /** Fiche du salon telle que la voit ce client (null si rien à montrer). */
   private salonInfo(): string | null {
-    const { status, ownProfile } = this.ctx.barber;
-    return S.salonInfoText(this.ctx.salon, status === 'loueur' ? (ownProfile ?? S.EMPTY_RENTER_PROFILE) : null);
+    const barber = this.current;
+    return S.salonInfoText(this.ctx.salon, barber?.status === 'loueur' ? barber.profile : null);
   }
 
   /**
@@ -249,8 +323,9 @@ class BookingFlow {
     return this.ctx.policy ?? DEFAULT_POLICY;
   }
 
+  /** Tous ses RDV pris sur ce numéro, y compris chez un collègue. */
   private upcoming(): Promise<UpcomingAppointment[]> {
-    return listUpcomingAppointments(this.ctx.db, { clientId: this.ctx.client.id, barberId: this.ctx.barber.id, now: this.ctx.now });
+    return listUpcomingAppointments(this.ctx.db, { clientId: this.ctx.client.id, now: this.ctx.now });
   }
 
   private isModifying(): boolean {
@@ -265,7 +340,7 @@ class BookingFlow {
 
   private query(durationMinutes: number) {
     return {
-      barber: this.ctx.barber,
+      barber: this.barber,
       durationMinutes,
       now: this.ctx.now,
       ignoreAppointmentId: this.isModifying() ? this.state.appointmentId : null,
@@ -298,12 +373,23 @@ class BookingFlow {
     }
     this.set({ lastInboundAt: this.ctx.now });
     await this.save();
+    if (content.type === 'text') await this.rememberGreeting(content.text);
 
     if (content.type === 'text') return this.onText(content.text);
     if (content.type === 'button_reply' || content.type === 'list_reply') return this.onClick(content.id);
   }
 
+  /** Le bot reprendra cette salutation dans ses messages libres. */
+  private async rememberGreeting(text: string): Promise<void> {
+    const greeting = detectGreeting(text);
+    if (!greeting || greeting === this.ctx.client.greeting) return;
+    this.ctx.client.greeting = greeting;
+    await this.ctx.db.update(clients).set({ greeting }).where(eq(clients.id, this.ctx.client.id));
+  }
+
   private async onText(text: string): Promise<void> {
+    const code = parseReferralCode(text);
+    if (code) return this.redeemCode(code);
     if (mentionsLateness(text)) {
       const late = await this.lateCandidate();
       if (late) return this.askLateMinutes(late);
@@ -328,14 +414,27 @@ class BookingFlow {
     const arg = (prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : null);
     let v: string | null;
 
+    // « Avec qui ? »
+    if ((v = arg(I.memeBarber)) !== null || (v = arg(I.barber)) !== null) return this.chooseBarber(v);
+    if (id === I.autreBarber) return this.showWho(undefined, { list: true });
+    if (id === I.tousBarbers) return this.chooseAnyBarber();
+    if (id === I.monRdv) return this.showMyAppointment();
+
     if (id === I.reserver) return this.showServices(0, 'reserver');
     if (id === I.modifier) return this.startManage('modifier');
     if (id === I.annuler) return this.startManage('annuler');
     if (id === I.autrePrestation) return this.showServices(0);
-    if (id === I.autreJour || id === I.changer) return this.showDays();
+    if (id === I.autreJour || id === I.changer) return this.backToDays();
+    if ((v = arg(I.jourReport)) !== null) return this.chooseReferralDay(v);
+    if ((v = arg(I.creneauReport)) !== null) return this.chooseReferralSlot(v);
+    if ((v = arg(I.pageReport)) !== null) return this.showReferralPage(v);
+    if ((v = arg(I.attenteSeul)) !== null) return this.waitlistForThisBarber(v);
     if (id === I.annulerNonAncien) return this.keepAppointment(null);
     if ((v = arg(I.annulerNon)) !== null) return this.keepAppointment(v);
     if (id === I.infos) return this.showWelcome(undefined, true);
+    const booking = [I.prestation, I.pagePrestations, I.jour, I.creneau, I.pageCreneaux, I.oui, I.attenteJour, I.attentePlage, I.attenteBarber, I.jourReport, I.creneauReport, I.pageReport, I.attenteSeul];
+    const exact: string[] = [I.autrePrestation, I.autreJour, I.changer, I.attente];
+    if (this.needsChoice && (exact.includes(id) || booking.some((prefix) => id.startsWith(prefix)))) return this.showWelcome(P.plusAJour);
     if (id === I.retard) {
       const late = await this.lateCandidate();
       return late ? this.askLateMinutes(late) : this.showWelcome(P.plusAJour);
@@ -388,6 +487,26 @@ class BookingFlow {
     }
   }
 
+  /**
+   * « Changer » / « Autre jour ». Depuis les créneaux d'un collègue (même numéro), on revient aux
+   * jours du barber de départ.
+   */
+  private async backToDays(): Promise<void> {
+    if (this.state.anyBarber) this.set({ barberId: null });
+    else await this.leaveReferral();
+    return this.showDays();
+  }
+
+  private async leaveReferral(): Promise<void> {
+    const origin = this.byId(this.state.referredFromBarberId);
+    const colleague = this.current;
+    // Arrivé avec un code sur le numéro du collègue : on reste chez lui.
+    if (!origin || !colleague || colleague.id === this.ctx.number.barberId) return;
+    const name = (await this.service(this.state.serviceId))?.name;
+    const [same] = name ? await candidatesFor(this.ctx.db, [origin], name) : [];
+    this.set({ barberId: origin.id, referredFromBarberId: null, serviceId: same?.service.id ?? null });
+  }
+
   /** Un clic qui n'a plus de sens dans l'état actuel. */
   private async lostContext(): Promise<void> {
     if (this.isModifying()) return this.showServices(0, 'modifier', P.plusAJour);
@@ -400,21 +519,32 @@ class BookingFlow {
 
   /** 1er message, ou (infoMode) la fiche du salon suivie du même menu, dans le même message. */
   private async showWelcome(prefix?: S.Prefix, infoMode = false): Promise<void> {
+    if (this.salonNumber) return this.showWho(prefix, { infoMode });
+    this.go('menu', { ...EMPTY_FLOW });
+    return this.showBarberWelcome(prefix, infoMode);
+  }
+
+  /** Le 1er message d'un barber : ses prestations. */
+  private async showBarberWelcome(prefix?: S.Prefix, infoMode = false): Promise<void> {
     const [list, upcoming, late] = await Promise.all([this.activeServices(), this.upcoming(), this.lateCandidate()]);
     const salonInfo = this.salonInfo();
     const showsInfo = infoMode && salonInfo !== null;
     const withRgpd = this.ctx.client.rgpdNoticeSentAt === null && !showsInfo;
-    this.go('menu', { ...EMPTY_FLOW });
     const screen = S.welcomeScreen({
-      barberName: this.ctx.barber.firstName,
+      barberName: this.barberLabel,
       services: list,
       upcoming,
       withRgpd,
       salonInfo,
       infoMode: showsInfo,
       lateRow: late !== null && !late.reported,
+      greeting: this.ctx.client.greeting,
       prefix,
     });
+    await this.sendWithRgpd(screen, withRgpd);
+  }
+
+  private async sendWithRgpd(screen: S.Screen, withRgpd: boolean): Promise<void> {
     const result = await this.send(screen);
     // En simulation, la phrase RGPD n'a pas vraiment été reçue : on ne la marque pas comme envoyée.
     if (withRgpd && result?.ok && !result.simulated) {
@@ -422,7 +552,90 @@ class BookingFlow {
     }
   }
 
+  // -------------------------------------------------------------------------
+  // Numéro du salon : « Avec qui ? »
+  // -------------------------------------------------------------------------
+
+  /** Le barber de son dernier RDV au salon (annulés exclus), parmi ceux de ce numéro. */
+  private async lastBarber(chairs: TeamBarber[]): Promise<TeamBarber | null> {
+    const rows = await this.ctx.db
+      .select({ barberId: appointments.barberId })
+      .from(appointments)
+      .where(and(eq(appointments.clientId, this.ctx.client.id), ne(appointments.status, 'annule')))
+      .orderBy(desc(appointments.createdAt))
+      .limit(5);
+    for (const r of rows) {
+      const found = chairs.find((b) => b.id === r.barberId);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  private async showWho(prefix?: S.Prefix, opts: { infoMode?: boolean; list?: boolean } = {}): Promise<void> {
+    this.go('menu', { ...EMPTY_FLOW });
+    const offered = await loadServices(this.ctx.db, this.chairs.map((b) => b.id));
+    const chairs = this.chairs.filter((b) => offered.some((s) => s.barberId === b.id));
+    // Un seul barber : pas de question à poser.
+    if (chairs.length <= 1) {
+      this.set({ barberId: chairs[0]?.id ?? null });
+      return this.showBarberWelcome(prefix, opts.infoMode);
+    }
+
+    const salonInfo = this.salonInfo();
+    const infoMode = opts.infoMode === true && salonInfo !== null;
+    const [upcoming, late, absences, usual] = await Promise.all([
+      this.upcoming(),
+      this.lateCandidate(),
+      findAbsences(this.ctx.db, chairs.map((b) => b.id), parisDate(this.ctx.now)),
+      this.lastBarber(chairs),
+    ]);
+    const choice = (b: TeamBarber) => ({ id: b.id, name: b.firstName, absent: absences.allDay.has(b.id) });
+    const withRgpd = this.ctx.client.rgpdNoticeSentAt === null && !infoMode;
+    const intro = infoMode ? `${salonInfo}\n` : fr.bonjour(this.ctx.salon.name, this.ctx.client.greeting ?? undefined);
+    const hasSalonInfo = !infoMode && salonInfo !== null;
+
+    const screen =
+      usual && !opts.list && !infoMode
+        ? S.usualBarberScreen({ intro, usual: choice(usual), upcoming, hasSalonInfo, withRgpd, prefix })
+        : S.barberListScreen({
+            intro,
+            barbers: chairs.map(choice),
+            upcoming,
+            lateRow: late !== null && !late.reported,
+            infoRow: hasSalonInfo,
+            withRgpd,
+            prefix,
+          });
+    await this.sendWithRgpd(screen, withRgpd);
+  }
+
+  private async chooseBarber(barberId: string): Promise<void> {
+    const barber = this.salonNumber ? this.chairs.find((b) => b.id === barberId) : null;
+    if (!barber) return this.showWelcome(P.plusAJour);
+    this.set({ ...EMPTY_FLOW, barberId: barber.id });
+    return this.showServices(0, 'reserver', { tag: 'avec', text: fr.equipe.avec(barber.firstName) });
+  }
+
+  private async chooseAnyBarber(): Promise<void> {
+    if (!this.salonNumber) return this.showWelcome(P.plusAJour);
+    this.set({ ...EMPTY_FLOW, anyBarber: true });
+    return this.showServices(0, 'reserver');
+  }
+
+  private async showMyAppointment(): Promise<void> {
+    const [upcoming, late] = await Promise.all([this.upcoming(), this.lateCandidate()]);
+    if (upcoming.length === 0) return this.showWelcome(P.aucunRdv);
+    await this.send(
+      S.myAppointmentScreen({ upcoming, lateRow: late !== null && !late.reported, infoRow: this.salonInfo() !== null }),
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Prestations, jours, créneaux
+  // -------------------------------------------------------------------------
+
   private async showServices(page: number, forcedIntent?: Intent, prefix?: S.Prefix): Promise<void> {
+    if (this.needsChoice) return this.showWelcome(prefix);
     const list = await this.activeServices();
     if (list.length === 0) return this.showWelcome(prefix);
     const intent: Intent = forcedIntent ?? (this.isModifying() ? 'modifier' : 'reserver');
@@ -453,11 +666,34 @@ class BookingFlow {
     const modifying = await this.modifying();
     if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
 
-    const days = await findBookableDays(this.ctx.db, this.query(service.durationMinutes));
-    // La liste d'attente n'a de sens que pour une nouvelle réservation, et si un jour est complet.
-    const fullDays = modifying ? [] : await findFullDays(this.ctx.db, this.query(service.durationMinutes));
+    let days;
+    let fullDays: string[] = [];
+    let referralDays: { date: string; complet: string; collegues: string[] }[] = [];
+    if (this.state.anyBarber) {
+      this.set({ barberId: null });
+      const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name);
+      days = await findTeamDays(this.ctx.db, candidates, this.ctx.now);
+      fullDays = await findTeamFullDays(this.ctx.db, candidates, this.ctx.now);
+    } else {
+      days = await findBookableDays(this.ctx.db, this.query(service.durationMinutes));
+      // La liste d'attente et le report n'ont de sens que pour une nouvelle réservation.
+      if (!modifying) {
+        fullDays = await findFullDays(this.ctx.db, this.query(service.durationMinutes));
+        referralDays = await this.referralDays(service, fullDays);
+      }
+    }
     this.go('jour', { day: null, page: 0, slotStartsAt: null, pendingToken: null });
-    await this.send(S.daysScreen({ service, days, today: parisDate(this.ctx.now), modifying, waitlist: fullDays.length > 0, prefix }));
+    await this.send(
+      S.daysScreen({
+        service,
+        days,
+        today: parisDate(this.ctx.now),
+        modifying,
+        waitlist: fullDays.length > 0,
+        referralDays,
+        prefix,
+      }),
+    );
   }
 
   private async chooseDay(date: string): Promise<void> {
@@ -473,10 +709,28 @@ class BookingFlow {
     return this.showSlots(service, this.state.day, page);
   }
 
+  /** « Peu importe » : les créneaux de tous les barbers qui font cette prestation. */
+  private async teamSlots(service: S.ServiceInfo, date: string): Promise<TeamSlot[]> {
+    const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name);
+    return findTeamSlots(this.ctx.db, candidates, date, this.ctx.now);
+  }
+
   private async showSlots(service: S.ServiceInfo, date: string, page: number, prefix?: S.Prefix): Promise<void> {
-    const slots = await findDaySlots(this.ctx.db, this.query(service.durationMinutes), date);
-    if (slots.length === 0) return this.showDays(prefix ?? P.jourPlein);
-    const screen = S.slotsScreen({ service, date, slots, page, prefix });
+    if (this.state.anyBarber) this.set({ barberId: null });
+    const team = this.state.anyBarber ? await this.teamSlots(service, date) : null;
+    const slots = team ? team.map((s) => s.start) : await findDaySlots(this.ctx.db, this.query(service.durationMinutes), date);
+    if (slots.length === 0) {
+      // Devenu complet : un collègue a peut-être de la place.
+      if (!team && (await this.referralDays(service, [date])).length > 0) return this.showReferral(date, 0, prefix);
+      return this.showDays(prefix ?? P.jourPlein);
+    }
+    const describe = team
+      ? (start: Date) => {
+          const s = team.find((t) => t.start.getTime() === start.getTime())!;
+          return fr.report.avecPrix(s.barber.firstName, s.service.priceCents);
+        }
+      : undefined;
+    const screen = S.slotsScreen({ service, date, slots, page, describe, prefix });
     this.go('creneau', { day: date, page: screen.page, slotStartsAt: null, pendingToken: null });
     await this.send(screen);
   }
@@ -484,17 +738,33 @@ class BookingFlow {
   private async chooseSlot(iso: string): Promise<void> {
     const start = new Date(iso);
     if (Number.isNaN(start.getTime())) return this.resendCurrent(P.plusAJour);
-    const service = await this.service(this.state.serviceId);
+    if (this.state.anyBarber) this.set({ barberId: null });
+    let service = await this.service(this.state.serviceId);
     if (!service) return this.lostContext();
     const modifying = await this.modifying();
     if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
 
-    if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
+    if (this.state.anyBarber) {
+      // On attribue le créneau à un barber libre.
+      const slot = (await this.teamSlots(service, parisDate(start))).find((s) => s.start.getTime() === start.getTime());
+      if (!slot) return this.showSlots(service, parisDate(start), 0, P.creneauPris);
+      service = slot.service;
+      this.set({ barberId: slot.barber.id, serviceId: slot.service.id });
+    } else if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
       return this.showSlots(service, parisDate(start), 0, P.creneauPris);
     }
     const token = newToken();
     this.go('recap', { day: parisDate(start), slotStartsAt: start, pendingToken: token });
-    await this.send(S.recapScreen({ start, service, token, oldStart: modifying?.startsAt }));
+    await this.send(S.recapScreen({ start, service, token, oldStart: modifying?.startsAt, barberName: this.recapName() }));
+  }
+
+  /** Le récap nomme le barber quand ce n'est pas évident : numéro de salon, ou chez un collègue. */
+  private recapName(): string | null {
+    const barber = this.current;
+    if (!barber) return null;
+    return this.salonNumber || barber.id !== this.ctx.number.barberId || this.state.referredFromBarberId
+      ? barber.firstName
+      : null;
   }
 
   private async resendRecap(prefix: S.Prefix): Promise<void> {
@@ -504,11 +774,11 @@ class BookingFlow {
     if (!service || !start || !token) return this.showWelcome(prefix);
     const modifying = await this.modifying();
     if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
-    if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
+    if (!this.current || !(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
       return this.showSlots(service, parisDate(start), 0, P.creneauPris);
     }
     this.go('recap');
-    await this.send(S.recapScreen({ start, service, token, oldStart: modifying?.startsAt, prefix }));
+    await this.send(S.recapScreen({ start, service, token, oldStart: modifying?.startsAt, barberName: this.recapName(), prefix }));
   }
 
   /** Clic sur « Oui » : on prend le code, on revérifie, on écrit le RDV. */
@@ -520,7 +790,8 @@ class BookingFlow {
 
     const service = await this.service(this.state.serviceId);
     const start = this.state.slotStartsAt;
-    if (!service || !start) {
+    const barber = this.current;
+    if (!service || !start || !barber) {
       this.set({ doneToken: previousDone });
       return this.showWelcome(P.plusAJour);
     }
@@ -528,19 +799,35 @@ class BookingFlow {
     if (this.isModifying() && !modifying) return this.showWelcome(P.rdvIntrouvable);
 
     const choice = { serviceId: service.id, startsAt: start, durationMinutes: service.durationMinutes, priceCents: service.priceCents };
+    const origin = modifying ? null : this.byId(this.state.referredFromBarberId);
     let result: WriteResult;
-    if (!(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))) {
+    if (
+      (origin && !(await this.referralStillOk(origin, barber, parisDate(start)))) ||
+      !(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), start))
+    ) {
       result = { ok: false, reason: 'pris' };
     } else if (modifying) {
       result = await rescheduleAppointment(this.ctx.db, { ...choice, appointmentId: modifying.id, clientId: this.ctx.client.id, now: this.ctx.now });
     } else {
-      result = await createAppointment(this.ctx.db, { ...choice, barberId: this.ctx.barber.id, clientId: this.ctx.client.id });
+      result = await createAppointment(this.ctx.db, {
+        ...choice,
+        barberId: barber.id,
+        clientId: this.ctx.client.id,
+        ...(origin ? { source: 'report_collegue' as const, referredFromBarberId: origin.id } : {}),
+      });
     }
 
     if (!result.ok) {
       this.set({ doneToken: previousDone });
       if (result.reason === 'introuvable') return this.showWelcome(P.rdvIntrouvable);
       this.ctx.log.info('Créneau pris entre le récap et le « Oui » : on repropose les créneaux');
+      // Chez un collègue depuis ce numéro : on revient aux créneaux des collègues.
+      if (origin && barber.id !== this.ctx.number.barberId) {
+        await this.leaveReferral();
+        const same = await this.service(this.state.serviceId);
+        if (same) return this.showSlots(same, parisDate(start), 0, P.creneauPris);
+        return this.showWelcome(P.creneauPris);
+      }
       return this.showSlots(service, parisDate(start), 0, P.creneauPris);
     }
 
@@ -551,7 +838,7 @@ class BookingFlow {
     if (modifying) {
       await enqueueFreedSlot(
         this.ctx.db,
-        { barberId: this.ctx.barber.id, startsAt: modifying.startsAt, eventId: `${modifying.id}:r${this.ctx.now.getTime()}`, excludeClientId: this.ctx.client.id },
+        { barberId: modifying.barberId, startsAt: modifying.startsAt, eventId: `${modifying.id}:r${this.ctx.now.getTime()}`, excludeClientId: this.ctx.client.id },
         this.ctx.now,
       );
     }
@@ -560,7 +847,7 @@ class BookingFlow {
     await this.send(
       S.confirmationScreen({
         kind: modifying ? 'modifie' : 'cree',
-        barberName: this.ctx.barber.firstName,
+        barberName: barber.firstName,
         start,
         serviceName: service.name,
         priceCents: service.priceCents,
@@ -588,6 +875,157 @@ class BookingFlow {
   }
 
   // -------------------------------------------------------------------------
+  // Report vers un collègue (le barber est complet)
+  // -------------------------------------------------------------------------
+
+  /** Le barber qui peut envoyer chez un collègue : jamais de report en chaîne, ni avec « Peu importe ». */
+  private referralOrigin(): TeamBarber | null {
+    const barber = this.current;
+    if (!barber || this.state.anyBarber || this.state.referredFromBarberId || this.isModifying()) return null;
+    return sendsReferral(barber) ? barber : null;
+  }
+
+  private async colleagueOptions(origin: TeamBarber, serviceName: string, date: string): Promise<ColleagueOption[]> {
+    return findColleagueOptions(this.ctx.db, { origin, team: this.ctx.team, serviceName, date, now: this.ctx.now });
+  }
+
+  /** Parmi les jours complets, ceux où un collègue a de la place. */
+  private async referralDays(service: S.ServiceInfo, fullDays: string[]) {
+    const origin = this.referralOrigin();
+    const out: { date: string; complet: string; collegues: string[] }[] = [];
+    if (!origin) return out;
+    // Un jour après l'autre (pooler Supabase), et pas plus qu'une liste ne peut en montrer.
+    for (const date of fullDays) {
+      if (out.length >= 8) break;
+      const options = await this.colleagueOptions(origin, service.name, date);
+      if (options.length > 0) out.push({ date, complet: origin.firstName, collegues: options.map((o) => o.barber.firstName) });
+    }
+    return out;
+  }
+
+  private async chooseReferralDay(date: string): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return this.resendCurrent(P.plusAJour);
+    return this.showReferral(date, 0);
+  }
+
+  private async showReferralPage(arg: string): Promise<void> {
+    const [date, page] = arg.split(':');
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return this.resendCurrent(P.plusAJour);
+    return this.showReferral(date, Number(page) || 0);
+  }
+
+  private async showReferral(date: string, page: number, prefix?: S.Prefix): Promise<void> {
+    const service = await this.service(this.state.serviceId);
+    if (!service) return this.lostContext();
+    const origin = this.referralOrigin();
+    if (!origin) return this.showDays(prefix ?? P.plusAJour);
+    // Une place s'est libérée chez lui entre-temps : on la propose.
+    if ((await findDaySlots(this.ctx.db, this.query(service.durationMinutes), date)).length > 0) {
+      return this.showSlots(service, date, 0, prefix);
+    }
+    const options = await this.colleagueOptions(origin, service.name, date);
+    if (options.length === 0) return this.showDays(prefix ?? P.jourPlein);
+    const screen = S.referralScreen({
+      date,
+      fullBarberName: origin.firstName,
+      colleagues: options.map((o) => ({ id: o.barber.id, name: o.barber.firstName, priceCents: o.service.priceCents, slots: o.slots })),
+      page,
+      prefix,
+    });
+    this.go('creneau', { day: date, page: screen.page, slotStartsAt: null, pendingToken: null });
+    await this.send(screen);
+  }
+
+  /** « rh:<barber>:<instant> » : disponibilité revérifiée, puis récap ici ou lien vers le collègue. */
+  private async chooseReferralSlot(arg: string): Promise<void> {
+    const cut = arg.indexOf(':');
+    const barberId = arg.slice(0, cut);
+    const start = new Date(arg.slice(cut + 1));
+    if (cut < 0 || Number.isNaN(start.getTime())) return this.resendCurrent(P.plusAJour);
+    const service = await this.service(this.state.serviceId);
+    if (!service) return this.lostContext();
+    const origin = this.referralOrigin();
+    if (!origin) return this.showDays(P.plusAJour);
+
+    const date = parisDate(start);
+    const option = (await this.colleagueOptions(origin, service.name, date)).find((o) => o.barber.id === barberId);
+    if (!option || !option.slots.some((s) => s.getTime() === start.getTime())) {
+      return this.showReferral(date, 0, P.creneauPris);
+    }
+    const { barber, service: theirs } = option;
+
+    // Il a son propre numéro (et il n'est pas sur ce numéro de salon) : le client lui écrit.
+    const sameNumber = !barber.number || barber.number.id === this.ctx.number.id || (this.salonNumber && barber.status !== 'loueur');
+    if (!sameNumber) {
+      const code = await createReferralCode(
+        this.ctx.db,
+        { whatsappNumberId: barber.number!.id, barberId: barber.id, originBarberId: origin.id, serviceId: theirs.id, startsAt: start },
+        this.ctx.now,
+      );
+      const digits = barber.number!.displayPhoneNumber.replace(/\D/g, '');
+      const url = `https://wa.me/${digits}?text=${encodeURIComponent(codeMessage(code))}`;
+      await this.send(S.referralLinkScreen({ barberName: barber.firstName, start, url }));
+      return;
+    }
+
+    const token = newToken();
+    this.go('recap', {
+      barberId: barber.id,
+      referredFromBarberId: origin.id,
+      serviceId: theirs.id,
+      day: date,
+      slotStartsAt: start,
+      pendingToken: token,
+    });
+    await this.send(S.recapScreen({ start, service: theirs, token, barberName: barber.firstName }));
+  }
+
+  /** Au « Oui » : le report est-il toujours permis, et le collègue toujours là ? */
+  private async referralStillOk(origin: TeamBarber, colleague: TeamBarber, date: string): Promise<boolean> {
+    if (!canRefer(origin, colleague)) return false;
+    // Arrivé par un code : il a pu choisir un autre jour chez ce barber, ses créneaux suffisent.
+    if (colleague.id === this.ctx.number.barberId) return true;
+    return !(await findAbsences(this.ctx.db, [colleague.id], date)).any.has(colleague.id);
+  }
+
+  /** « RDV-7F3K » envoyé sur le numéro du collègue : directement le récap du créneau choisi. */
+  private async redeemCode(code: string): Promise<void> {
+    const found = await claimReferralCode(this.ctx.db, { code, whatsappNumberId: this.ctx.number.id, now: this.ctx.now });
+    const invalid = { tag: 'code_invalide', text: fr.report.codeInvalide };
+    const barber = this.byId(found?.barberId ?? null);
+    const origin = this.byId(found?.originBarberId ?? null);
+    if (!found || !barber || !origin || !canRefer(origin, barber)) return this.showWelcome(invalid);
+
+    this.go('jour', { ...EMPTY_FLOW, intent: 'reserver', barberId: barber.id, referredFromBarberId: origin.id });
+    const service = await this.service(found.serviceId);
+    if (!service) return this.showWelcome(invalid);
+    this.set({ serviceId: service.id });
+
+    const date = parisDate(found.startsAt);
+    const absent = (await findAbsences(this.ctx.db, [barber.id], date)).any.has(barber.id);
+    if (absent || !(await isSlotAvailable(this.ctx.db, this.query(service.durationMinutes), found.startsAt))) {
+      return this.showSlots(service, date, 0, P.creneauPris);
+    }
+    const token = newToken();
+    this.go('recap', { day: date, slotStartsAt: found.startsAt, pendingToken: token });
+    const withRgpd = this.ctx.client.rgpdNoticeSentAt === null;
+    const screen = S.recapScreen({
+      start: found.startsAt,
+      service,
+      token,
+      barberName: barber.firstName,
+      // C'est le premier message qu'il reçoit de ce numéro : salutation et information RGPD.
+      prefix: {
+        tag: withRgpd ? 'code+info_rgpd' : 'code',
+        text: [fr.bonjour(barber.firstName, this.ctx.client.greeting ?? undefined), withRgpd ? fr.infoRgpd(barber.firstName) : null]
+          .filter(Boolean)
+          .join('\n'),
+      },
+    });
+    await this.sendWithRgpd(screen, withRgpd);
+  }
+
+  // -------------------------------------------------------------------------
   // Modifier / annuler
   // -------------------------------------------------------------------------
 
@@ -597,7 +1035,8 @@ class BookingFlow {
     // Un seul RDV : on saute la liste (un message de moins).
     if (upcoming.length === 1) return this.manage(upcoming[0]!, intent, prefix);
     this.go('choix_rdv', { ...EMPTY_FLOW, intent });
-    await this.send(S.chooseAppointmentScreen(upcoming, intent, prefix));
+    const withBarber = this.salonNumber || upcoming.some((a) => a.barberId !== this.ctx.number.barberId);
+    await this.send(S.chooseAppointmentScreen(upcoming, intent, prefix, withBarber));
   }
 
   private async chooseAppointment(appointmentId: string): Promise<void> {
@@ -615,8 +1054,10 @@ class BookingFlow {
       await this.send(S.confirmCancelScreen(appt, token, prefix));
       return;
     }
+    // On reste chez le barber de ce RDV, même pris chez un collègue.
+    this.set({ ...EMPTY_FLOW, intent: 'modifier', appointmentId: appt.id, barberId: appt.barberId });
     const service = await this.service(appt.serviceId);
-    this.set({ ...EMPTY_FLOW, intent: 'modifier', appointmentId: appt.id, serviceId: service?.id ?? null });
+    this.set({ serviceId: service?.id ?? null });
     if (!service) return this.showServices(0, 'modifier', prefix);
     return this.showDays(prefix);
   }
@@ -646,7 +1087,7 @@ class BookingFlow {
 
     await enqueueFreedSlot(
       this.ctx.db,
-      { barberId: this.ctx.barber.id, startsAt: appt.startsAt, eventId: `${appt.id}:c`, excludeClientId: this.ctx.client.id },
+      { barberId: appt.barberId, startsAt: appt.startsAt, eventId: `${appt.id}:c`, excludeClientId: this.ctx.client.id },
       this.ctx.now,
     );
     await this.linkFlowMessages(appt.id);
@@ -706,7 +1147,7 @@ class BookingFlow {
       this.ctx.now,
     );
     await this.send(
-      S.cancelledScreen({ id: a.id, startsAt: a.startsAt, endsAt: a.endsAt, serviceId: null, serviceName: null, priceCents: 0 }),
+      S.cancelledScreen(a),
       { always: true, appointmentId: a.id },
     );
     this.finishFlow(newToken());
@@ -717,7 +1158,7 @@ class BookingFlow {
   // -------------------------------------------------------------------------
 
   private lateCandidate(): Promise<LateCandidate | null> {
-    return findLateCandidate(this.ctx.db, { clientId: this.ctx.client.id, barberId: this.ctx.barber.id, now: this.ctx.now });
+    return findLateCandidate(this.ctx.db, { clientId: this.ctx.client.id, now: this.ctx.now });
   }
 
   /** Demande « t'as combien de retard ? », sans toucher à l'étape du parcours en cours. */
@@ -754,7 +1195,7 @@ class BookingFlow {
       case 'c':
         return this.imprevuRecap(a);
       case 'j':
-        return this.imprevuOtherDay(a.serviceId);
+        return this.imprevuOtherDay(a);
       case 'n':
         await this.send({ key: 'imprevu_refus', content: { type: 'text', body: fr.imprevu.pasDeSouci } }, linked);
         this.go('aucune', { ...EMPTY_FLOW });
@@ -764,19 +1205,20 @@ class BookingFlow {
     }
   }
 
-  private async imprevuOtherDay(serviceId: string | null, prefix?: S.Prefix): Promise<void> {
-    const service = await this.service(serviceId);
+  private async imprevuOtherDay(a: { barberId: string; serviceId: string | null }, prefix?: S.Prefix): Promise<void> {
+    this.set({ ...EMPTY_FLOW, intent: 'reserver', barberId: a.barberId });
+    const service = await this.service(a.serviceId);
     if (!service) return this.showServices(0, 'reserver', prefix);
-    this.set({ ...EMPTY_FLOW, intent: 'reserver', serviceId: service.id });
+    this.set({ serviceId: service.id });
     return this.showDays(prefix);
   }
 
   /** « Prendre avec Yanis » : récap d'abord. Le RDV n'est écrit qu'au « Oui », comme partout. */
-  private async imprevuRecap(a: { id: string; serviceId: string | null }, prefix?: S.Prefix): Promise<void> {
+  private async imprevuRecap(a: { id: string; barberId: string; serviceId: string | null }, prefix?: S.Prefix): Promise<void> {
     const slot = await findColleagueSlot(this.ctx.db, { appointmentId: a.id, now: this.ctx.now });
-    if (!slot) return this.imprevuOtherDay(a.serviceId, { tag: 'plus_de_collegue', text: fr.imprevu.plusDePlace });
+    if (!slot) return this.imprevuOtherDay(a, { tag: 'plus_de_collegue', text: fr.imprevu.plusDePlace });
     const token = newToken();
-    this.go('menu', { ...EMPTY_FLOW, pendingToken: token });
+    this.go('menu', { ...EMPTY_FLOW, pendingToken: token, barberId: a.barberId });
     await this.send({
       key: keyed('imprevu_recap', prefix),
       content: {
@@ -809,7 +1251,7 @@ class BookingFlow {
     const slot = await findColleagueSlot(this.ctx.db, { appointmentId: a.id, now: this.ctx.now });
     const result =
       slot && slot.startsAt.getTime() === Number(ms)
-        ? await createAppointment(this.ctx.db, { ...slot, clientId: this.ctx.client.id, source: 'report_collegue' })
+        ? await createAppointment(this.ctx.db, { ...slot, clientId: this.ctx.client.id, source: 'report_collegue', referredFromBarberId: a.barberId })
         : ({ ok: false, reason: 'pris' } as const);
     if (!slot || !result.ok) {
       this.set({ doneToken: previousDone });
@@ -828,7 +1270,6 @@ class BookingFlow {
         salonName: this.ctx.salon.name,
         address: this.ctx.salon.address,
         delayUrl: await publicUrlFor(this.ctx.db, this.ctx.publicBaseUrl, result.appointmentId),
-        manageLine: fr.imprevu.gererChezCollegue(slot.barberName),
       }),
       { always: true, appointmentId: result.appointmentId },
     );
@@ -842,7 +1283,14 @@ class BookingFlow {
   private async showWaitlistDays(prefix?: S.Prefix): Promise<void> {
     const service = await this.service(this.state.serviceId);
     if (!service || this.isModifying()) return this.lostContext();
-    const full = await findFullDays(this.ctx.db, this.query(service.durationMinutes));
+    let full: string[];
+    if (this.state.anyBarber) {
+      this.set({ barberId: null });
+      const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name);
+      full = await findTeamFullDays(this.ctx.db, candidates, this.ctx.now);
+    } else {
+      full = await findFullDays(this.ctx.db, this.query(service.durationMinutes));
+    }
     if (full.length === 0) return this.showDays(prefix);
     this.go('jour');
     await this.send(S.waitlistDaysScreen(service, full, prefix));
@@ -855,22 +1303,27 @@ class BookingFlow {
     await this.send(S.waitlistPlageScreen(date));
   }
 
-  /** Faut-il demander « ce barber seulement, ou peu importe » ? Seulement si le report est activé et qu'il y a un collègue. */
-  private async canChooseAnyBarber(): Promise<boolean> {
-    if (!this.ctx.referralEnabled || !this.ctx.salon.id) return false;
-    const [r] = await this.ctx.db
-      .select({ n: sql<number>`count(*)::int` })
-      .from(barbers)
-      .where(and(eq(barbers.salonId, this.ctx.salon.id), ne(barbers.id, this.ctx.barber.id), eq(barbers.active, true)));
-    return (r?.n ?? 0) > 0;
+  /** « Préviens-moi si Luffy se libère » (depuis les créneaux des collègues) : ce barber seulement. */
+  private async waitlistForThisBarber(date: string): Promise<void> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return this.resendCurrent(P.plusAJour);
+    if (!(await this.service(this.state.serviceId))) return this.lostContext();
+    this.go('jour');
+    await this.send(S.waitlistPlageScreen(date, true));
+  }
+
+  /** Faut-il demander « ce barber seulement, ou peu importe » ? Seulement si le report est activé et qu'un collègue reçoit. */
+  private canChooseAnyBarber(): boolean {
+    const barber = this.barber;
+    return sendsReferral(barber) && this.ctx.team.some((b) => b.id !== barber.id && receivesReferral(b));
   }
 
   private async chooseWaitlistPlage(arg: string): Promise<void> {
     const [date, key] = arg.split(':');
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !key || !isPlageKey(key)) return this.resendCurrent(P.plusAJour);
-    if (await this.canChooseAnyBarber()) {
+    if (this.state.anyBarber) return this.registerWaitlist(date, key, true);
+    if (this.canChooseAnyBarber()) {
       this.go('jour');
-      await this.send(S.waitlistBarberScreen(date, key, this.ctx.barber.firstName));
+      await this.send(S.waitlistBarberScreen(date, key, this.barber.firstName));
       return;
     }
     return this.registerWaitlist(date, key, false);
@@ -886,19 +1339,19 @@ class BookingFlow {
 
   private async registerWaitlist(date: string, key: PlageKey, anyBarber: boolean): Promise<void> {
     const service = await this.service(this.state.serviceId);
-    if (!service || !this.ctx.salon.id) return this.lostContext();
+    if (!service) return this.lostContext();
     const { from, to } = plageRange(date, key);
     const entry = await registerEntry(this.ctx.db, {
       clientId: this.ctx.client.id,
       salonId: this.ctx.salon.id,
-      barberId: anyBarber ? null : this.ctx.barber.id,
+      barberId: anyBarber ? null : this.barber.id,
       serviceId: service.id,
       from,
       to,
       now: this.ctx.now,
     });
     if (!entry) return this.showWaitlistDays(P.plageFinie);
-    const text = entry.created ? fr.attenteNotee(date, fr.plages[key], anyBarber ? null : this.ctx.barber.firstName) : fr.attenteDejaNotee;
+    const text = entry.created ? fr.attenteNotee(date, fr.plages[key], anyBarber ? null : this.barber.firstName) : fr.attenteDejaNotee;
     await this.send(S.waitlistDoneScreen(text), { always: true });
     this.go('aucune', { ...EMPTY_FLOW, botMessages: 0 });
     this.restartFlow = true;

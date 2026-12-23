@@ -3,12 +3,16 @@
  * occupation du fauteuil.
  */
 import { and, asc, eq, gt, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from '../db/client.js';
 import { isOverlapError } from '../db/errors.js';
-import { appointments, clients, services, timeBlocks, workingHours } from '../db/schema.js';
+import { appointments, barbers, clients, services, timeBlocks, workingHours } from '../db/schema.js';
 import { BUSY_STATUSES } from './availability.js';
 import { UPCOMING_STATUSES } from './appointments.js';
 import { addDays, isoWeekday, parisDate, parisDateTime, timeToMinutes } from './time.js';
+
+/** Le barber qui a envoyé le client (« reporté depuis … »). */
+const referrers = alias(barbers, 'referrers');
 
 const dayBounds = (day: string) => ({ from: parisDateTime(day, 0), to: parisDateTime(addDays(day, 1), 0) });
 
@@ -20,6 +24,8 @@ export interface PlanningAppt {
   serviceName: string | null;
   priceCents: number;
   clientFirstName: string | null;
+  /** « Reporté depuis <barber> ». */
+  referredFromName: string | null;
   clientWaId: string | null;
   notifiedShiftMinutes: number;
   imprevuNotifiedAt: Date | null;
@@ -49,6 +55,7 @@ export async function loadPlanning(db: Db, barberId: string, day: string) {
         priceCents: appointments.priceCents,
         clientFirstName: clients.firstName,
         clientWaId: clients.waId,
+        referredFromName: referrers.firstName,
         notifiedShiftMinutes: appointments.notifiedShiftMinutes,
         imprevuNotifiedAt: appointments.imprevuNotifiedAt,
         imprevuAt: appointments.imprevuAt,
@@ -56,6 +63,7 @@ export async function loadPlanning(db: Db, barberId: string, day: string) {
       .from(appointments)
       .leftJoin(services, eq(services.id, appointments.serviceId))
       .leftJoin(clients, eq(clients.id, appointments.clientId))
+      .leftJoin(referrers, eq(referrers.id, appointments.referredFromBarberId))
       .where(
         and(
           eq(appointments.barberId, barberId),

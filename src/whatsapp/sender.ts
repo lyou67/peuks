@@ -107,6 +107,9 @@ export interface SenderOptions {
   log?: SenderLog;
 }
 
+/** La base ne distingue pas le bouton « lien » des autres messages à boutons. */
+const recordedType = (c: OutboundContent) => (c.type === 'cta_url' ? 'buttons' : c.type);
+
 const silentLog: SenderLog = { info() {}, error() {} };
 
 export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): Sender {
@@ -211,7 +214,7 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
         clientId: req.clientId ?? null,
         appointmentId: req.appointmentId ?? null,
         category: req.category,
-        type: req.content.type,
+        type: recordedType(req.content),
         messageKey: req.messageKey,
         purpose: 'conversation',
         sendKey: req.sendKey ?? null,
@@ -291,7 +294,7 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
           appointmentId: req.appointmentId ?? null,
           freedSlotKey: req.freedSlotKey ?? null,
           category: mode === 'libre' ? 'service' : 'utility',
-          type: content.type,
+          type: recordedType(content),
           messageKey,
           purpose: req.purpose,
           sendKey: req.sendKey,

@@ -68,7 +68,7 @@ export interface LateCandidate {
 /** Le RDV d'aujourd'hui pour lequel ce client peut annoncer un retard (null s'il n'en a pas). */
 export async function findLateCandidate(
   db: Db,
-  opts: { clientId: string; barberId: string; now: Date },
+  opts: { clientId: string; barberId?: string; now: Date },
 ): Promise<LateCandidate | null> {
   const day = parisDate(opts.now);
   const rows = await db
@@ -77,7 +77,7 @@ export async function findLateCandidate(
     .where(
       and(
         eq(appointments.clientId, opts.clientId),
-        eq(appointments.barberId, opts.barberId),
+        opts.barberId ? eq(appointments.barberId, opts.barberId) : undefined,
         inArray(appointments.status, [...UPCOMING_STATUSES]),
         gt(appointments.startsAt, new Date(opts.now.getTime() - LATE_REPORT_GRACE_MINUTES * MIN)),
         lt(appointments.startsAt, parisDateTime(addDays(day, 1), 0)),

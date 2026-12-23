@@ -2,7 +2,7 @@
  * Inscriptions à la liste d'attente (table waitlist_entries) : un client, un barber (ou « peu
  * importe »), une plage horaire. L'inscription expire à la fin de la plage demandée.
  */
-import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { clients, services, waitlistEntries, whatsappNumbers } from '../db/schema.js';
 import { enqueue } from '../jobs/queue.js';
@@ -104,8 +104,8 @@ export interface WaitlistLine {
 
 /**
  * Inscriptions vivantes qui touchent la période (écran barber) : celles qui visent CE barber, et les
- * « peu importe le barber » de SES clients (ceux de son numéro). Jamais les clients d'un collègue :
- * un loueur garde ses clients pour lui (CLAUDE.md §5).
+ * « peu importe le barber » de SES clients (ceux de son numéro, et ceux du numéro du salon s'il est
+ * salarié). Jamais les clients d'un collègue : un loueur garde ses clients pour lui (CLAUDE.md §5).
  */
 export async function listWaitlistForBarber(
   db: Db,
@@ -129,7 +129,13 @@ export async function listWaitlistForBarber(
       and(
         or(
           eq(waitlistEntries.barberId, opts.barberId),
-          and(isNull(waitlistEntries.barberId), eq(whatsappNumbers.barberId, opts.barberId)),
+          and(
+            isNull(waitlistEntries.barberId),
+            or(
+              eq(whatsappNumbers.barberId, opts.barberId),
+              eq(whatsappNumbers.salonId, sql`(select salon_id from barbers where id = ${opts.barberId} and status <> 'loueur')`),
+            ),
+          ),
         ),
         inArray(waitlistEntries.status, [...LIVE]),
         gt(waitlistEntries.expiresAt, opts.now),

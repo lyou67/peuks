@@ -24,6 +24,8 @@ export type OutboundContent =
   | { type: 'text'; body: string }
   | { type: 'buttons'; body: string; buttons: ReplyButton[]; footer?: string }
   | { type: 'list'; body: string; buttonLabel: string; sections: ListSection[]; header?: string; footer?: string }
+  /** Un bouton qui ouvre un lien (aucun webhook au clic). */
+  | { type: 'cta_url'; body: string; buttonLabel: string; url: string }
   /**
    * Modèle Meta approuvé (fenêtre de 24 h fermée). Variables NOMMÉES ; chaque bouton « réponse
    * rapide » renvoie son payload quand le client clique (webhook de type « button »).
@@ -89,6 +91,21 @@ export function buildPayload(to: string, content: OutboundContent): Record<strin
           action: {
             buttons: content.buttons.map((b) => ({ type: 'reply', reply: { id: b.id, title: b.title } })),
           },
+        },
+      };
+    }
+
+    case 'cta_url': {
+      // Doc Meta « interactive CTA URL button », vérifiée le 23/12/2026.
+      assertMaxLength(content.body, LIMITS.buttons.body, 'Texte du message à lien');
+      assertMaxLength(content.buttonLabel, LIMITS.buttons.buttonTitle, 'Bouton du lien');
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          body: { text: content.body },
+          action: { name: 'cta_url', parameters: { display_text: content.buttonLabel, url: content.url } },
         },
       };
     }

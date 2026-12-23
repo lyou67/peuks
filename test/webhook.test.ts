@@ -166,7 +166,7 @@ describe('POST /webhook', () => {
     });
   });
 
-  it('numéro rattaché à un salon (pas à un barber) → pas encore géré : rien envoyé, pas de plantage', async () => {
+  it('numéro de salon sans aucun barber : rien envoyé, pas de plantage', async () => {
     const [salon] = await db.insert(salons).values({ name: 'Salon unique' }).returning();
     await db.insert(whatsappNumbers).values({ phoneNumberId: '222', displayPhoneNumber: '+33 2', salonId: salon!.id, kind: 'test' });
     const res = await post(textWebhook({ phoneNumberId: '222' }));

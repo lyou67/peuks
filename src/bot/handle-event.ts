@@ -15,6 +15,7 @@ import type { Sender } from '../whatsapp/sender.js';
 import { findBarberByPersonalPhone, findManagerByPhone, recordBarberInbound, recordManagerInbound } from '../whatsapp/contacts.js';
 import { handleBarberButton } from './barber-buttons.js';
 import { handleClientMessage } from './flow.js';
+import { loadTeam } from '../agenda/team.js';
 import type { Policy } from '../reminders/rules.js';
 
 /** Valeur par défaut de MAX_BOT_MESSAGES_PER_BOOKING. */
@@ -47,20 +48,8 @@ async function findNumber(db: Db, phoneNumberId: string) {
     .select({
       id: whatsappNumbers.id,
       phoneNumberId: whatsappNumbers.phoneNumberId,
+      barberId: whatsappNumbers.barberId,
       salonId: salons.id,
-      barberId: barbers.id,
-      barberName: barbers.firstName,
-      barberStatus: barbers.status,
-      barberReferral: barbers.colleagueReferralEnabled,
-      salonReferral: salons.colleagueReferralEnabled,
-      slotStepMinutes: barbers.slotStepMinutes,
-      minBookingNoticeMinutes: barbers.minBookingNoticeMinutes,
-      own: {
-        paymentMethods: barbers.paymentMethods,
-        displayedPrices: barbers.displayedPrices,
-        childMinAge: barbers.childMinAge,
-        latePolicy: barbers.latePolicy,
-      },
       salon: {
         name: salons.name,
         address: salons.address,
@@ -226,15 +215,13 @@ async function handleMessage(
     return;
   }
 
-  if (
-    !number.barberId ||
-    number.barberName === null ||
-    number.barberStatus === null ||
-    number.slotStepMinutes === null ||
-    number.minBookingNoticeMinutes === null
-  ) {
-    // Option « numéro unique du salon » (le bot demanderait « Avec qui ? ») : pas encore construite.
-    log.warn('Numéro rattaché à un salon et non à un barber : parcours pas encore géré, pas de réponse');
+  if (!number.salonId || !number.salon) {
+    log.warn('Numéro sans salon : pas de réponse');
+    return;
+  }
+  const team = await loadTeam(db, number.salonId, number.barberId);
+  if (!number.barberId && !team.some((b) => b.status !== 'loueur')) {
+    log.warn('Numéro de salon sans aucun barber : pas de réponse');
     return;
   }
 
@@ -247,35 +234,11 @@ async function handleMessage(
       maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
       ...(deps.policy ? { policy: deps.policy } : {}),
       publicBaseUrl: deps.publicBaseUrl,
-      referralEnabled: (number.barberStatus === 'loueur' ? number.barberReferral : number.salonReferral) ?? false,
-      number: { id: number.id, phoneNumberId: number.phoneNumberId },
+      number: { id: number.id, phoneNumberId: number.phoneNumberId, barberId: number.barberId },
+      team,
       sendKeyPrefix: `reply:${event.wamid}`,
-      barber: {
-        id: number.barberId,
-        firstName: number.barberName,
-        status: number.barberStatus,
-        slotStepMinutes: number.slotStepMinutes,
-        minBookingNoticeMinutes: number.minBookingNoticeMinutes,
-        ownProfile: {
-          paymentMethods: number.own?.paymentMethods ?? null,
-          displayedPrices: number.own?.displayedPrices ?? null,
-          childMinAge: number.own?.childMinAge ?? null,
-          latePolicy: number.own?.latePolicy ?? null,
-        },
-      },
-      salon: {
-        ...(number.salonId ? { id: number.salonId } : {}),
-        name: number.salon?.name ?? '',
-        address: number.salon?.address ?? null,
-        accessInfo: number.salon?.accessInfo ?? null,
-        paymentMethods: number.salon?.paymentMethods ?? null,
-        displayedPrices: number.salon?.displayedPrices ?? null,
-        childMinAge: number.salon?.childMinAge ?? null,
-        latePolicy: number.salon?.latePolicy ?? null,
-        googleReviewUrl: number.salon?.googleReviewUrl ?? null,
-        reviewPsEnabled: number.salon?.reviewPsEnabled ?? false,
-      },
-      client: { id: client.id, waId: event.from, rgpdNoticeSentAt: client.rgpdNoticeSentAt },
+      salon: { id: number.salonId, ...number.salon },
+      client: { id: client.id, waId: event.from, rgpdNoticeSentAt: client.rgpdNoticeSentAt, greeting: client.greeting },
     },
     content,
   );

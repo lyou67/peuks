@@ -131,11 +131,11 @@ describe('le message au client', () => {
     expect(sami.titles()).toEqual(['Autre jour', "J'annule"]);
   });
 
-  it('collègue loueur qui n’a pas activé le report : pas proposé ; une fois activé, proposé', async () => {
-    const yanis = await addYanis({ status: 'loueur', ownReferral: false });
+  it('collègue loueur : proposé seulement s’il a activé « recevoir » (« envoyer » ne suffit pas)', async () => {
+    const yanis = await addYanis({ status: 'loueur', ownReferral: true });
     const a = await rdv(15);
     expect(await findColleagueSlot(h.db, { appointmentId: a.id, now: h.now })).toBeNull();
-    await h.db.update(barbers).set({ colleagueReferralEnabled: true }).where(eq(barbers.id, yanis.id));
+    await h.db.update(barbers).set({ colleagueReceiveEnabled: true }).where(eq(barbers.id, yanis.id));
     expect((await findColleagueSlot(h.db, { appointmentId: a.id, now: h.now }))?.barberName).toBe('Yanis');
   });
 
@@ -221,7 +221,7 @@ describe('les choix du client', () => {
     expect(mine).toHaveLength(2);
     expect(mine.find((x) => x.barberId === yanis.id)).toMatchObject({ status: 'confirme', source: 'report_collegue', startsAt: at(15) });
     expect(sami.body()).toContain("C'est calé avec Yanis");
-    expect(sami.body()).toContain('préviens Yanis au salon');
+    expect(sami.body()).toContain('Pour modifier ou annuler, écris-moi ici.');
   });
 
   it('double clic sur « Oui » : un seul RDV chez Yanis', async () => {
