@@ -296,6 +296,8 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Migration `0010_report_collegue` (table `referral_codes` avec RLS ; colonnes sur `appointments`, `barbers`, `clients`, `conversations`) : **appliquée sur Supabase le 23/12/2026** (table, RLS, colonnes et 7 clés étrangères vérifiées).
 - Limites connues : un RDV pris par le lien `wa.me` se modifie depuis le numéro du collègue, pas depuis le premier ; les anciens RDV ne sont pas comptés comme reportés.
 
+**Panne du 23/12/2026, corrigée** : après un parcours, le barber choisi (et « Peu importe ») restait en mémoire ; une fois le collègue retiré, le bot répondait « pas encore ouverts ». Toute nouvelle colonne de `conversations` doit être remise à zéro par `EMPTY_FLOW` (le typage l'impose).
+
 **Testé sur un vrai téléphone le 23/12/2026** : report sur le même numéro (RDV chez le collègue de démo, « reporté depuis Karim », puis annulé). Pas encore : lien `wa.me`, « Avec qui ? », loueurs.
 
 **Prochaine étape : l'étape 6. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
