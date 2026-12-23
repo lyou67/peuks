@@ -1,6 +1,6 @@
 # Peuks : où on en est
 
-## Étape 5bis, report vers un collègue : codée le 23 décembre 2026, pas encore en ligne
+## Étape 5bis, report vers un collègue : poussée le 23 décembre 2026
 
 - Barber complet : la liste des jours montre « Karim complet · Yanis dispo », avec les heures et le prix de Yanis (2 collègues au plus).
 - Numéro différent : lien WhatsApp avec un code valable 30 min ; Yanis ne voit rien tant que le client ne lui écrit pas.
@@ -9,7 +9,7 @@
 - Le bot rend le bonjour : « Wesh », « Salam », « Bonsoir »… sinon « Salut ».
 - Le RDV porte « reporté depuis Karim » et compte dans son bilan.
 
-**Ce qui reste** : pousser le code (la migration 0010 est sur Supabase depuis le 23/12/2026), tester sur un vrai téléphone.
+**Ce qui reste** : tester sur un vrai téléphone (la migration 0010 est sur Supabase).
 
 ## Site vitrine : codé le 19 décembre 2026, pas encore en ligne
 
