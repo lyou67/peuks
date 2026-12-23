@@ -14,6 +14,7 @@ import { clientLateHandlers } from './delays/client-late.js';
 import { appFileRoutes } from './web/app-files.js';
 import { publicRoutes } from './web/public.js';
 import { IMPREVU_JOB, imprevuHandler } from './imprevu/imprevu.js';
+import { findAlerts } from './monitoring/surveillance.js';
 import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
 import { createWorker, type JobHandler } from './jobs/worker.js';
 import { reminderHandlers } from './reminders/jobs.js';
@@ -48,6 +49,8 @@ export interface AppDeps {
   policy?: Partial<Policy>;
   /** Attente du worker entre deux tours quand il n'y a rien à faire (WORKER_POLL_MS). */
   workerPollMs?: number;
+  /** Vérifie le token Meta pour /surveillance (absent en simulation). */
+  checkMeta?: () => Promise<string | null>;
 }
 
 function safeEqual(a: string, b: string): boolean {
@@ -114,6 +117,17 @@ export function buildApp(deps: AppDeps) {
   });
 
   app.get('/health', async () => ({ status: 'ok' }));
+
+  // Interrogée par un service extérieur, qui prévient par e-mail. Publique : elle ne dit rien d'autre.
+  app.get('/surveillance', async (_req, reply) => {
+    const alerts = await findAlerts({ db: deps.db, now: clock(), checkMeta: deps.checkMeta });
+    if (alerts.length > 0) app.log.error({ alerts }, 'Surveillance : erreur');
+    return reply
+      .code(alerts.length > 0 ? 503 : 200)
+      .header('cache-control', 'no-store')
+      .type('text/plain; charset=utf-8')
+      .send(alerts.length > 0 ? 'erreur' : 'ok');
+  });
 
   // Vérification de l'URL du webhook par Meta (une seule fois, à la configuration).
   app.get('/webhook', async (req, reply) => {

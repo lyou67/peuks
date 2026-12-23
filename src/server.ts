@@ -6,6 +6,7 @@ import { buildApp } from './app.js';
 import { loadDotEnv, readConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { planCheckinTick } from './delays/checkin.js';
+import { createMetaCheck } from './monitoring/surveillance.js';
 import { createDryRunGraphApi } from './whatsapp/dry-run.js';
 import { createGraphApi } from './whatsapp/graph-api.js';
 import { systemClock } from './clock.js';
@@ -64,6 +65,9 @@ const app = buildApp({
   ...(config.sessionSecret ? { sessionSecret: config.sessionSecret } : {}),
   ...(config.publicBaseUrl ? { publicBaseUrl: config.publicBaseUrl } : {}),
   secureCookies: config.isProduction,
+  ...(config.whatsappDryRun
+    ? {}
+    : { checkMeta: createMetaCheck({ db, version: config.graphApiVersion, accessToken: config.whatsappAccessToken, clock: systemClock }) }),
 });
 if (!config.sessionSecret) app.log.warn('SESSION_SECRET absent : écran barber désactivé (le bot marche).');
 

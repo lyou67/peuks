@@ -24,6 +24,9 @@ import { buildPayload, type FreeContent, type OutboundContent } from './payloads
 import { freeContent, templateContent, type TemplateMessage } from './templates.js';
 import { capReason, chooseMode, isCappedPurpose, isWindowOpen, type CapLimits, type Purpose, type SendMode } from './window.js';
 
+/** Début du message d'erreur d'un envoi que Meta a refusé (et non d'une panne réseau). */
+export const META_REFUSAL = '[refus Meta ';
+
 export type MessageCategory = 'service' | 'utility' | 'marketing';
 export type { Purpose } from './window.js';
 
@@ -179,7 +182,9 @@ export function createSender(db: Db, api: GraphApi, opts: SenderOptions = {}): S
         // la clé : la tâche rejouée n'enverra rien (mieux vaut rien qu'un doublon).
         .set({ status: 'failed', errorCode: code, statusUpdatedAt: clock(), ...(refused ? { sendKey: null } : {}) })
         .where(eq(outboundMessages.id, outboundId));
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      const message = err instanceof Error ? err.message : String(err);
+      // Marqué pour la surveillance : un refus de Meta se compte sur les messages, pas sur les tâches.
+      return { ok: false, error: refused ? `${META_REFUSAL}${code}] ${message}` : message };
     }
   }
 

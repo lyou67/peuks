@@ -25,7 +25,8 @@
     "barber:depart": "tsx scripts/barber.ts depart",
     "db:check-skip-locked": "tsx scripts/check-skip-locked.ts",
     "client:supprimer": "tsx scripts/client-supprimer.ts",
-    "salon:installer": "tsx scripts/salon-installer.ts"
+    "salon:installer": "tsx scripts/salon-installer.ts",
+    "alertes": "tsx scripts/alerts.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
