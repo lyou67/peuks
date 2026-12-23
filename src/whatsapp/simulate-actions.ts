@@ -7,10 +7,11 @@ import { and, asc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { UPCOMING_STATUSES } from '../agenda/appointments.js';
 import { loadDayDelay, pressDelay, type DelayKind } from '../agenda/delays.js';
 import { findDaySlots } from '../agenda/availability.js';
+import { loadServices } from '../agenda/team.js';
 import { addDays, isoWeekday, parisDate, parisDateTime, timeToMinutes } from '../agenda/time.js';
 import type { Db } from '../db/client.js';
-import { installDemoAgenda } from '../db/demo-agenda.js';
-import { appointments, barbers, clients, jobs, salons, whatsappNumbers, workingHours } from '../db/schema.js';
+import { DEMO_BLOCK_REASON, installDemoAgenda } from '../db/demo-agenda.js';
+import { appointments, barbers, clients, jobs, salons, timeBlocks, whatsappNumbers, workingHours } from '../db/schema.js';
 import { DELAY_ALERT_JOB } from '../agenda/delays.js';
 import { CHECKIN_JOB, checkinDecision } from '../delays/checkin.js';
 import { TIMEOUT_JOB } from '../delays/client-late.js';
@@ -56,6 +57,8 @@ export async function simulateColleague(db: Db, opts: { phoneNumberId: string; o
     const [salon] = await db.select().from(salons).where(eq(salons.id, origin.salonId));
     await installDemoAgenda(db, { barberId: yanis!.id, salonId: origin.salonId, today, address: salon!.address ?? '12 rue Oberkampf, 75011 Paris' });
   }
+  // Le congé et le blocage de l'agenda de démo tomberaient parfois sur le jour à tester.
+  await db.delete(timeBlocks).where(and(eq(timeBlocks.barberId, yanis!.id), eq(timeBlocks.reason, DEMO_BLOCK_REASON)));
   await db.update(salons).set({ colleagueReferralEnabled: true }).where(eq(salons.id, origin.salonId));
   if (opts.ownNumber) {
     await db
@@ -88,26 +91,35 @@ export async function removeSimulatedColleague(db: Db, opts: { phoneNumberId: st
 export async function simulateFullDay(db: Db, opts: { phoneNumberId: string; now: Date }): Promise<string> {
   const barber = await barberOf(db, opts.phoneNumberId);
   const hours = await db.select().from(workingHours).where(eq(workingHours.barberId, barber.id));
+  // Complet pour TOUTES ses prestations : on remplit à la durée de la plus courte.
+  const offered = await loadServices(db, [barber.id]);
+  const shortest = Math.min(barber.slotStepMinutes, ...offered.map((s) => s.durationMinutes));
   for (let i = 1; i <= 14; i++) {
     const date = addDays(parisDate(opts.now), i);
     const ranges = hours.filter((h) => h.weekday === isoWeekday(date));
     if (ranges.length === 0) continue;
-    const free = await findDaySlots(db, { barber, durationMinutes: barber.slotStepMinutes, now: opts.now }, date);
+    const query = { barber, durationMinutes: shortest, now: opts.now };
+    let free = await findDaySlots(db, query, date);
     if (free.length === 0) continue;
-    for (const start of free) {
-      await createAppointmentAsBarber(db, barber.id, start, barber.slotStepMinutes);
+    let added = 0;
+    // Deux passes au besoin : un faux RDV qui en chevaucherait un autre est ignoré.
+    while (free.length > 0) {
+      for (const start of free) added += await createAppointmentAsBarber(db, barber.id, start, shortest);
+      free = await findDaySlots(db, query, date);
     }
-    return `${barber.firstName} est complet le ${jourCourt(date)} (${free.length} faux RDV, sans client).`;
+    return `${barber.firstName} est complet le ${jourCourt(date)} (${added} faux RDV, sans client).`;
   }
   throw new Error(`Aucun jour à remplir pour ${barber.firstName}.`);
 }
 
 /** Un faux RDV sans client, seulement pour occuper la place. Un chevauchement est ignoré. */
-async function createAppointmentAsBarber(db: Db, barberId: string, start: Date, minutes: number) {
-  await db
+async function createAppointmentAsBarber(db: Db, barberId: string, start: Date, minutes: number): Promise<number> {
+  const rows = await db
     .insert(appointments)
     .values({ barberId, startsAt: start, endsAt: new Date(start.getTime() + minutes * 60_000), status: 'confirme', source: 'barber' })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: appointments.id });
+  return rows.length;
 }
 
 /** `lien` : le numéro Meta visé par le dernier lien wa.me reçu. */
