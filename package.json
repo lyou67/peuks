@@ -18,6 +18,11 @@
     "access:link": "tsx scripts/access-link.ts",
     "meta:templates": "tsx scripts/meta-templates.ts",
     "couts": "tsx scripts/costs.ts",
+    "salon:gerant": "tsx scripts/barber.ts gerant",
+    "salon:test-acces": "tsx scripts/salon-test-acces.ts",
+    "barber:lien": "tsx scripts/barber.ts lien",
+    "barber:statut": "tsx scripts/barber.ts statut",
+    "barber:depart": "tsx scripts/barber.ts depart",
     "db:check-skip-locked": "tsx scripts/check-skip-locked.ts"
   },
   "license": "UNLICENSED",

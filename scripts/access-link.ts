@@ -1,6 +1,6 @@
 /**
  * Liens d'accès à l'écran barber, en ligne de commande (pour Memolyou).
- * Seul moyen de donner son lien à un barber LOUEUR : le gérant ne peut pas le faire (§5).
+ * Seul Peuks peut donner son lien à un barber LOUEUR (§5) : ici, ou avec `npm run barber:lien`.
  *
  * Usage :
  *   npm run access:link -- --liste [--salon "Salon Test"]
