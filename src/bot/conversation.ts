@@ -12,9 +12,18 @@ export type ConversationPatch = Partial<Omit<typeof conversations.$inferInsert, 
 /** Après 24 h sans message du client, on repart de zéro (et le compteur de messages aussi). */
 export const CONVERSATION_RESET_MS = 24 * 60 * 60 * 1000;
 
-/** Champs remis à zéro quand un parcours se termine ou repart du début. */
+/** Ce qui survit d'un parcours à l'autre : tout le reste DOIT être dans EMPTY_FLOW. */
+type Kept = 'step' | 'doneToken' | 'botMessages' | 'flowStartedAt' | 'lastInboundAt' | 'updatedAt';
+
+/**
+ * Champs remis à zéro quand un parcours se termine ou repart du début. Une nouvelle colonne de
+ * `conversations` oubliée ici ne compile pas (panne du 23/12/2026 : le barber choisi restait).
+ */
 export const EMPTY_FLOW = {
   intent: null,
+  barberId: null,
+  referredFromBarberId: null,
+  anyBarber: false,
   serviceId: null,
   day: null,
   page: 0,
@@ -22,7 +31,7 @@ export const EMPTY_FLOW = {
   appointmentId: null,
   pendingToken: null,
   nudged: false,
-} satisfies ConversationPatch;
+} satisfies Required<Omit<ConversationPatch, Kept>>;
 
 export async function loadConversation(db: Db, clientId: string, now: Date): Promise<Conversation> {
   await db

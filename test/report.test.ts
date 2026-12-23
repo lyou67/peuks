@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadPlanning } from '../src/agenda/day.js';
 import { installDemoAgenda } from '../src/db/demo-agenda.js';
 import { parisDateTime } from '../src/agenda/time.js';
-import { appointments, barbers, clients, referralCodes, salons, services, timeBlocks, waitlistEntries, whatsappNumbers } from '../src/db/schema.js';
+import { appointments, barbers, clients, conversations, referralCodes, salons, services, timeBlocks, waitlistEntries, whatsappNumbers } from '../src/db/schema.js';
 import { loadFigures } from '../src/summary/figures.js';
 import { createHarness, type Harness, type Payload } from './harness.js';
 
@@ -257,6 +257,58 @@ describe('même numéro', () => {
     await salonReport(false);
     await c.choix('Oui');
     expect(await mine()).toHaveLength(0);
+  });
+});
+
+/** Panne du 23/12/2026 : la conversation restait sur le collègue après le RDV. */
+describe('après un RDV chez un collègue', () => {
+  async function bookAtYanis() {
+    const yanis = await setup();
+    const c = await days();
+    await c.choix('Mardi 15 déc.');
+    await c.choix('11h');
+    await c.choix('Oui');
+    return { yanis, c };
+  }
+  const removeYanis = async (id: string) => {
+    await h.db.update(barbers).set({ active: false }).where(eq(barbers.id, id));
+    await salonReport(false);
+  };
+
+  it('le message suivant revient chez Karim, et le RDV d’après n’est pas « reporté »', async () => {
+    const { c } = await bookAtYanis();
+    await c.texte('Salut');
+    expect(c.body()).toContain('WhatsApp de Karim');
+    await c.choix('Coupe');
+    await c.choix('Mercredi 16 déc.');
+    await c.choix('10h');
+    await c.choix('Oui');
+    const second = (await mine()).find((a) => a.startsAt.getTime() === at(10, 0, '2026-12-16').getTime());
+    expect(second).toMatchObject({ barberId: h.karim.barber.id, referredFromBarberId: null, source: 'bot' });
+  });
+
+  it('collègue retiré ensuite : jamais « les RDV en ligne ne sont pas encore ouverts »', async () => {
+    const { yanis, c } = await bookAtYanis();
+    await c.texte('Salut');
+    await c.choix('Annuler mon RDV');
+    await c.choix("Oui, j'annule");
+    await removeYanis(yanis.id);
+    await c.texte('Salut');
+    expect(c.body()).not.toContain('pas encore ouverts');
+    expect(c.body()).toContain('WhatsApp de Karim');
+    expect(c.titles()).toContain('Coupe');
+  });
+
+  it('conversation DÉJÀ bloquée sur un barber retiré (déjà relancée) : le bot répond de nouveau', async () => {
+    const yanis = await setup();
+    const c = await days();
+    await removeYanis(yanis.id);
+    await h.db.update(conversations).set({ step: 'menu', nudged: true, barberId: yanis.id, referredFromBarberId: h.karim.barber.id });
+    const before = c.sent().length;
+    await c.texte('Salut');
+    expect(c.sent()).toHaveLength(before + 1);
+    expect(c.body()).toContain('WhatsApp de Karim');
+    expect(c.titles()).toContain('Coupe');
   });
 });
 

@@ -169,6 +169,27 @@ describe('« Peu importe »', () => {
   });
 });
 
+describe('d’un parcours à l’autre', () => {
+  it('après « Peu importe », choisir Yanis ne propose que Yanis', async () => {
+    const c = sami();
+    await c.texte('Salut');
+    await c.choix('Peu importe');
+    await c.choix('Coupe');
+    await c.choix('Mardi 15 déc.');
+    await c.choix('11h');
+    await c.choix('Oui');
+    await c.texte('Salut');
+    await c.choix('Autre barber');
+    await c.choix('Yanis');
+    await c.choix('Coupe');
+    await c.choix('Mardi 15 déc.');
+    expect(JSON.stringify(c.last())).not.toContain('avec Karim');
+    await c.choix('14h');
+    await c.choix('Oui');
+    expect((await mine()).find((a) => a.startsAt.getTime() === at(14).getTime())?.barberId).toBe(yanis);
+  });
+});
+
 describe('barber absent', () => {
   it('toute la journée (imprévu ou congé) : il reste dans la liste, avec « absent aujourd’hui »', async () => {
     await h.db.insert(timeBlocks).values({ barberId: yanis, kind: 'imprevu', startsAt: at(0, 0, '2026-12-14'), endsAt: at(23, 0, '2026-12-14') });

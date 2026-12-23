@@ -371,6 +371,9 @@ class BookingFlow {
       this.go('aucune', { ...EMPTY_FLOW, botMessages: 0 });
       this.restartFlow = true;
     }
+    // Le barber du parcours a quitté le salon : on repart du début, sinon plus rien n'est proposé.
+    const gone = (id: string | null) => id !== null && !this.byId(id);
+    if (gone(this.state.barberId) || gone(this.state.referredFromBarberId)) this.go('aucune', { ...EMPTY_FLOW });
     this.set({ lastInboundAt: this.ctx.now });
     await this.save();
     if (content.type === 'text') await this.rememberGreeting(content.text);
