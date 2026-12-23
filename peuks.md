@@ -1,6 +1,6 @@
 # Peuks : où on en est
 
-## Étape 5bis, report vers un collègue : poussée le 23 décembre 2026
+## Étape 5bis, report vers un collègue : en ligne depuis le 23 décembre 2026
 
 - Barber complet : la liste des jours montre « Karim complet · Yanis dispo », avec les heures et le prix de Yanis (2 collègues au plus).
 - Numéro différent : lien WhatsApp avec un code valable 30 min ; Yanis ne voit rien tant que le client ne lui écrit pas.
