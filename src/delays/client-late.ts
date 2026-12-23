@@ -10,6 +10,7 @@
  */
 import { and, asc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { UPCOMING_STATUSES } from '../agenda/appointments.js';
+import { clientName } from '../agenda/display.js';
 import { loadDayDelay, recordNotifiedShift, servingOrder, loadDayAppts, touchCascade } from '../agenda/delays.js';
 import { addDays, parisDate, parisDateTime } from '../agenda/time.js';
 import type { Clock } from '../clock.js';
@@ -216,7 +217,7 @@ export async function listPendingLates(db: Db, opts: { barberId: string; now: Da
     .select({
       appointmentId: appointments.id,
       startsAt: appointments.startsAt,
-      clientFirstName: clients.firstName,
+      clientFirstName: clientName,
       minutes: appointments.clientLateMinutes,
     })
     .from(appointments)
@@ -258,7 +259,7 @@ async function loadContext(db: Db, appointmentId: string) {
       personalPhone: barbers.personalPhone,
       clientId: clients.id,
       waId: clients.waId,
-      clientName: clients.firstName,
+      clientName,
       numberId: whatsappNumbers.id,
       phoneNumberId: whatsappNumbers.phoneNumberId,
     })

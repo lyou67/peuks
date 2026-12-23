@@ -285,6 +285,10 @@ export const fr = {
     retard: (texte: string) => `⏱️ Retard : ${texte}`,
   },
 
+  // Le barber déplace un RDV saisi à la main. Fenêtre fermée : pas de modèle, il prévient lui-même.
+  rdvDeplace: (barber: string, ancien: Date, nouveau: Date) =>
+    `Info RDV : ${barber} a déplacé ton RDV du ${quand(ancien)} au ${quand(nouveau)}. Si ça ne te va pas, tu peux le changer ici.`,
+
   // Modifier / annuler
   aucunRdv: "Tu n'as pas de RDV à venir.",
   quelRdvModifier: 'Quel RDV tu veux modifier ?',
@@ -318,6 +322,10 @@ export const fr = {
       } est annulé. Réponds-moi pour en reprendre un.`,
     retard: (prenom: string | null, debut: Date, nouveau: Date) =>
       `Salut${prenom ? ` ${prenom}` : ''}, j'ai un peu de retard : ton RDV de ${heure(debut)} passe à ${heure(nouveau)}. Désolé !`,
+    deplace: (prenom: string | null, ancien: Date, nouveau: Date) =>
+      `Salut${prenom ? ` ${prenom}` : ''}, j'ai déplacé ton RDV du ${quand(ancien)} au ${quand(nouveau)}. Dis-moi si ça ne te va pas.`,
+    annule: (prenom: string | null, debut: Date) =>
+      `Salut${prenom ? ` ${prenom}` : ''}, ton RDV de ${quand(debut)} est annulé. Réponds-moi pour en reprendre un.`,
     /** Jamais d'obligation de venir plus tôt (CLAUDE.md §4.5). */
     plusTot: (prenom: string | null, possible: Date) =>
       `Salut${prenom ? ` ${prenom}` : ''}, ça avance mieux que prévu : tu peux venir à ${heure(possible)} si t'es dispo. Sinon pas de souci, viens à l'heure que je t'ai dite.`,

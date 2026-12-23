@@ -9,6 +9,7 @@ import { isOverlapError } from '../db/errors.js';
 import { appointments, barbers, clients, services, timeBlocks, workingHours } from '../db/schema.js';
 import { BUSY_STATUSES } from './availability.js';
 import { UPCOMING_STATUSES } from './appointments.js';
+import { clientName, clientPhone } from './display.js';
 import { addDays, isoWeekday, parisDate, parisDateTime, timeToMinutes } from './time.js';
 
 /** Le barber qui a envoyé le client (« reporté depuis … »). */
@@ -27,6 +28,10 @@ export interface PlanningAppt {
   /** « Reporté depuis <barber> ». */
   referredFromName: string | null;
   clientWaId: string | null;
+  /** Saisi à la main par le barber (déplaçable et annulable depuis l'écran). */
+  manual: boolean;
+  /** Saisi à la main et pas relié à WhatsApp : ni rappel ni message. */
+  noWhatsApp: boolean;
   notifiedShiftMinutes: number;
   imprevuNotifiedAt: Date | null;
   /** RDV annulé par un « Imprévu » à cette date. */
@@ -58,8 +63,10 @@ export async function loadPlanningDays(db: Db, barberId: string, days: string[])
         status: appointments.status,
         serviceName: services.name,
         priceCents: appointments.priceCents,
-        clientFirstName: clients.firstName,
-        clientWaId: clients.waId,
+        clientFirstName: clientName,
+        clientWaId: clientPhone,
+        manual: sql<boolean>`${appointments.source} = 'barber'`,
+        noWhatsApp: sql<boolean>`${appointments.source} = 'barber' and ${appointments.clientId} is null`,
         referredFromName: referrers.firstName,
         notifiedShiftMinutes: appointments.notifiedShiftMinutes,
         imprevuNotifiedAt: appointments.imprevuNotifiedAt,

@@ -85,6 +85,13 @@
       "when": 1798048776828,
       "tag": "0011_gerant_barber",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798069148003,
+      "tag": "0012_rdv_a_la_main",
+      "breakpoints": true
     }
   ]
 }

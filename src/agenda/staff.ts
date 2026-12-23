@@ -23,6 +23,7 @@ import {
   whatsappNumbers,
 } from '../db/schema.js';
 import { BUSY_STATUSES } from './availability.js';
+import { clientName } from './display.js';
 
 export interface UpcomingForBarber {
   id: string;
@@ -34,7 +35,7 @@ export interface UpcomingForBarber {
 /** Les RDV pas encore finis de ce barber. S'il en reste, on ne peut pas le sortir du planning. */
 export async function upcomingForBarber(db: Db, barberId: string, now: Date): Promise<UpcomingForBarber[]> {
   return db
-    .select({ id: appointments.id, startsAt: appointments.startsAt, clientFirstName: clients.firstName, serviceName: services.name })
+    .select({ id: appointments.id, startsAt: appointments.startsAt, clientFirstName: clientName, serviceName: services.name })
     .from(appointments)
     .leftJoin(clients, eq(clients.id, appointments.clientId))
     .leftJoin(services, eq(services.id, appointments.serviceId))

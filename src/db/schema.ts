@@ -424,6 +424,20 @@ export const appointments = pgTable(
     imprevuNotifiedAt: tstz('imprevu_notified_at'),
     /** Code secret de la page publique du RDV (/r/<code>) : « est-ce que mon barber a du retard ? ». */
     publicToken: uuid('public_token').notNull().defaultRandom().unique(),
+    /** RDV ajouté à la main (source « barber ») : prénom saisi par le barber. Donnée personnelle. */
+    manualFirstName: text('manual_first_name'),
+    /**
+     * Numéro saisi à la main (format WhatsApp), seulement tant que ce client n'a jamais écrit au
+     * numéro Peuks. Dès qu'il écrit, le RDV est relié à sa fiche (client_id) et ce champ est vidé.
+     * Donnée personnelle.
+     */
+    manualPhone: text('manual_phone'),
+    /** RDV déplacé ou annulé par le barber : date du changement, tant que le client est à prévenir. */
+    barberChangeAt: tstz('barber_change_at'),
+    /** L'heure que le client connaissait avant ce changement. */
+    barberChangeFrom: tstz('barber_change_from'),
+    /** Le client a été prévenu (message parti, ou case « J'ai prévenu »). */
+    barberChangeNotifiedAt: tstz('barber_change_notified_at'),
     createdAt: createdAt(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },

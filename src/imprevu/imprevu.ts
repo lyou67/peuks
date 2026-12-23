@@ -14,6 +14,7 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { UPCOMING_STATUSES } from '../agenda/appointments.js';
 import { findDaySlots } from '../agenda/availability.js';
+import { clientName } from '../agenda/display.js';
 import { parisDate } from '../agenda/time.js';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
@@ -57,7 +58,7 @@ export async function listAffected(
   opts: { barberId: string; start: Date; end: Date; now: Date },
 ): Promise<AffectedAppointment[]> {
   return db
-    .select({ id: appointments.id, startsAt: appointments.startsAt, clientFirstName: clients.firstName, serviceName: services.name })
+    .select({ id: appointments.id, startsAt: appointments.startsAt, clientFirstName: clientName, serviceName: services.name })
     .from(appointments)
     .leftJoin(clients, eq(clients.id, appointments.clientId))
     .leftJoin(services, eq(services.id, appointments.serviceId))
@@ -81,7 +82,7 @@ export async function applyImprevu(
     });
     const rows = await tx
       .update(appointments)
-      .set({ status: 'annule', cancelledAt: opts.now, cancelledBy: 'barber', imprevuAt: opts.now, updatedAt: sql`now()` })
+      .set({ status: 'annule', cancelledAt: opts.now, cancelledBy: 'barber', imprevuAt: opts.now, barberChangeAt: null, barberChangeFrom: null, updatedAt: sql`now()` })
       .where(affectedBy(opts))
       .returning({ id: appointments.id, startsAt: appointments.startsAt });
     for (const a of rows) {

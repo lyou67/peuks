@@ -16,6 +16,7 @@ import { findBarberByPersonalPhone, findManagerByPhone, recordBarberInbound, rec
 import { handleBarberButton } from './barber-buttons.js';
 import { handleClientMessage } from './flow.js';
 import { loadTeam } from '../agenda/team.js';
+import { attachManualAppointments } from '../agenda/manual.js';
 import type { Policy } from '../reminders/rules.js';
 
 /** Valeur par défaut de MAX_BOT_MESSAGES_PER_BOOKING. */
@@ -235,6 +236,15 @@ async function handleMessage(
     log.warn('Numéro de salon sans aucun barber : pas de réponse');
     return;
   }
+
+  // Le barber avait noté un RDV à son numéro avant qu'il n'écrive : on le relie à sa fiche.
+  await attachManualAppointments(db, {
+    clientId: client.id,
+    waId: event.from,
+    salonId: number.salonId,
+    numberBarberId,
+    now: deps.now?.() ?? new Date(),
+  });
 
   await handleClientMessage(
     {

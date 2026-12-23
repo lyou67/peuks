@@ -7,6 +7,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { HandlerDeps } from './bot/handle-event.js';
 import { systemClock } from './clock.js';
 import type { Db } from './db/client.js';
+import { BARBER_CHANGE_JOB, barberChangeHandler } from './agenda/barber-change.js';
 import { DELAY_ALERT_JOB, delayAlertHandler } from './delays/alerts.js';
 import { CHECKIN_JOB, checkinHandler } from './delays/checkin.js';
 import { clientLateHandlers } from './delays/client-late.js';
@@ -103,6 +104,7 @@ export function buildApp(deps: AppDeps) {
       [DELAY_ALERT_JOB]: delayAlertHandler({ db: deps.db, sender: deps.sender, clock, log: app.log, publicBaseUrl: deps.publicBaseUrl }),
       ...clientLateHandlers({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       [IMPREVU_JOB]: imprevuHandler({ db: deps.db, sender: deps.sender, clock, log: app.log }),
+      [BARBER_CHANGE_JOB]: barberChangeHandler({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       [CHECKIN_JOB]: checkinHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       ...summaryHandlers({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       ...deps.jobHandlers,

@@ -127,6 +127,8 @@ export async function rescheduleAppointment(
         clientLateDecision: null,
         clientLateDecidedAt: null,
         passAfterAppointmentId: null,
+        barberChangeAt: null,
+        barberChangeFrom: null,
         updatedAt: sql`now()`,
       })
       .where(
@@ -157,7 +159,7 @@ export async function cancelAppointment(
 ): Promise<WriteResult & { late?: boolean }> {
   const rows = await db
     .update(appointments)
-    .set({ status: 'annule', cancelledAt: sql`now()`, cancelledBy: 'client', updatedAt: sql`now()` })
+    .set({ status: 'annule', cancelledAt: sql`now()`, cancelledBy: 'client', barberChangeAt: null, barberChangeFrom: null, updatedAt: sql`now()` })
     .where(
       and(
         eq(appointments.id, opts.appointmentId),
