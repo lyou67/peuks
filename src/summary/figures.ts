@@ -4,7 +4,7 @@
  */
 import { and, eq, gte, inArray, lt, ne, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { appointments, clients, outboundMessages, whatsappNumbers } from '../db/schema.js';
+import { appointments, outboundMessages } from '../db/schema.js';
 import type { Period } from './period.js';
 
 export interface Figures {
@@ -16,7 +16,7 @@ export interface Figures {
   places: number;
   /** … et somme de leurs prix. */
   placesCents: number;
-  /** Clients du numéro de ce barber qui ont pris RDV chez un AUTRE barber (imprévu, « peu importe »). */
+  /** Clients que ce barber a envoyés chez un collègue (complet, imprévu, « peu importe »). */
   collegue: number;
   /** RDV pour lesquels une alerte de retard est partie au client. */
   retards: number;
@@ -65,20 +65,11 @@ export async function loadFigures(
     .from(appointments)
     .where(and(mine, created, eq(appointments.source, 'liste_attente'), ne(appointments.status, 'annule')));
 
-  // Attribué au barber du numéro sur lequel le client écrit, pas à celui qui le coupe.
+  // Attribué au barber qui a envoyé (« reporté depuis »), pas à celui qui coupe.
   const [sentAway] = await db
     .select({ n: sql<number>`count(distinct ${appointments.clientId})::int` })
     .from(appointments)
-    .innerJoin(clients, eq(clients.id, appointments.clientId))
-    .innerJoin(whatsappNumbers, eq(whatsappNumbers.id, clients.whatsappNumberId))
-    .where(
-      and(
-        created,
-        inArray(appointments.source, ['liste_attente', 'report_collegue']),
-        inArray(whatsappNumbers.barberId, opts.barberIds),
-        ne(appointments.barberId, whatsappNumbers.barberId),
-      ),
-    );
+    .where(and(created, inArray(appointments.referredFromBarberId, opts.barberIds)));
 
   const [warned] = await db
     .select({ n: sql<number>`count(distinct ${outboundMessages.appointmentId})::int` })

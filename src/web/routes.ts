@@ -36,6 +36,8 @@ import {
   setWeekHours,
   updateBookingSettings,
   updateRenterProfile,
+  updateRenterReferral,
+  updateSalonReferral,
   updateSalonProfile,
   type Range,
 } from '../agenda/settings.js';
@@ -57,6 +59,7 @@ import {
 } from './access.js';
 import {
   canEditRenterProfile,
+  canEditRenterReferral,
   canEditSalon,
   canDeclareImprevu,
   canEditSchedule,
@@ -385,6 +388,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       barber: b,
       canEditSchedule: canEditSchedule(p, b),
       canEditRenterProfile: canEditRenterProfile(p, b),
+      canEditRenterReferral: canEditRenterReferral(p, b),
       viewerIsManager: p.role === 'gerant',
       hours,
       ...(hoursInput ? { hoursInput } : {}),
@@ -452,6 +456,15 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     return backToSettings(reply, t.b.id, 'prestation');
   });
 
+  // Report d'un loueur : lui seul, jamais le gérant (§5).
+  app.post('/ecran/barber/:id/report', async (req, reply) => {
+    const t = await target(req, reply, canEditRenterReferral);
+    if (!t) return reply;
+    const f = req.body as Form;
+    await updateRenterReferral(db, t.b.id, { send: f.envoyer === 'on', receive: f.recevoir === 'on' });
+    return backToSettings(reply, t.b.id, 'report');
+  });
+
   app.post('/ecran/barber/:id/fiche', async (req, reply) => {
     const t = await target(req, reply, canEditRenterProfile);
     if (!t) return reply;
@@ -505,6 +518,14 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!c.ok) return send(reply, await salonHtml(p, { kind: 'err', text: c.error }), 400);
     await updateSalonProfile(db, p.salonId, c.value);
     return reply.redirect('/ecran?ok=fiche', 303);
+  });
+
+  app.post('/ecran/salon/report', async (req, reply) => {
+    const p = await auth(req, reply);
+    if (!p) return reply;
+    if (!canEditSalon(p, p.salonId)) return sendError(reply, 403, 'Accès refusé', 'Seul le gérant règle le report du salon.');
+    await updateSalonReferral(db, p.salonId, (req.body as Form).report === 'on');
+    return reply.redirect('/ecran?ok=report', 303);
   });
 
   app.post('/ecran/salon/bilan', async (req, reply) => {

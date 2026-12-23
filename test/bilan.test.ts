@@ -192,16 +192,19 @@ describe('calcul de chaque chiffre', () => {
     expect(bilan.places(0, 0)).toBe('0');
   });
 
-  it('envoyés chez un collègue : imprévu et « peu importe », attribués au barber du numéro', async () => {
+  it('envoyés chez un collègue : les RDV « reportés depuis » ce barber, un client compté une fois', async () => {
     const yanis = await addBarber('Yanis', 'salarie');
     const sami = await addClient();
-    await rdv({ startsAt: slot(0), barberId: yanis.id, clientId: sami, source: 'report_collegue' });
-    await rdv({ startsAt: slot(1), barberId: yanis.id, clientId: sami, source: 'liste_attente' }); // même client : 1
-    await rdv({ startsAt: slot(2), barberId: yanis.id, source: 'liste_attente' }); // autre client de Karim
+    const from = { referredFromBarberId: karim };
+    await rdv({ startsAt: slot(0), barberId: yanis.id, clientId: sami, source: 'report_collegue', ...from });
+    await rdv({ startsAt: slot(1), barberId: yanis.id, clientId: sami, source: 'liste_attente', ...from }); // même client : 1
+    await rdv({ startsAt: slot(2), barberId: yanis.id, source: 'report_collegue', ...from }); // autre client
     await rdv({ startsAt: slot(3), barberId: karim, source: 'liste_attente' }); // chez Karim : non
-    await rdv({ startsAt: slot(4), barberId: yanis.id, clientId: await addClient(yanis.numberId), source: 'liste_attente' }); // client de Yanis
+    await rdv({ startsAt: slot(4), barberId: yanis.id, source: 'bot' }); // venu chez Yanis de lui-même : non
+    await rdv({ startsAt: slot(5), barberId: yanis.id, source: 'report_collegue', createdAt: at(8, 9), ...from }); // semaine d'avant
     expect((await figures()).collegue).toBe(2);
     expect((await figures([yanis.id])).collegue).toBe(0);
+    expect((await figures([yanis.id])).rdv).toBeGreaterThan(0); // un RDV normal pour le collègue
   });
 
   it('prévenus d’un retard : RDV distincts, seulement les alertes parties', async () => {

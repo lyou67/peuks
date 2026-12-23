@@ -299,3 +299,35 @@ describe('fiche du salon', () => {
     expect((await db.select().from(salons))[0]!.address).toBe('12 rue Oberkampf');
   });
 });
+
+describe('report vers un collègue', () => {
+  const flags = async (id: string) => (await db.select().from(barbers).where(eq(barbers.id, id)))[0]!;
+  const salonFlag = async () => (await db.select().from(salons).where(eq(salons.id, salonId)))[0]!.colleagueReferralEnabled;
+
+  it('coupé par défaut ; le gérant l’active pour ses salariés, ce qui ne touche pas le loueur', async () => {
+    expect(await salonFlag()).toBe(false);
+    const gerant = await asGerant();
+    expect((await get('/ecran', gerant)).body).toContain('Activer le report entre barbers');
+    expect((await post('/ecran/salon/report', { report: 'on' }, gerant)).statusCode).toBe(303);
+    expect(await salonFlag()).toBe(true);
+    expect(await flags(yanis)).toMatchObject({ colleagueReferralEnabled: false, colleagueReceiveEnabled: false });
+  });
+
+  it('le gérant ne peut JAMAIS l’activer pour un loueur', async () => {
+    const gerant = await asGerant();
+    const res = await post(`/ecran/barber/${yanis}/report`, { envoyer: 'on', recevoir: 'on' }, gerant);
+    expect(res.statusCode).toBe(403);
+    expect(await flags(yanis)).toMatchObject({ colleagueReferralEnabled: false, colleagueReceiveEnabled: false });
+  });
+
+  it('le loueur règle « envoyer » et « recevoir » séparément ; un salarié n’a pas ces réglages', async () => {
+    const loueur = await asBarber(yanis);
+    expect((await get(`/ecran/barber/${yanis}/reglages`, loueur)).body).toContain('Recevoir les clients');
+    expect((await post(`/ecran/barber/${yanis}/report`, { recevoir: 'on' }, loueur)).statusCode).toBe(303);
+    expect(await flags(yanis)).toMatchObject({ colleagueReferralEnabled: false, colleagueReceiveEnabled: true });
+
+    const salarie = await asBarber(karim.id);
+    expect((await post(`/ecran/barber/${karim.id}/report`, { envoyer: 'on' }, salarie)).statusCode).toBe(403);
+    expect((await post('/ecran/salon/report', { report: 'on' }, salarie)).statusCode).toBe(403);
+  });
+});

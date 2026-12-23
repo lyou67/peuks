@@ -42,6 +42,12 @@ export const canEditSchedule = (p: Principal, b: TargetBarber) =>
 /** Fiche propre du loueur (tarifs, paiement, âge, retard) : lui seul. */
 export const canEditRenterProfile = (p: Principal, b: TargetBarber) => isSelf(p, b) && b.status === 'loueur';
 
+/**
+ * « Envoyer mes clients complets » / « recevoir les clients d'un collègue » d'un loueur : lui seul.
+ * Le gérant ne peut jamais l'activer à sa place (§5). Pour les salariés, c'est le réglage du salon.
+ */
+export const canEditRenterReferral = (p: Principal, b: TargetBarber) => isSelf(p, b) && b.status === 'loueur';
+
 /** Taux d'occupation du fauteuil (sans nom de client, sans prix). */
 export const canViewOccupancy = (p: Principal, b: TargetBarber) =>
   isSelf(p, b) || (p.role === 'gerant' && p.salonId === b.salonId);

@@ -299,6 +299,23 @@ export async function updateSummarySettings(db: Db, salonId: string, v: SummaryS
   });
 }
 
+// ---------------------------------------------------------------------------
+// Report vers un collègue (coupé par défaut)
+// ---------------------------------------------------------------------------
+
+/** Loueur : ses deux interrupteurs. */
+export async function updateRenterReferral(db: Db, barberId: string, v: { send: boolean; receive: boolean }) {
+  await db
+    .update(barbers)
+    .set({ colleagueReferralEnabled: v.send, colleagueReceiveEnabled: v.receive })
+    .where(eq(barbers.id, barberId));
+}
+
+/** Salariés et apprentis : un seul interrupteur, celui du gérant. */
+export async function updateSalonReferral(db: Db, salonId: string, enabled: boolean) {
+  await db.update(salons).set({ colleagueReferralEnabled: enabled }).where(eq(salons.id, salonId));
+}
+
 export async function updateRenterProfile(db: Db, barberId: string, v: RenterProfile) {
   await db.update(barbers).set(v).where(eq(barbers.id, barberId));
 }

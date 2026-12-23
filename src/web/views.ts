@@ -33,6 +33,7 @@ export const OK_MESSAGES: Record<string, string> = {
   prestation: 'Prestation enregistrée.',
   fiche: 'Fiche enregistrée.',
   bilan: 'Réglages enregistrés.',
+  report: 'Réglages enregistrés.',
   lien_coupe: 'Lien coupé : il ne marche plus.',
 };
 
@@ -267,7 +268,7 @@ export function planningPage(v: PlanningView): string {
       <div class="when">${
         shift && shift.shiftMinutes > 0 ? html`<s>${heure(appt.startsAt)}</s><small>${heure(shift.newStartsAt)}</small>` : heure(appt.startsAt)
       }</div>
-      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${appt.serviceName} · ` : ''}${prix(appt.priceCents)}</div>${statusPill(appt.status)}</div></div>
+      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${appt.serviceName} · ` : ''}${prix(appt.priceCents)}${appt.referredFromName ? ` · ${fr.report.reporteDepuis(appt.referredFromName)}` : ''}</div>${statusPill(appt.status)}</div></div>
       ${
         canMark
           ? html`<div class="row" style="margin-top:12px">
@@ -407,9 +408,12 @@ export interface SettingsView {
     personalPhone: string | null;
     delayCheckEnabled: boolean;
     delayCheckDays: number[];
+    colleagueReferralEnabled: boolean;
+    colleagueReceiveEnabled: boolean;
   };
   canEditSchedule: boolean;
   canEditRenterProfile: boolean;
+  canEditRenterReferral: boolean;
   viewerIsManager: boolean;
   hours: { weekday: number; startTime: string; endTime: string }[];
   /** Saisie refusée à réafficher telle quelle (horaires). */
@@ -493,6 +497,16 @@ export function settingsPage(v: SettingsView): string {
       </form></div>`
     : null;
 
+  const referralCard = v.canEditRenterReferral
+    ? html`<div class="card"><h2>Report vers un collègue</h2>
+      <p class="muted">Quand tu es complet, Peuks peut proposer un collègue du salon à tes clients. Et l'inverse. Toi seul règles ça.</p>
+      <form method="post" action="${`${base}/report`}" class="stack">
+        <label class="sw"><input type="checkbox" name="envoyer" ${v.barber.colleagueReferralEnabled ? html`checked` : null}> Envoyer mes clients quand je suis complet</label>
+        <label class="sw"><input type="checkbox" name="recevoir" ${v.barber.colleagueReceiveEnabled ? html`checked` : null}> Recevoir les clients d'un collègue</label>
+        <button class="full">Enregistrer</button>
+      </form></div>`
+    : null;
+
   return page(
     `${v.barber.firstName} · réglages`,
     html`${tabs('reglages', [['horaires', 'Horaires'], ['prestations', 'Prestations'], ['rdv', 'RDV'], ['retards', 'Retards']])}
@@ -500,7 +514,7 @@ export function settingsPage(v: SettingsView): string {
       ${flashBox(v.flash)}
       <div data-panel="horaires">${hoursCard}</div>
       <div data-panel="prestations" hidden>${servicesCard}</div>
-      <div data-panel="rdv" hidden>${bookingCard}${renterCard}</div>
+      <div data-panel="rdv" hidden>${bookingCard}${referralCard}${renterCard}</div>
       <div data-panel="retards" hidden>${checkinCard}</div>`,
     {
       title: `Réglages · ${v.barber.firstName}`,
@@ -528,6 +542,7 @@ export interface SalonView {
     latePolicy: string | null;
     googleReviewUrl: string | null;
     reviewPsEnabled: boolean;
+    colleagueReferralEnabled: boolean;
     summaryTime: string;
     managerPhone: string | null;
   };
@@ -599,6 +614,13 @@ export function salonPage(v: SalonView): string {
       <button class="full">Enregistrer</button>
     </form></div>`;
 
+  const referral = html`<div class="card"><h2>Report vers un collègue</h2>
+    <p class="muted">Quand un barber est complet, Peuks propose à son client un collègue qui a de la place. Vaut pour tes salariés et apprentis ; un loueur règle le sien lui-même.</p>
+    <form method="post" action="/ecran/salon/report" class="stack">
+      <label class="sw"><input type="checkbox" name="report" ${s.colleagueReferralEnabled ? html`checked` : null}> Activer le report entre barbers</label>
+      <button class="full">Enregistrer</button>
+    </form></div>`;
+
   const me = html`<div class="card"><h2>🔒 Ton accès</h2>
     <p class="muted">Téléphone perdu ou lien transféré ? Crée un nouveau lien : l'ancien ne marchera plus nulle part.</p>
     <div class="stack full">${postButton('/ecran/salon/liens', 'Nouveau lien pour moi', { action: 'moi' }, 'accent', 'Créer un nouveau lien ? L’ancien ne marchera plus.')}
@@ -607,7 +629,7 @@ export function salonPage(v: SalonView): string {
   return page(
     s.name,
     html`${tabs('salon', [['equipe', 'Équipe'], ['fiche', 'Fiche salon'], ['bilan', 'Bilan'], ['acces', 'Mon accès']])}${flashBox(v.flash)}
-      <div data-panel="equipe">${team}</div>
+      <div data-panel="equipe">${team}${referral}</div>
       <div data-panel="fiche" hidden>${fiche}</div>
       <div data-panel="bilan" hidden>${summary}</div>
       <div data-panel="acces" hidden>${me}</div>`,
