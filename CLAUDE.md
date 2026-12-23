@@ -252,7 +252,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
-| 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — à finir : push, Salon de test, essai sur iPhone |
+| 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — à finir : Salon de test, essai sur iPhone |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -326,7 +326,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 
 **Testé sur un vrai téléphone le 23/12/2026** : report sur le même numéro (RDV chez le collègue de démo, « reporté depuis Karim », puis annulé). Pas encore : lien `wa.me`, « Avec qui ? », loueurs.
 
-### Étape 5ter : les accès (23/12/2026, pas encore en ligne)
+### Étape 5ter : les accès (23/12/2026, en ligne)
 - Règles : §5.1. Code : `src/agenda/staff.ts` (« Je coupe aussi », départ, liaison, statut), `src/web/` (droits, onglets, écrans), `scripts/barber.ts`, `scripts/salon-test-acces.ts`.
 - Migration `0011_gerant_barber` (une colonne, `salons.manager_barber_id`) : **appliquée sur Supabase le 23/12/2026** (colonne, clé étrangère et RLS vérifiés).
 - Salon de test : `npm run salon:test-acces` montre ce qui changerait (Yanis gérant qui coupe, Karim salarié), `-- --appliquer` écrit.

@@ -1,6 +1,6 @@
 # Peuks : où on en est
 
-## Les accès de l'app : codés le 23 décembre 2026, pas encore en ligne
+## Les accès de l'app : en ligne depuis le 23 décembre 2026
 
 - Une personne, un lien, une app. L'en-tête dit le rôle : « Salon X · gérant », « Karim · barber ».
 - **Gérant** : Mon planning · Équipe · Salon · Bilan · Réglages. « Je coupe aussi » se coupe seulement s'il n'a plus de RDV à venir.
@@ -12,9 +12,8 @@
 
 **Ce qui reste, dans cet ordre**
 La migration 0011 est appliquée sur Supabase (23/12/2026).
-1. Pousser sur Railway.
-2. Salon de test : `npm run salon:test-acces` (montre), puis `-- --appliquer`.
-3. Essai sur iPhone.
+1. Salon de test : `npm run salon:test-acces` (montre), puis `-- --appliquer`. **Avant ça, ne pas toucher « Je coupe aussi » dans l'app** : cela créerait un 2e Yanis.
+2. Essai sur iPhone.
 
 ## Étape 5bis, report vers un collègue : en ligne depuis le 23 décembre 2026
 
