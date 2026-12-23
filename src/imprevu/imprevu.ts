@@ -41,6 +41,8 @@ export interface AffectedAppointment {
   startsAt: Date;
   clientFirstName: string | null;
   serviceName: string | null;
+  /** RDV saisi à la main et pas relié à WhatsApp : le barber le prévient lui-même. */
+  noWhatsApp: boolean;
 }
 
 const affectedBy = (opts: { barberId: string; start: Date; end: Date; now: Date }) =>
@@ -58,7 +60,13 @@ export async function listAffected(
   opts: { barberId: string; start: Date; end: Date; now: Date },
 ): Promise<AffectedAppointment[]> {
   return db
-    .select({ id: appointments.id, startsAt: appointments.startsAt, clientFirstName: clientName, serviceName: services.name })
+    .select({
+      id: appointments.id,
+      startsAt: appointments.startsAt,
+      clientFirstName: clientName,
+      serviceName: services.name,
+      noWhatsApp: sql<boolean>`${appointments.clientId} is null`,
+    })
     .from(appointments)
     .leftJoin(clients, eq(clients.id, appointments.clientId))
     .leftJoin(services, eq(services.id, appointments.serviceId))

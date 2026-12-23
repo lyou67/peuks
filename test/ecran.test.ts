@@ -343,3 +343,82 @@ describe('prestations', () => {
     expect(after!.active).toBe(true);
   });
 });
+
+describe('RDV ajouté à la main', () => {
+  const coupe = async (barberId: string) =>
+    (await db.insert(services).values({ barberId, name: 'Coupe', durationMinutes: 30, priceCents: 2000 }).returning())[0]!.id;
+  const form = (prestation: string, extra: Record<string, string> = {}) => ({ prenom: 'Momo', prestation, jour: DAY, heure: '16:00', telephone: '', ...extra });
+  const rows = (barberId: string) => db.select().from(appointments).where(eq(appointments.barberId, barberId));
+
+  it('bouton et créneaux libres mènent au formulaire ; le RDV ajouté s’affiche « pas de rappel »', async () => {
+    await db.insert(workingHours).values({ barberId: karim.id, weekday: 6, startTime: '10:00', endTime: '19:00' });
+    const service = await coupe(karim.id);
+    const cookie = await asBarber(karim.id);
+    const before = (await get('/ecran', cookie)).body;
+    expect(before).toContain('+ Ajouter un RDV');
+    expect(before).toContain(`/ecran/barber/${karim.id}/ajouter?jour=${DAY}&amp;heure=10:00`);
+    expect(before).toContain(`data-add="/ecran/barber/${karim.id}/ajouter?jour=${DAY}"`);
+    const page = (await get(`/ecran/barber/${karim.id}/ajouter?jour=${DAY}&heure=16:00`, cookie)).body;
+    expect(page).toContain('value="16:00"');
+    expect(page).toContain('Préviens ton client');
+    const res = await post(`/ecran/barber/${karim.id}/ajouter`, form(service, { telephone: '06 12 34 56 78' }), cookie);
+    expect(res.statusCode).toBe(303);
+    expect((await rows(karim.id))[0]).toMatchObject({ source: 'barber', manualFirstName: 'Momo', manualPhone: '33612345678' });
+    const after = (await get('/ecran', cookie)).body;
+    expect(after).toContain('pas de rappel');
+    expect(after).toContain('Déplacer ou annuler');
+
+    const taken = await post(`/ecran/barber/${karim.id}/ajouter`, form(service, { prenom: 'Ilies' }), cookie);
+    expect(taken.statusCode).toBe(409);
+    expect(taken.body).toContain('Il y a déjà un RDV sur ce créneau.');
+    expect(taken.body).toContain('value="Ilies"');
+  });
+
+  it('déplacer puis annuler : « À prévenir toi-même », lien WhatsApp, « J’ai prévenu »', async () => {
+    const service = await coupe(karim.id);
+    const cookie = await asGerant();
+    await post(`/ecran/barber/${karim.id}/ajouter`, form(service, { telephone: '0612345678' }), cookie);
+    const [a] = await rows(karim.id);
+    const url = `/ecran/barber/${karim.id}/rdv/${a!.id}`;
+    expect((await get(url, cookie)).body).toContain('Peuks ne peut pas lui écrire');
+    expect((await post(`${url}/deplacer`, { jour: DAY, heure: '17:00' }, cookie)).statusCode).toBe(303);
+    let page = (await get('/ecran/barber/' + karim.id, cookie)).body;
+    expect(page).toContain('À prévenir toi-même');
+    expect(waTexts(page)[0]).toContain('j\'ai déplacé ton RDV du samedi 19 déc. à 16h au samedi 19 déc. à 17h');
+    expect((await post(`${url}/annuler`, {}, cookie)).statusCode).toBe(303);
+    page = (await get('/ecran/barber/' + karim.id, cookie)).body;
+    expect(waTexts(page)[0]).toContain('ton RDV de samedi 19 déc. à 16h est annulé');
+    expect((await post(`${url}/prevenu`, { jour: DAY }, cookie)).statusCode).toBe(303);
+    expect((await get('/ecran/barber/' + karim.id, cookie)).body).not.toContain('À prévenir toi-même');
+  });
+
+  it('le gérant ne peut rien ajouter, déplacer ni annuler chez un loueur ; le loueur, si', async () => {
+    const service = await coupe(yanis);
+    const gerant = await asGerant();
+    const owner = await asBarber(yanis);
+    const base = `/ecran/barber/${yanis}`;
+    expect((await get(`${base}/ajouter`, gerant)).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await post(`${base}/ajouter`, form(service), gerant)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(await rows(yanis)).toHaveLength(0);
+    expect((await post(`${base}/ajouter`, form(service), owner)).statusCode).toBe(303);
+    const [a] = await rows(yanis);
+    for (const [path, body] of [['', {}], ['/deplacer', { jour: DAY, heure: '17:00' }], ['/annuler', {}], ['/prevenu', {}]] as const) {
+      const url = `${base}/rdv/${a!.id}${path}`;
+      const res = path === '' ? await get(url, gerant) : await post(url, body, gerant);
+      expect(res.statusCode).toBeGreaterThanOrEqual(400);
+    }
+    expect((await rows(yanis))[0]).toMatchObject({ status: 'confirme', startsAt: parisDateTime(DAY, 16 * 60) });
+  });
+
+  it('retard : un client sans WhatsApp est à prévenir par le barber, même pendant l’envoi automatique', async () => {
+    const service = await coupe(karim.id);
+    const cookie = await asBarber(karim.id);
+    await addAppt(karim.id, 14, 30);
+    await post(`/ecran/barber/${karim.id}/ajouter`, form(service, { heure: '15:00', telephone: '0612345678' }), cookie);
+    await post(`/ecran/barber/${karim.id}/retard`, { kind: 'plus_20' }, cookie);
+    const page = (await get('/ecran', cookie)).body;
+    expect(page).toContain('Peuks prévient tes clients');
+    expect(page).toContain('À prévenir (retard de plus de 10 min)');
+    expect(waTexts(page).some((t) => t.includes('Momo') && t.includes('15h20'))).toBe(true);
+  });
+});

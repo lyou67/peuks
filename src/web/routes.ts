@@ -6,6 +6,8 @@
  *   GET  /ecran                        son planning, sans redirection (gérant qui ne coupe pas : Équipe)
  *   GET  /ecran/barber/:id[?jour=…]    planning du jour
  *   POST /ecran/barber/:id/…           retard, prévenu, bloquer, débloquer, imprévu, venu / lapin
+ *   …    /ecran/barber/:id/ajouter     RDV saisi à la main
+ *   …    /ecran/barber/:id/rdv/:rdv    le déplacer, l'annuler, « J'ai prévenu »
  *   GET  /ecran/reglages               ses propres réglages et son accès
  *   GET  /ecran/barber/:id/reglages    horaires, créneaux, prestations d'un membre de l'équipe
  *   GET  /ecran/equipe | /salon        gérant
@@ -21,6 +23,16 @@ import { gzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanningDays, markImprevuNotified, occupancy, occupancyBetween, removeBlock, setAttendance } from '../agenda/day.js';
+import { barberChangeSending } from '../agenda/barber-change.js';
+import {
+  addManualAppointment,
+  cancelByBarber,
+  findManualAppointment,
+  listPendingChanges,
+  markChangeNotified,
+  moveByBarber,
+  type ManualError,
+} from '../agenda/manual.js';
 import { bringBack, removeFromTeam, setManagerCuts } from '../agenda/staff.js';
 import { bilan } from '../messages/fr.js';
 import { isEmpty, loadFigures } from '../summary/figures.js';
@@ -43,6 +55,7 @@ import {
   updateSummarySettings,
   listServices,
   loadWeekHours,
+  parsePersonalPhone,
   parseRanges,
   saveService,
   setWeekHours,
@@ -85,11 +98,13 @@ import {
 } from './permissions.js';
 import {
   accountPage,
+  addAppointmentPage,
   bilanPage,
   blockedPage,
   errorPage,
   imprevuConfirmPage,
   loginPage,
+  manualAppointmentPage,
   newLinkPage,
   OK_MESSAGES,
   planningPage,
@@ -118,6 +133,15 @@ type Form = Record<string, string | undefined>;
 const UUID = /^[0-9a-f-]{36}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const MANUAL_ERRORS: Record<ManualError, string> = {
+  prenom: 'Indique un prénom (40 caractères max).',
+  prestation: 'Choisis une prestation.',
+  date: 'Choisis aujourd’hui ou un jour à venir.',
+  bloque: 'Ce créneau est bloqué.',
+  pris: 'Il y a déjà un RDV sur ce créneau.',
+  introuvable: 'Ce RDV n’est plus modifiable.',
+};
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 const validDay = (v: unknown): v is string =>
@@ -309,22 +333,24 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const monday = addDays(day, 1 - isoWeekday(day));
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
     // Tout ce qui ne dépend de rien part en même temps : chaque aller-retour à la base retarde l'écran.
-    const [week, delay, waitlist, shell, pendingLates] = await Promise.all([
+    const [week, delay, waitlist, shell, pendingLates, changes] = await Promise.all([
       // La semaine contient le jour affiché : une seule lecture pour les deux onglets.
       loadPlanningDays(db, b.id, weekDays),
       loadDayDelay(db, b.id, day, now),
       listWaitlistForBarber(db, { barberId: b.id, from: parisDateTime(day, 0), to: parisDateTime(addDays(day, 1), 0), now }),
       shellFor(p),
       isToday ? listPendingLates(db, { barberId: b.id, now, policy: deps.policy }) : [],
+      listPendingChanges(db, { barberId: b.id, now }),
     ]);
     const { appts, blocks, hours } = week.find((d) => d.day === day)!;
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
     // La cascade a bougé aujourd'hui : clic de retard, ou décision sur le retard d'un client.
     const showShifts = isToday && delay.revision + delay.declaredMinutes > 0;
     const affected = imprevuAffected(appts, blocks);
-    const [autoAlerts, sending] = await Promise.all([
+    const [autoAlerts, sending, changesSending] = await Promise.all([
       showShifts ? alertsPending(db, { barberId: b.id, day, revision: delay.revision }) : false,
-      imprevuSending(db, affected.filter((a) => a.imprevuAt && !a.imprevuNotifiedAt)),
+      imprevuSending(db, affected.filter((a) => a.imprevuAt && !a.imprevuNotifiedAt && !a.noWhatsApp)),
+      barberChangeSending(db, changes),
     ]);
     const lastEnd = hours.length ? hours[hours.length - 1]!.endTime.slice(0, 5) : '19:00';
     const nowClock = timeInput(new Date(Math.floor(now.getTime() / 300_000) * 300_000));
@@ -364,6 +390,8 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
         : [],
       imprevu: affected,
       imprevuSending: sending,
+      changes,
+      changesSending,
       blocks,
       defaults: { imprevuStart: isToday && nowClock < lastEnd ? nowClock : (hours[0]?.startTime.slice(0, 5) ?? '10:00'), imprevuEnd: lastEnd },
       flash,
@@ -375,6 +403,122 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const t = await target(req, reply, canViewAgenda);
     if (!t) return reply;
     return send(reply, await planningHtml(t.p, t.b, (req.query as Form).jour, okFlash(req)));
+  });
+
+  // -------------------------------------------------------------------------
+  // RDV saisi à la main
+  // -------------------------------------------------------------------------
+
+  async function addHtml(p: Principal, b: TargetBarber & { firstName: string }, f: Form, flash: Flash | null) {
+    const now = deps.now();
+    const today = parisDate(now);
+    const jour = validDay(f.jour) && f.jour >= today ? f.jour : today;
+    const [services, hours, shell] = await Promise.all([listServices(db, b.id), loadWeekHours(db, b.id), shellFor(p)]);
+    const opening = hours.find((h) => h.weekday === isoWeekday(jour))?.startTime.slice(0, 5) ?? '10:00';
+    const nextQuarter = timeInput(new Date(Math.ceil(now.getTime() / 900_000) * 900_000));
+    return addAppointmentPage({
+      shell,
+      own: ownBarberId(p) === b.id,
+      barber: { id: b.id, firstName: b.firstName },
+      today,
+      services: services.filter((s) => s.active),
+      values: {
+        prenom: f.prenom ?? '',
+        prestation: f.prestation ?? '',
+        jour,
+        heure: f.heure && CLOCK.test(f.heure) ? f.heure : jour === today ? nextQuarter : opening,
+        telephone: f.telephone ?? '',
+      },
+      flash,
+    });
+  }
+
+  app.get('/ecran/barber/:id/ajouter', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    return send(reply, await addHtml(t.p, t.b, req.query as Form, null));
+  });
+
+  app.post('/ecran/barber/:id/ajouter', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    const f = req.body as Form;
+    const refused = async (text: string, code: number) => send(reply, await addHtml(t.p, t.b, f, { kind: 'err', text }), code);
+    if (!validDay(f.jour) || !f.heure || !CLOCK.test(f.heure)) return refused('Indique le jour et l’heure.', 400);
+    const phone = parsePersonalPhone(f.telephone ?? '');
+    if (!phone.ok) return refused(phone.error, 400);
+    if (!isUuid(f.prestation)) return refused(MANUAL_ERRORS.prestation, 400);
+    const result = await addManualAppointment(db, {
+      barberId: t.b.id,
+      serviceId: f.prestation,
+      startsAt: parisDateTime(f.jour, timeToMinutes(f.heure)),
+      firstName: f.prenom ?? '',
+      phone: phone.value,
+      now: deps.now(),
+    });
+    if (!result.ok) return refused(MANUAL_ERRORS[result.reason], 409);
+    return backToDay(reply, t.b.id, f.jour, 'rdv_ajoute');
+  });
+
+  type ManualTarget = { p: Principal; b: TargetBarber & { firstName: string }; rdv: string };
+
+  async function manualTarget(req: FastifyRequest, reply: FastifyReply): Promise<ManualTarget | null> {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return null;
+    const rdv = (req.params as { rdv: string }).rdv;
+    if (isUuid(rdv)) return { p: t.p, b: t.b, rdv };
+    sendError(reply, 400, 'Erreur', 'RDV inconnu.');
+    return null;
+  }
+
+  async function manualHtml(t: ManualTarget, flash: Flash | null, values?: { jour: string; heure: string }) {
+    const [appt, shell] = await Promise.all([findManualAppointment(db, { barberId: t.b.id, appointmentId: t.rdv }), shellFor(t.p)]);
+    if (!appt) return null;
+    return manualAppointmentPage({
+      shell,
+      own: ownBarberId(t.p) === t.b.id,
+      barberId: t.b.id,
+      today: parisDate(deps.now()),
+      appt,
+      ...(values ? { values } : {}),
+      flash,
+    });
+  }
+
+  app.get('/ecran/barber/:id/rdv/:rdv', async (req, reply) => {
+    const t = await manualTarget(req, reply);
+    if (!t) return reply;
+    const page = await manualHtml(t, null);
+    return page ? send(reply, page) : sendError(reply, 404, 'Erreur', MANUAL_ERRORS.introuvable);
+  });
+
+  const changeOf = (t: ManualTarget) => ({ barberId: t.b.id, appointmentId: t.rdv, now: deps.now(), groupingSeconds: deps.policy.delayGroupingSeconds });
+
+  app.post('/ecran/barber/:id/rdv/:rdv/deplacer', async (req, reply) => {
+    const t = await manualTarget(req, reply);
+    if (!t) return reply;
+    const f = req.body as Form;
+    if (!validDay(f.jour) || !f.heure || !CLOCK.test(f.heure)) return sendError(reply, 400, 'Erreur', 'Indique le jour et l’heure.');
+    const result = await moveByBarber(db, { ...changeOf(t), startsAt: parisDateTime(f.jour, timeToMinutes(f.heure)) });
+    if (result.ok) return backToDay(reply, t.b.id, f.jour, 'rdv_deplace');
+    const page = await manualHtml(t, { kind: 'err', text: MANUAL_ERRORS[result.reason] }, { jour: f.jour, heure: f.heure });
+    return page ? send(reply, page, 409) : sendError(reply, 404, 'Erreur', MANUAL_ERRORS.introuvable);
+  });
+
+  app.post('/ecran/barber/:id/rdv/:rdv/annuler', async (req, reply) => {
+    const t = await manualTarget(req, reply);
+    if (!t) return reply;
+    const appt = await findManualAppointment(db, { barberId: t.b.id, appointmentId: t.rdv });
+    const result = await cancelByBarber(db, changeOf(t));
+    if (!result.ok || !appt) return sendError(reply, 404, 'Erreur', MANUAL_ERRORS.introuvable);
+    return backToDay(reply, t.b.id, parisDate(appt.startsAt), 'rdv_annule');
+  });
+
+  app.post('/ecran/barber/:id/rdv/:rdv/prevenu', async (req, reply) => {
+    const t = await manualTarget(req, reply);
+    if (!t) return reply;
+    await markChangeNotified(db, { barberId: t.b.id, appointmentId: t.rdv, now: deps.now() });
+    return backToDay(reply, t.b.id, (req.body as Form).jour, 'prevenu');
   });
 
   /** Plage « jour + heures » du formulaire. */

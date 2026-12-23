@@ -4,14 +4,15 @@
  * pré-remplis des liens wa.me) restent dans src/messages/fr.ts.
  */
 import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
+import { MANUAL_NAME_MAX, type ManualAppointment, type PendingChange } from '../agenda/manual.js';
 import type { UpcomingForBarber } from '../agenda/staff.js';
 import type { Figures } from '../summary/figures.js';
 import { minutesLabel, type PendingLate } from '../delays/client-late.js';
 import type { Shift } from '../agenda/delays.js';
 import { formatRanges, SERVICE_NAME_MAX, SLOT_STEPS } from '../agenda/settings.js';
-import { addDays, parisParts } from '../agenda/time.js';
+import { addDays, parisDate, parisParts } from '../agenda/time.js';
 import type { WaitlistLine } from '../waitlist/entries.js';
-import { bilan as bilanFr, fr, heure, jourLong, majuscule, prix } from '../messages/fr.js';
+import { bilan as bilanFr, duree, fr, heure, jourLong, majuscule, prix, quand } from '../messages/fr.js';
 import { html, page, postButton, Raw } from './html.js';
 import { ICONS } from './icons.js';
 
@@ -42,6 +43,9 @@ export const OK_MESSAGES: Record<string, string> = {
   revient: 'Il est de retour. Envoie-lui un nouveau lien.',
   coupe_oui: 'Tu coupes aussi.',
   coupe_non: 'Tu ne coupes plus.',
+  rdv_ajoute: 'RDV ajouté.',
+  rdv_deplace: 'RDV déplacé.',
+  rdv_annule: 'RDV annulé.',
 };
 
 const icon = (name: keyof typeof ICONS) => new Raw(ICONS[name]);
@@ -151,6 +155,9 @@ export interface PlanningView {
   imprevu: PlanningAppt[];
   /** RDV annulés pour imprévu dont le message est en train de partir. */
   imprevuSending: Set<string>;
+  /** RDV saisis à la main, déplacés ou annulés, dont le client n'est pas encore prévenu. */
+  changes: PendingChange[];
+  changesSending: Set<string>;
   blocks: PlanningBlock[];
   defaults: { imprevuStart: string; imprevuEnd: string };
   flash: Flash | null;
@@ -205,7 +212,9 @@ function weekPanel(base: string, w: WeekView) {
       )}
       <div class="wt" style="${height}">${hourMarks.map((m) => html`<span style="top:${(m - min) * PX}px">${clockLabel(m)}</span>`)}</div>
       ${w.days.map(
-        (d) => html`<div class="wd ${d.day === w.today ? 'today' : ''}" style="${height}">
+        (d) => html`<div class="wd ${d.day === w.today ? 'today' : ''}" style="${height}" ${
+          d.day >= w.today ? html`data-add="${`${base}/ajouter?jour=${d.day}`}" data-min="${min}" data-px="${PX}"` : null
+        }>
           ${d.hours.map((h) => {
             const st = box(clockMinutes(h.startTime), clockMinutes(h.endTime));
             return st ? html`<div class="open" style="${st}"></div>` : null;
@@ -226,7 +235,8 @@ function weekPanel(base: string, w: WeekView) {
           ${d.day === w.today && w.nowMinutes >= min && w.nowMinutes <= max ? html`<div class="now" style="top:${(w.nowMinutes - min) * PX}px"></div>` : null}
         </div>`,
       )}
-    </div></div>`;
+    </div></div>
+    <p class="muted">Touche une place libre pour ajouter un RDV.</p>`;
 }
 
 /** Trous d'au moins 15 min dans les horaires du jour (ni RDV ni blocage). */
@@ -263,6 +273,8 @@ export function planningPage(v: PlanningView): string {
   const base = `/ecran/barber/${v.barber.id}`;
   const q = (extra: Record<string, string> = {}) => ({ jour: v.day, ...extra });
   const name = (a: PlanningAppt) => a.clientFirstName ?? 'Client';
+  const canAdd = v.day >= v.week.today;
+  const addHref = (from?: number) => `${base}/ajouter?jour=${v.day}${from === undefined ? '' : `&heure=${clock(from)}`}`;
 
   const delayCard = v.delay
     ? html`<div class="card ${v.delay.currentMinutes > 0 ? 'warn' : ''}"><h2>Retard</h2>
@@ -288,26 +300,49 @@ export function planningPage(v: PlanningView): string {
       </div></div>`;
   });
 
-  const noticeCard =
-    v.autoAlerts
-      ? v.delayNotices.length > 0
-        ? html`<div class="card"><h2>Peuks prévient tes clients</h2>
+  // Pendant le délai de regroupement, Peuks écrit lui-même aux clients reliés à WhatsApp ; les
+  // autres sont à prévenir par le barber tout de suite.
+  const byPeuks = v.autoAlerts ? v.delayNotices.filter((n) => !n.appt.noWhatsApp) : [];
+  const byHand = v.autoAlerts ? v.delayNotices.filter((n) => n.appt.noWhatsApp) : v.delayNotices;
+  const earlier = v.autoAlerts ? v.earlier.filter((e) => e.appt.noWhatsApp) : v.earlier;
+  const noticeCard = html`${
+    byPeuks.length > 0
+      ? html`<div class="card"><h2>Peuks prévient tes clients</h2>
           <p class="muted">Le message part dans 2 minutes environ. Tu peux encore changer le retard d'ici là.</p>
-          ${v.delayNotices.map(({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p></div>`)}</div>`
-        : null
-      : v.delayNotices.length + v.earlier.length > 0
+          ${byPeuks.map(({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p></div>`)}</div>`
+      : null
+  }${
+    byHand.length + earlier.length > 0
       ? html`<div class="card warn"><h2>À prévenir (retard de plus de 10 min)</h2>
         <p class="muted">Peuks n'a pas prévenu ces clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « J’ai prévenu ».</p>
-        ${v.delayNotices.map(
+        ${byHand.map(
           ({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p>
             <div class="row">${waLink(appt.clientWaId, fr.barberEcrit.retard(appt.clientFirstName, appt.startsAt, shift.newStartsAt))}
             ${postButton(`${base}/retard/prevenu`, 'J’ai prévenu', q({ rdv: appt.id }), 'light')}</div></div>`,
         )}
-        ${v.earlier.map(
+        ${earlier.map(
           ({ appt, at }) => html`<div class="item"><p><b>${name(appt)}</b> peut venir à ${heure(at)} <span class="muted">(prévenu +${appt.notifiedShiftMinutes} min, pas d'obligation)</span></p>
             <div class="row">${waLink(appt.clientWaId, fr.barberEcrit.plusTot(appt.clientFirstName, at))}</div></div>`,
         )}</div>`
-      : null;
+      : null
+  }`;
+
+  const changeLine = (c: PendingChange) => (c.kind === 'annule' ? `RDV de ${quand(c.from)} annulé` : `RDV de ${quand(c.from)} déplacé à ${quand(c.startsAt)}`);
+  const changesCard =
+    v.changes.length === 0
+      ? null
+      : html`<div class="card warn"><h2>${v.changes.every((c) => v.changesSending.has(c.id)) ? 'Peuks prévient ton client' : 'À prévenir toi-même'}</h2>
+          ${v.changes.map(
+            (c) => html`<div class="item"><p><b>${c.clientFirstName ?? 'Client'}</b> · ${changeLine(c)}</p>
+              ${
+                v.changesSending.has(c.id)
+                  ? html`<div class="muted">Le message part dans 2 minutes environ.</div>`
+                  : html`<div class="row">${waLink(
+                      c.clientWaId,
+                      c.kind === 'annule' ? fr.barberEcrit.annule(c.clientFirstName, c.from) : fr.barberEcrit.deplace(c.clientFirstName, c.from, c.startsAt),
+                    )}${postButton(`${base}/rdv/${c.id}/prevenu`, 'J’ai prévenu', q(), 'light')}</div>`
+              }</div>`,
+          )}</div>`;
 
   const imprevuList = v.imprevu.map(
     (a) => html`<div class="item"><p><b>${name(a)}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p>
@@ -334,7 +369,14 @@ export function planningPage(v: PlanningView): string {
       <div class="when">${
         shift && shift.shiftMinutes > 0 ? html`<s>${heure(appt.startsAt)}</s><small>${heure(shift.newStartsAt)}</small>` : heure(appt.startsAt)
       }</div>
-      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${appt.serviceName} · ` : ''}${prix(appt.priceCents)}${appt.referredFromName ? ` · ${fr.report.reporteDepuis(appt.referredFromName)}` : ''}</div>${statusPill(appt.status)}</div></div>
+      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${appt.serviceName} · ` : ''}${prix(appt.priceCents)}${appt.referredFromName ? ` · ${fr.report.reporteDepuis(appt.referredFromName)}` : ''}</div>${statusPill(appt.status)}${
+        appt.noWhatsApp ? html` <span class="badge">pas de rappel</span>` : null
+      }</div></div>
+      ${
+        appt.manual && (appt.status === 'confirme' || appt.status === 'non_confirme')
+          ? html`<a class="btn light full" style="margin-top:12px" href="${`${base}/rdv/${appt.id}`}">Déplacer ou annuler</a>`
+          : null
+      }
       ${
         canMark
           ? html`<div class="row" style="margin-top:12px">
@@ -345,13 +387,13 @@ export function planningPage(v: PlanningView): string {
 
   const timeline = [
     ...v.appts.map((x) => ({ at: minutesIn(x.appt.startsAt, v.day), node: apptCard(x) })),
-    ...freeGaps(v).map((g) => ({ at: g.from, node: html`<div class="gap">Libre ${clockLabel(g.from)} – ${clockLabel(g.to)}</div>` })),
+    ...freeGaps(v).map((g) => {
+      const label = `Libre ${clockLabel(g.from)} – ${clockLabel(g.to)}`;
+      return { at: g.from, node: canAdd ? html`<a class="gap" href="${addHref(g.from)}">${label} <b>+</b></a>` : html`<div class="gap">${label}</div>` };
+    }),
   ].sort((a, b) => a.at - b.at);
 
-  const apptList =
-    v.appts.length === 0
-      ? html`<div class="card muted" style="text-align:center">Aucun RDV ce jour-là.</div>`
-      : timeline.map((t) => t.node);
+  const apptList = html`${v.appts.length === 0 ? html`<div class="card muted" style="text-align:center">Aucun RDV ce jour-là.</div>` : null}${timeline.map((t) => t.node)}`;
 
   /** Matin / après-midi / soir, d'après l'heure de début de la plage demandée. */
   const plageName = (e: WaitlistLine) => {
@@ -407,7 +449,9 @@ export function planningPage(v: PlanningView): string {
       <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
       <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">${icon('right')}</a></div>
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
-    ${clientLateCards}${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${waitlistCard}${panels}`;
+    ${clientLateCards}${delayCard}${noticeCard}${changesCard}${imprevuCard}${blocksBanner}
+    ${canAdd ? html`<a class="btn full" href="${addHref()}">+ Ajouter un RDV</a>` : null}
+    ${apptList}${waitlistCard}${panels}`;
 
   return screen(v.shell, {
     active: v.own ? 'planning' : 'equipe',
@@ -430,7 +474,7 @@ export function imprevuConfirmPage(v: {
   wholeDay: boolean;
   start: Date;
   end: Date;
-  affected: { startsAt: Date; clientFirstName: string | null; serviceName: string | null }[];
+  affected: { startsAt: Date; clientFirstName: string | null; serviceName: string | null; noWhatsApp: boolean }[];
 }): string {
   const base = `/ecran/barber/${v.barberId}`;
   const day = v.form.jour ?? '';
@@ -444,8 +488,10 @@ export function imprevuConfirmPage(v: {
     active: v.own ? 'planning' : 'equipe',
     title: 'Imprévu',
     body: html`<div class="card warn"><h2>${n > 1 ? `${n} RDV vont être annulés` : '1 RDV va être annulé'}</h2>
-      <p class="muted">${majuscule(jourLong(day))}, ${v.wholeDay ? 'toute la journée' : `${heure(v.start)} – ${heure(v.end)}`}. Peuks écrit à chaque client tout de suite, pour lui proposer un autre créneau.</p>
-      ${v.affected.map((a) => html`<div class="item"><p><b>${a.clientFirstName ?? 'Client'}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p></div>`)}
+      <p class="muted">${majuscule(jourLong(day))}, ${v.wholeDay ? 'toute la journée' : `${heure(v.start)} – ${heure(v.end)}`}. Peuks écrit à chaque client tout de suite, pour lui proposer un autre créneau.${
+        v.affected.some((a) => a.noWhatsApp) ? ' Sauf ceux « sans WhatsApp » : à toi de les prévenir.' : ''
+      }</p>
+      ${v.affected.map((a) => html`<div class="item"><p><b>${a.clientFirstName ?? 'Client'}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}${a.noWhatsApp ? ' · sans WhatsApp' : ''}</p></div>`)}
       </div>
       <div class="stack">
         ${postButton(`${base}/imprevu`, 'Annuler ces RDV et prévenir', fields, 'red full')}
@@ -455,6 +501,79 @@ export function imprevuConfirmPage(v: {
 }
 
 export const timeInput = hhmm;
+
+// ---------------------------------------------------------------------------
+// RDV saisi à la main : ajouter, déplacer, annuler
+// ---------------------------------------------------------------------------
+
+const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+const dayAndTime = (day: string, time: string, today: string) => html`<div class="times">
+  <label class="tf">Jour<input type="date" name="jour" value="${day}" min="${today}" required></label>
+  <label class="tf">Heure<input type="time" name="heure" step="300" value="${time}" required></label></div>`;
+
+export function addAppointmentPage(v: {
+  shell: Shell;
+  own: boolean;
+  barber: { id: string; firstName: string };
+  today: string;
+  services: { id: string; name: string; durationMinutes: number; priceCents: number }[];
+  values: { prenom: string; prestation: string; jour: string; heure: string; telephone: string };
+  flash: Flash | null;
+}): string {
+  const base = `/ecran/barber/${v.barber.id}`;
+  const chosen = v.services.some((s) => s.id === v.values.prestation) ? v.values.prestation : v.services[0]?.id;
+  return screen(v.shell, {
+    active: v.own ? 'planning' : 'equipe',
+    title: 'Nouveau RDV',
+    left: back(`${base}?jour=${v.values.jour}`, 'Retour'),
+    body: html`${flashBox(v.flash)}
+    <div class="card"><h2>${v.own ? 'Nouveau RDV' : `Nouveau RDV avec ${v.barber.firstName}`}</h2>
+      <form method="post" action="${`${base}/ajouter`}" class="stack">
+        <label>Prénom<input type="text" name="prenom" maxlength="${MANUAL_NAME_MAX}" value="${v.values.prenom}" autocomplete="off" required></label>
+        <div><div class="muted">Prestation</div><div class="chips">${v.services.map(
+          (s) => html`<label><input type="radio" name="prestation" value="${s.id}" ${s.id === chosen ? html`checked` : null} required><span>${s.name} · ${duree(s.durationMinutes)}</span></label>`,
+        )}</div></div>
+        ${dayAndTime(v.values.jour, v.values.heure, v.today)}
+        <label>Numéro (facultatif)<input type="tel" name="telephone" inputmode="tel" value="${v.values.telephone}" placeholder="06 12 34 56 78" autocomplete="off"></label>
+        <div class="muted">Préviens ton client : son numéro est gardé dans Peuks pour ses RDV. Il ne reçoit des rappels que s'il a déjà écrit sur le WhatsApp Peuks.</div>
+        <button class="full">Ajouter le RDV</button>
+      </form></div>`,
+  });
+}
+
+export function manualAppointmentPage(v: {
+  shell: Shell;
+  own: boolean;
+  barberId: string;
+  today: string;
+  appt: ManualAppointment;
+  values?: { jour: string; heure: string };
+  flash: Flash | null;
+}): string {
+  const base = `/ecran/barber/${v.barberId}`;
+  const a = v.appt;
+  const day = parisDate(a.startsAt);
+  const who = a.clientFirstName ?? 'Client';
+  return screen(v.shell, {
+    active: v.own ? 'planning' : 'equipe',
+    title: 'RDV',
+    left: back(`${base}?jour=${day}`, 'Retour'),
+    body: html`${flashBox(v.flash)}
+    <div class="card"><div class="name">${who}</div>
+      <div class="muted">${majuscule(jourLong(day))} à ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''} · ${prix(a.priceCents)}</div>
+      ${a.clientWaId ? html`<div class="muted">+${a.clientWaId}</div>` : null}
+      ${a.linked ? null : html`<span class="badge">pas de rappel</span>`}</div>
+    <div class="card"><h2>Déplacer</h2>
+      <form method="post" action="${`${base}/rdv/${a.id}/deplacer`}" class="stack">
+        ${dayAndTime(v.values?.jour ?? day, v.values?.heure ?? hhmm(a.startsAt), v.today)}
+        <button class="full">Déplacer</button>
+      </form></div>
+    <div class="stack">
+      <div class="muted">${a.linked ? 'Peuks le prévient sur WhatsApp. S’il ne peut pas, tu le verras sur ton planning.' : 'Peuks ne peut pas lui écrire : à toi de le prévenir.'}</div>
+      <div class="full">${postButton(`${base}/rdv/${a.id}/annuler`, 'Annuler le RDV', {}, 'outline-red', `Annuler le RDV de ${who} ?`)}</div></div>`,
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Réglages d'un barber

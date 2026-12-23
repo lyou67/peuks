@@ -66,7 +66,7 @@ input{font-size:16px;min-height:48px;width:100%;max-width:100%;padding:10px 14px
 input:focus-visible{border-color:var(--text)}
 button:focus-visible,a:focus-visible,summary:focus-visible,.sw input:focus-visible,.chips input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
 input:disabled{opacity:.55}
-input[type=time]{-webkit-appearance:none;appearance:none;display:block;min-width:0}
+input[type=time],input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0}
 input::-webkit-date-and-time-value{text-align:left;min-height:1.4em}
 label{display:block;font-size:13.5px;font-weight:500;color:var(--muted)}label>input{margin-top:6px;font-weight:400}
 .tf{position:relative;flex:1;min-width:0}.tfw{display:block;position:relative}
@@ -108,6 +108,7 @@ label{display:block;font-size:13.5px;font-weight:500;color:var(--muted)}label>in
 .rdv .when small{display:block;font-size:17px;color:var(--warn)}.rdv .when s{display:block;color:var(--muted);font-size:13px;font-weight:400}
 .gap{display:flex;align-items:center;gap:12px;margin:14px 4px;color:var(--muted);font-size:12.5px}
 .gap::before,.gap::after{content:'';flex:1;height:1px;background:var(--border)}
+a.gap{min-height:32px;text-decoration:none}a.gap b{color:var(--text);font-size:17px;font-weight:500}
 .late{color:var(--warn);font-weight:600}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}.actions button,.actions .btn{min-height:48px;font-size:14px;padding:8px}
 .times{display:flex;gap:12px;margin-bottom:12px}
@@ -157,6 +158,13 @@ function centerWeek(){
   if(h)w.scrollLeft=h.offsetLeft-46-(w.clientWidth-46-h.offsetWidth)/2;
   var n=$('.now',w);if(n)w.scrollTop=Math.max(0,n.offsetTop-w.clientHeight/2);
 }
+/* Semaine : toucher une place libre ouvre « Nouveau RDV » à cette heure (arrondie au quart d'heure) */
+$$('.wd[data-add]').forEach(function(col){col.addEventListener('click',function(e){
+  if(e.target.closest('.ev'))return;
+  var m=Number(col.dataset.min)+(e.clientY-col.getBoundingClientRect().top)/Number(col.dataset.px);
+  m=Math.max(0,Math.min(1425,Math.floor(m/15)*15));
+  location.href=col.dataset.add+'&heure='+('0'+Math.floor(m/60)).slice(-2)+':'+('0'+m%60).slice(-2);
+})});
 /* Onglets mémorisés */
 $$('[data-tabs]').forEach(function(bar){
   var key='peuks_tab_'+bar.dataset.tabs,btns=$$('[data-tab]',bar);
