@@ -41,9 +41,14 @@ export interface PlanningBlock {
   reason: string | null;
 }
 
-/** RDV du jour (actifs, venus, lapins, et annulés pour imprévu), blocages et horaires du jour. */
-export async function loadPlanning(db: Db, barberId: string, day: string) {
-  const { from, to } = dayBounds(day);
+/**
+ * Plusieurs jours qui se suivent, en trois requêtes quel que soit leur nombre (la vue « Semaine »
+ * en demandait une vingtaine). Par jour : RDV (actifs, venus, lapins, et annulés pour imprévu),
+ * blocages et horaires.
+ */
+export async function loadPlanningDays(db: Db, barberId: string, days: string[]) {
+  const from = dayBounds(days[0]!).from;
+  const to = dayBounds(days[days.length - 1]!).to;
   const [appts, blocks, hours] = await Promise.all([
     db
       .select({
@@ -83,12 +88,26 @@ export async function loadPlanning(db: Db, barberId: string, day: string) {
       .where(and(eq(timeBlocks.barberId, barberId), lt(timeBlocks.startsAt, to), gt(timeBlocks.endsAt, from)))
       .orderBy(asc(timeBlocks.startsAt)),
     db
-      .select({ startTime: workingHours.startTime, endTime: workingHours.endTime })
+      .select({ weekday: workingHours.weekday, startTime: workingHours.startTime, endTime: workingHours.endTime })
       .from(workingHours)
-      .where(and(eq(workingHours.barberId, barberId), eq(workingHours.weekday, isoWeekday(day))))
+      .where(eq(workingHours.barberId, barberId))
       .orderBy(asc(workingHours.startTime)),
   ]);
-  return { appts: appts as PlanningAppt[], blocks: blocks as PlanningBlock[], hours };
+  return days.map((day) => {
+    const bounds = dayBounds(day);
+    const inDay = (x: { startsAt: Date; endsAt: Date }) => x.startsAt < bounds.to && x.endsAt > bounds.from;
+    return {
+      day,
+      appts: (appts as PlanningAppt[]).filter(inDay),
+      blocks: (blocks as PlanningBlock[]).filter(inDay),
+      hours: hours.filter((h) => h.weekday === isoWeekday(day)).map(({ startTime, endTime }) => ({ startTime, endTime })),
+    };
+  });
+}
+
+export async function loadPlanning(db: Db, barberId: string, day: string) {
+  const [{ appts, blocks, hours }] = (await loadPlanningDays(db, barberId, [day])) as [Awaited<ReturnType<typeof loadPlanningDays>>[number]];
+  return { appts, blocks, hours };
 }
 
 /** Clients touchés par un imprévu : RDV qui chevauchent une plage « imprévu » du jour. */

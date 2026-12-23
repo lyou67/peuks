@@ -70,7 +70,8 @@ export function page(title: string, body: Raw, header: Header = { title }, optio
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
 <meta name="referrer" content="same-origin">${options.app ? APP_HEAD : ''}
 <title>${escapeHtml(title)}</title><script>${THEME_BOOT}</script>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap" media="print" onload="this.media='all'">
 <style>${CSS}</style></head><body${options.nav ? ' class="tabs"' : ''}>
 <header class="top">${header.left?.s ?? ''}<h1><span class="who">${escapeHtml(header.title)}</span>${header.role ? `<span class="role"><span class="sep"> · </span>${escapeHtml(header.role)}</span>` : ''}</h1>${THEME_SWITCH}</header>
 <main>${body.s}</main>${options.nav?.s ?? ''}<script>${CLIENT_JS}</script></body></html>`;

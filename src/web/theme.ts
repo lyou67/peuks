@@ -39,12 +39,12 @@ header.top h1 .role::first-letter{text-transform:uppercase}header.top h1 .sep{di
 .themes button{width:32px;height:30px;min-height:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted)}
 .themes button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--shadow)}
 .themes .ic{width:17px;height:17px}
-nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;padding:6px 4px max(6px,calc(env(safe-area-inset-bottom) - 12px));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--border)}
-nav.tabbar a{display:flex;flex:1;max-width:120px;min-width:0;min-height:46px;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:500;text-align:center;white-space:nowrap}
+nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;padding:6px 18px max(6px,calc(env(safe-area-inset-bottom) - 22px));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--border)}
+nav.tabbar a{display:flex;flex:1 1 auto;max-width:120px;min-width:0;min-height:44px;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:500;text-align:center;white-space:nowrap}
 nav.tabbar a i{display:flex}nav.tabbar a .ic{width:23px;height:23px}
 nav.tabbar a.on{color:var(--text);font-weight:600}nav.tabbar a.on .ic{stroke-width:2.25}
-body.tabs main{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
-body.tabs .toast{bottom:calc(72px + env(safe-area-inset-bottom))}
+body.tabs main{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+body.tabs .toast{bottom:calc(52px + env(safe-area-inset-bottom))}
 .hbtn{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:2px;min-width:36px;height:36px;margin-left:-4px;padding:0 10px 0 6px;border-radius:11px;background:var(--elevated);color:var(--text);font-size:13.5px;font-weight:500;text-decoration:none}
 .hbtn .ic{width:17px;height:17px}
 main{max-width:560px;margin:0 auto;padding:calc(72px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}

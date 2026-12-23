@@ -3,7 +3,7 @@
  *
  *   GET  /b/:code                      ouvre la session (lien secret) puis renvoie vers /ecran
  *   POST /ecran/connexion              même chose avec le lien collé (app installée sur l'iPhone)
- *   GET  /ecran                        renvoie vers son planning (gérant qui ne coupe pas : Équipe)
+ *   GET  /ecran                        son planning, sans redirection (gérant qui ne coupe pas : Équipe)
  *   GET  /ecran/barber/:id[?jour=…]    planning du jour
  *   POST /ecran/barber/:id/…           retard, prévenu, bloquer, débloquer, imprévu, venu / lapin
  *   GET  /ecran/reglages               ses propres réglages et son accès
@@ -17,9 +17,10 @@
  * Chaque page et chaque action revérifie les droits (permissions.ts) côté serveur : masquer un bouton
  * ne suffit pas.
  */
+import { gzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
-import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanning, markImprevuNotified, occupancy, occupancyBetween, removeBlock, setAttendance } from '../agenda/day.js';
+import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanningDays, markImprevuNotified, occupancy, occupancyBetween, removeBlock, setAttendance } from '../agenda/day.js';
 import { bringBack, removeFromTeam, setManagerCuts } from '../agenda/staff.js';
 import { bilan } from '../messages/fr.js';
 import { isEmpty, loadFigures } from '../summary/figures.js';
@@ -132,6 +133,13 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   const send = (reply: FastifyReply, htmlText: string, code = 200) =>
     reply.code(code).header('cache-control', 'no-store').header('x-frame-options', 'DENY').type('text/html; charset=utf-8').send(htmlText);
 
+  // Pages compressées : quatre fois moins à télécharger sur le téléphone.
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (typeof payload !== 'string' || payload.length < 1024 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) return payload;
+    reply.header('content-encoding', 'gzip').header('vary', 'accept-encoding').removeHeader('content-length');
+    return gzipSync(payload);
+  });
+
   const sendError = (reply: FastifyReply, code: number, title: string, text: string) => send(reply, errorPage(title, text), code);
 
   // Formulaires envoyés depuis un autre site : refusés (en plus du cookie SameSite=Lax).
@@ -152,6 +160,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   const cookie = (value: string, maxAge: number) =>
     `${SESSION_COOKIE}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${deps.secureCookies ? '; Secure' : ''}`;
 
+  /** Note la dernière utilisation du lien sans faire attendre la page. */
+  const markUsed = (req: FastifyRequest, linkId: string) =>
+    void touchLink(db, linkId).catch((err) => req.log.warn({ err }, 'Dernière utilisation du lien non notée'));
+
   /** Qui est connecté (ou null après avoir envoyé la page d'erreur). */
   async function auth(req: FastifyRequest, reply: FastifyReply): Promise<Principal | null> {
     if (!deps.sessionSecret) {
@@ -164,7 +176,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       await send(reply, loginPage('Ouvre ton lien personnel Peuks pour accéder à ton écran. Si ton lien ne marche plus, demande-en un nouveau.'), 401);
       return null;
     }
-    await touchLink(db, principal.linkId);
+    markUsed(req, principal.linkId);
     // Les 30 jours repartent à chaque ouverture (pas sur les envois de formulaire : « Nouveau lien »
     // pose lui-même son cookie).
     if (req.method === 'GET') openSession(reply, principal.linkId);
@@ -278,9 +290,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const p = await auth(req, reply);
     if (!p) return reply;
     const own = ownBarberId(p);
+    const barber = own ? await loadBarber(own) : null;
+    if (barber) return send(reply, await planningHtml(p, barber, (req.query as Form).jour, okFlash(req)));
     const ok = (req.query as Form).ok;
-    const query = ok && OK_MESSAGES[ok] ? `?ok=${ok}` : '';
-    return reply.redirect(`${own ? `/ecran/barber/${own}` : '/ecran/equipe'}${query}`, 303);
+    return reply.redirect(`/ecran/equipe${ok && OK_MESSAGES[ok] ? `?ok=${ok}` : ''}`, 303);
   });
 
   // -------------------------------------------------------------------------
@@ -295,22 +308,28 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     // Semaine affichée (lundi → dimanche) : lecture seule, pour l'onglet « Semaine ».
     const monday = addDays(day, 1 - isoWeekday(day));
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
-    const [{ appts, blocks, hours }, delay, waitlist] = await Promise.all([
-      loadPlanning(db, b.id, day),
+    // Tout ce qui ne dépend de rien part en même temps : chaque aller-retour à la base retarde l'écran.
+    const [week, delay, waitlist, shell, pendingLates] = await Promise.all([
+      // La semaine contient le jour affiché : une seule lecture pour les deux onglets.
+      loadPlanningDays(db, b.id, weekDays),
       loadDayDelay(db, b.id, day, now),
       listWaitlistForBarber(db, { barberId: b.id, from: parisDateTime(day, 0), to: parisDateTime(addDays(day, 1), 0), now }),
+      shellFor(p),
+      isToday ? listPendingLates(db, { barberId: b.id, now, policy: deps.policy }) : [],
     ]);
-    // Un jour après l'autre : une vingtaine de requêtes d'un coup bloque le pooler Supabase.
-    const week: ({ day: string } & Awaited<ReturnType<typeof loadPlanning>>)[] = [];
-    for (const d of weekDays) week.push({ day: d, ...(await loadPlanning(db, b.id, d)) });
+    const { appts, blocks, hours } = week.find((d) => d.day === day)!;
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
     // La cascade a bougé aujourd'hui : clic de retard, ou décision sur le retard d'un client.
     const showShifts = isToday && delay.revision + delay.declaredMinutes > 0;
-    const autoAlerts = showShifts && (await alertsPending(db, { barberId: b.id, day, revision: delay.revision }));
+    const affected = imprevuAffected(appts, blocks);
+    const [autoAlerts, sending] = await Promise.all([
+      showShifts ? alertsPending(db, { barberId: b.id, day, revision: delay.revision }) : false,
+      imprevuSending(db, affected.filter((a) => a.imprevuAt && !a.imprevuNotifiedAt)),
+    ]);
     const lastEnd = hours.length ? hours[hours.length - 1]!.endTime.slice(0, 5) : '19:00';
     const nowClock = timeInput(new Date(Math.floor(now.getTime() / 300_000) * 300_000));
     return planningPage({
-      shell: await shellFor(p),
+      shell,
       own: ownBarberId(p) === b.id,
       barber: { id: b.id, firstName: b.firstName },
       day,
@@ -329,7 +348,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
           canLapin: a.startsAt <= now && (now.getTime() - a.startsAt.getTime() <= LAPIN_WINDOW_MS || a.status === 'lapin'),
         })),
       waitlist,
-      clientLates: isToday ? await listPendingLates(db, { barberId: b.id, now, policy: deps.policy }) : [],
+      clientLates: pendingLates,
       autoAlerts,
       delayNotices: showShifts
         ? appts.flatMap((a) => {
@@ -343,8 +362,8 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
             return s?.canComeEarlierAt ? [{ appt: a, at: s.canComeEarlierAt }] : [];
           })
         : [],
-      imprevu: imprevuAffected(appts, blocks),
-      imprevuSending: await imprevuSending(db, imprevuAffected(appts, blocks).filter((a) => a.imprevuAt && !a.imprevuNotifiedAt)),
+      imprevu: affected,
+      imprevuSending: sending,
       blocks,
       defaults: { imprevuStart: isToday && nowClock < lastEnd ? nowClock : (hours[0]?.startTime.slice(0, 5) ?? '10:00'), imprevuEnd: lastEnd },
       flash,

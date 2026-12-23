@@ -90,7 +90,8 @@ describe('connexion', () => {
   it('un barber arrive sur SON planning ; un cookie trafiqué est refusé', async () => {
     const cookie = await asBarber(karim.id);
     const res = await get('/ecran', cookie);
-    expect(res.headers.location).toBe(`/ecran/barber/${karim.id}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain(`/ecran/barber/${karim.id}/retard`);
     expect((await get(`/ecran/barber/${karim.id}`, cookie)).statusCode).toBe(200);
     expect((await get(`/ecran/barber/${karim.id}`, cookie.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')))).statusCode).toBe(401);
   });

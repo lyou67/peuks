@@ -143,8 +143,12 @@ async function says(phoneNumberId: string, from: string, text: string): Promise<
 describe('onglets et rôle affiché', () => {
   it('gérant qui coupe : un seul lien, cinq onglets, il arrive sur SON planning', async () => {
     const cookie = await asManager(salonYanis);
-    expect((await get('/ecran', cookie)).headers.location).toBe(`/ecran/barber/${yanis.id}`);
+    // L'icône de l'app ouvre /ecran : son planning arrive directement, sans redirection.
+    const arrivee = await get('/ecran', cookie);
+    expect(arrivee.statusCode).toBe(200);
     const page = (await get(`/ecran/barber/${yanis.id}`, cookie)).body;
+    expect(header(arrivee.body)).toBe(header(page));
+    expect(tabs(arrivee.body)).toEqual(tabs(page));
     expect(tabs(page)).toEqual(['Mon planning', 'Équipe', 'Salon', 'Bilan', 'Réglages']);
     expect(header(page)).toBe('Salon Yanis · gérant');
     for (const url of ['/ecran/equipe', '/ecran/salon', '/ecran/bilan', '/ecran/reglages']) expect((await get(url, cookie)).statusCode).toBe(200);
