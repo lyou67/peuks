@@ -12,3 +12,7 @@ coverage/
 
 *.log
 .DS_Store
+
+# Fichiers d'installation des salons : numéros perso. Seul l'exemple est versionné.
+salons/*.json
+!salons/exemple.json
