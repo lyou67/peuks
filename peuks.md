@@ -1,5 +1,21 @@
 # Peuks : où on en est
 
+## Les accès de l'app : codés le 23 décembre 2026, pas encore en ligne
+
+- Une personne, un lien, une app. L'en-tête dit le rôle : « Salon X · gérant », « Karim · barber ».
+- **Gérant** : Mon planning · Équipe · Salon · Bilan · Réglages. « Je coupe aussi » se coupe seulement s'il n'a plus de RDV à venir.
+- **Salarié ou apprenti** : Mon planning · Réglages. **Loueur** : Mon planning · Bilan · Réglages.
+- D'un loueur, le gérant voit le prénom et l'occupation, rien d'autre.
+- Nouveau : « Il ne travaille plus ici » (salariés, apprentis), chacun renouvelle son propre lien.
+- App installable sur l'iPhone ; si elle n'est pas connectée, on colle son lien. Pas encore essayé sur un vrai iPhone.
+- Tarifs : le gérant paie pour lui et ses salariés, chaque loueur pour lui.
+
+**Ce qui reste, dans cet ordre**
+1. Appliquer la migration 0011 sur Supabase (une colonne sur `salons`).
+2. Pousser sur Railway.
+3. Salon de test : `npm run salon:test-acces` (montre), puis `-- --appliquer`.
+4. Essai sur iPhone.
+
 ## Étape 5bis, report vers un collègue : en ligne depuis le 23 décembre 2026
 
 - Barber complet : la liste des jours montre « Karim complet · Yanis dispo », avec les heures et le prix de Yanis (2 collègues au plus).

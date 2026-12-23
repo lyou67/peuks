@@ -92,35 +92,39 @@ Le PS « Un avis Google aide beaucoup le salon → lien » n'apparaît pas encor
 
 Page web pour mobile, ouverte par un **lien secret personnel** (`https://…/b/<code>`) qui pose une session de 30 jours. Variables : `SESSION_SECRET` (sans elle, l'écran est désactivé, le bot marche) et `PUBLIC_BASE_URL`.
 
+**Une personne, un lien.** Onglets selon le rôle (détail : CLAUDE.md §5.1) : gérant (Mon planning s'il coupe · Équipe · Salon · Bilan · Réglages), salarié ou apprenti (Mon planning · Réglages), loueur (Mon planning · Bilan · Réglages). Installable sur l'iPhone depuis Safari (Partager → « Sur l'écran d'accueil ») ; si l'app n'est pas connectée, on y colle son lien.
+
 - **Barber** : planning du jour (◂ ▸), retard (+10, +20, −10, À l'heure), clients à prévenir avec un bouton « Ouvrir WhatsApp » (message pré-rempli) et « ✓ Prévenu », bloquer un créneau ou un jour off, « Imprévu », venu / lapin.
-- **Gérant** : équipe, fiche du salon, couper ou recréer le lien d'un salarié (et le sien). D'un **loueur**, il ne voit que l'occupation du fauteuil : ni agenda, ni horaires, ni prix, ni lien.
+- **Gérant** : « Je coupe aussi », équipe (liens, départ d'un salarié ou apprenti), fiche du salon, bilan. D'un **loueur**, il ne voit que le prénom et l'occupation du fauteuil : ni agenda, ni horaires, ni prix, ni lien.
 - **Salarié** : ses horaires, prestations et prix sont réglés par le gérant. **Loueur** : il règle tout lui-même, y compris sa fiche (paiement, tarifs, âge, retard).
 - Rien ne part encore sur WhatsApp depuis l'écran : c'est le barber qui envoie (étape 4 = envois automatiques).
 
-Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché une seule fois). Ensuite, le gérant crée ceux de ses salariés depuis son écran.
+Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché une seule fois). Ensuite, le gérant crée ceux de ses salariés depuis son écran. Celui d'un loueur : `npm run barber:lien`.
+
+Si le gérant coupe, relier sa fiche : `npm run salon:gerant -- --salon "Salon Test" --barber Karim` (il garde un seul lien, celui du gérant).
 
 ## Report vers un collègue (étape 5bis)
 
 Coupé par défaut. Salon : le gérant l'active (écran, onglet « Équipe »). Loueur : ses deux cases « envoyer » et « recevoir » (réglages, onglet « RDV »).
 
-**Attention : ces commandes écrivent dans la base de `.env`** (un barber de démo « Yanis », des faux RDV). Serveur lancé avec `npm run dev`.
+**Attention : ces commandes écrivent dans la base de `.env`** (un barber de démo « Rayan », des faux RDV). Serveur lancé avec `npm run dev`.
 
-Même conversation (Yanis n'a pas de numéro à lui) :
+Même conversation (Rayan n'a pas de numéro à lui) :
 
 ```
 npm run simulate -- collegue
 npm run simulate -- complet
 npm run simulate -- texte "Salut"
 npm run simulate -- choix "Coupe"
-npm run simulate -- choix 1          # le jour « … complet · Yanis dispo »
-npm run simulate -- choix 1          # une heure chez Yanis
+npm run simulate -- choix 1          # le jour « … complet · Rayan dispo »
+npm run simulate -- choix 1          # une heure chez Rayan
 npm run simulate -- choix "Oui"
 ```
 
 Deux numéros (lien `wa.me` avec un code) : `collegue numero` à la place de `collegue`, et après le choix de l'heure :
 
 ```
-npm run simulate -- lien             # envoie le code sur le numéro de Yanis
+npm run simulate -- lien             # envoie le code sur le numéro de Rayan
 npm run simulate -- choix "Oui"
 ```
 
@@ -144,7 +148,12 @@ Pour tout enlever : `npm run simulate -- collegue retirer`.
 | `npm run couts -- --mois 2026-12 [--detail]` | Coût Meta du mois : par numéro, par RDV, payants contre gratuits (lecture seule) |
 | `npm run db:check-skip-locked` | Vérifie sur Supabase que deux workers ne prennent jamais la même tâche (crée puis supprime ses propres tâches de test) |
 | `npm run meta:check -- --phone-number-id …` | Vérifie le token Meta du `.env` (lecture seule : aucun message envoyé, aucun accès à la base) |
-| `npm run access:link -- --barber Karim` / `--gerant --salon "…"` / `--liste` / `--couper` | Liens d'accès à l'écran barber (seul moyen pour un loueur) |
+| `npm run access:link -- --barber Karim` / `--gerant --salon "…"` / `--liste` / `--couper` | Liens d'accès à l'écran barber |
+| `npm run salon:gerant -- --barber Karim` | Relie le gérant à la fiche d'un barber (même salon, jamais un loueur) |
+| `npm run barber:lien -- --barber Younes` | Crée ou renouvelle le lien d'un barber (seul moyen pour un loueur) ; affiché seulement dans le terminal |
+| `npm run barber:statut -- --barber Younes --statut loueur` | Change le statut (`salarie`, `apprenti`, `loueur`) |
+| `npm run barber:depart -- --barber Younes [--retour]` | Il ne travaille plus ici (ou il revient) |
+| `npm run salon:test-acces [-- --appliquer]` | « Salon de test » : Yanis gérant, Karim salarié ; sans `--appliquer`, montre seulement |
 
 ## Les deux URL Supabase
 

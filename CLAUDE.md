@@ -168,6 +168,31 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 
 **Règle juridique** : en mode loueur, le gérant ne doit jamais pouvoir contrôler ou modifier l'agenda, les horaires ou les prix d'un loueur (risque de requalification en salariat). Les permissions doivent l'empêcher techniquement.
 
+Le statut (salarié, apprenti, loueur) se règle **barber par barber**, jamais pour tout le salon : un salon peut être mixte.
+
+### 5.1 Les accès à l'app : 1 personne = 1 lien = 1 app
+
+L'en-tête dit le rôle (« Salon X · gérant », « Karim · barber »). Les onglets dépendent du rôle :
+
+| Rôle | Onglets |
+|---|---|
+| Gérant | Mon planning (s'il coupe) · Équipe · Salon · Bilan · Réglages |
+| Salarié, apprenti | Mon planning · Réglages |
+| Loueur | Mon planning · Bilan · Réglages |
+
+- **Gérant** : « Je coupe aussi » (activé par défaut dans un salon où le gérant coupe). Coupé : « Mon planning » disparaît et il n'est plus proposé aux clients ; refusé tant qu'il a des RDV à venir (ils sont affichés). Onglet **Équipe**, deux blocs (un bloc vide est caché) : « Ton équipe » (salariés, apprentis : planning, horaires, prestations, prix, imprévu, accès à l'app) et « Fauteuils loués » (loueurs : **prénom et % d'occupation, rien d'autre**). **Bilan** : total de l'équipe + sa ligne « Toi » ; loueurs : % seulement.
+- **Salarié, apprenti** : gère seul ses retards, blocages et imprévus ; voit horaires, prestations et prix en lecture seule ; ne voit ni les autres plannings ni les chiffres du salon ; reçoit son bilan sur WhatsApp.
+- **Loueur** : règle tout lui-même (horaires, prestations, prix, report, imprévu). Le gérant ne peut ni voir son planning, ni agir dessus, ni couper son accès, même en appelant l'adresse directement.
+- **« Je coupe aussi » et la fiche du gérant** : `salons.manager_barber_id`. **Seul un script Peuks** (`salon:gerant`) relie le gérant à une fiche existante (même salon, jamais un loueur). Depuis l'app, le gérant ne peut qu'activer ou désactiver la fiche déjà reliée, ou en créer une nouvelle.
+- **Accès de Karim à l'app** (gérant, salariés et apprentis) : « Envoyer un nouveau lien » (l'ancien ne marche plus) et « Retirer son accès » (téléphone perdu ; les clients peuvent toujours réserver avec lui).
+- **« Il ne travaille plus ici »** (gérant, salariés et apprentis) : refusé avec la liste s'il reste des RDV ; sinon plus proposé aux clients, accès coupé, historique gardé, réversible. Son numéro WhatsApp devient un numéro du salon (« Avec qui ? ») ; celui d'un loueur parti ne répond plus.
+- **Réservé à Peuks** pour un loueur : lien (`barber:lien`, affiché seulement dans le terminal, jamais dans les logs), statut (`barber:statut`), départ (`barber:depart`).
+- Chacun peut renouveler son propre lien (Réglages).
+
+### 5.2 Tarifs (rien à coder)
+
+Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gérant qui n'a que des loueurs et qui ne coupe pas ne paie rien.
+
 ---
 
 ## 6. Coûts Meta : règles de conception
@@ -227,6 +252,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
+| 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` **à appliquer** sur Supabase **avant** de pousser |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -300,6 +326,13 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 
 **Testé sur un vrai téléphone le 23/12/2026** : report sur le même numéro (RDV chez le collègue de démo, « reporté depuis Karim », puis annulé). Pas encore : lien `wa.me`, « Avec qui ? », loueurs.
 
+### Étape 5ter : les accès (23/12/2026, pas encore en ligne)
+- Règles : §5.1. Code : `src/agenda/staff.ts` (« Je coupe aussi », départ, liaison, statut), `src/web/` (droits, onglets, écrans), `scripts/barber.ts`, `scripts/salon-test-acces.ts`.
+- Migration `0011_gerant_barber` (une colonne, `salons.manager_barber_id`) : **à appliquer avant le push** (le code la lit à chaque connexion).
+- Salon de test : `npm run salon:test-acces` montre ce qui changerait (Yanis gérant qui coupe, Karim salarié), `-- --appliquer` écrit. Après la migration.
+- **App iPhone** : manifest + icône, nom « Peuks », plein écran, aide « Sur l'écran d'accueil » une fois connecté. Depuis iOS 17.2, Safari recopie le cookie de connexion dans l'app au moment de l'ajout ; ensuite les deux sont séparés. Sinon (iOS plus ancien, session expirée) on **colle son lien** sur l'écran de connexion, sans réinstaller. L'adresse de l'icône ne contient aucun secret. Session de 30 jours, renouvelée à chaque ouverture, revérifiée en base à chaque page. **À vérifier sur un vrai iPhone.**
+- Limites connues : passer un loueur en salarié donne au gérant accès à son historique ; un « Oui » client validé pendant le clic « Il ne travaille plus ici » peut passer ; un salon pas encore relié n'a pas « Mon planning » pour le gérant.
+
 **Prochaine étape : l'étape 6. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
@@ -366,3 +399,4 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
    - dans les **réponses rapides de WhatsApp Business** (numéro perso ou ancien numéro pro du barber).
    C'est le barber qui envoie, à la main : aucune automatisation sur Instagram (§8).
 7. **Lien WhatsApp dans les profils Snap et Insta** du salon et de chaque barber.
+8. **Accès à l'app** : si le gérant coupe, relier sa fiche (`npm run salon:gerant -- --salon "…" --barber …`) ; envoyer le lien du gérant (`npm run access:link -- --gerant --salon "…"`) et celui de chaque loueur (`npm run barber:lien -- --barber …`) ; les salariés reçoivent le leur depuis l'écran du gérant. Sur iPhone : ouvrir le lien dans **Safari**, puis Partager → « Sur l'écran d'accueil ».
