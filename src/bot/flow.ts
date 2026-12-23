@@ -547,8 +547,8 @@ class BookingFlow {
     await this.sendWithRgpd(screen, withRgpd);
   }
 
-  private async sendWithRgpd(screen: S.Screen, withRgpd: boolean): Promise<void> {
-    const result = await this.send(screen);
+  private async sendWithRgpd(screen: S.Screen, withRgpd: boolean, opts: { appointmentId?: string } = {}): Promise<void> {
+    const result = await this.send(screen, opts);
     // En simulation, la phrase RGPD n'a pas vraiment été reçue : on ne la marque pas comme envoyée.
     if (withRgpd && result?.ok && !result.simulated) {
       await this.ctx.db.update(clients).set({ rgpdNoticeSentAt: new Date() }).where(eq(clients.id, this.ctx.client.id));
@@ -1166,7 +1166,14 @@ class BookingFlow {
 
   /** Demande « t'as combien de retard ? », sans toucher à l'étape du parcours en cours. */
   private async askLateMinutes(late: LateCandidate): Promise<void> {
-    await this.send(late.reported ? S.lateTextScreen('dejaNote') : S.lateMinutesScreen(late), { appointmentId: late.id });
+    if (late.reported) {
+      await this.send(S.lateTextScreen('dejaNote'), { appointmentId: late.id });
+      return;
+    }
+    // Son tout premier message peut être « j'ai du retard » (RDV saisi à la main par le barber).
+    const withRgpd = this.ctx.client.rgpdNoticeSentAt === null;
+    const notice = withRgpd ? fr.infoRgpd(this.current?.firstName ?? fr.equipe.tonBarber) : null;
+    await this.sendWithRgpd(S.lateMinutesScreen(late, notice), withRgpd, { appointmentId: late.id });
   }
 
   private async reportLate(arg: string): Promise<void> {

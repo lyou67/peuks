@@ -23,7 +23,8 @@
     "barber:lien": "tsx scripts/barber.ts lien",
     "barber:statut": "tsx scripts/barber.ts statut",
     "barber:depart": "tsx scripts/barber.ts depart",
-    "db:check-skip-locked": "tsx scripts/check-skip-locked.ts"
+    "db:check-skip-locked": "tsx scripts/check-skip-locked.ts",
+    "client:supprimer": "tsx scripts/client-supprimer.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

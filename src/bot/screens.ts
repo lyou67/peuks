@@ -253,12 +253,12 @@ export function welcomeScreen(opts: {
 }
 
 /** « T'as combien de retard ? » [5 min] [10 min] [15 min +] */
-export function lateMinutesScreen(appt: { id: string; startsAt: Date }): Screen {
+export function lateMinutesScreen(appt: { id: string; startsAt: Date }, rgpd: string | null = null): Screen {
   return {
-    key: 'retard_client_combien',
+    key: rgpd ? 'retard_client_combien+info_rgpd' : 'retard_client_combien',
     content: {
       type: 'buttons',
-      body: fr.retardClient.combien(appt.startsAt),
+      body: [fr.retardClient.combien(appt.startsAt), rgpd].filter(Boolean).join('\n'),
       buttons: LATE_MINUTES_CHOICES.map((m) => ({ id: reportButtonId(appt.id, appt.startsAt, m), title: fr.retardClient.choix[m]! })),
     },
   };
