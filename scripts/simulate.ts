@@ -27,13 +27,13 @@
  *   npm run simulate -- statut dernier --pricing utility    (statut Meta avec facturation, voir plus bas)
  *
  * Report vers un collègue (étape 5bis) :
- *   npm run simulate -- collegue             (Yanis rejoint le salon, sans numéro à lui : même conversation)
- *   npm run simulate -- collegue numero      (Yanis a son propre numéro : parcours « lien wa.me »)
+ *   npm run simulate -- collegue             (Rayan rejoint le salon, sans numéro à lui : même conversation)
+ *   npm run simulate -- collegue numero      (Rayan a son propre numéro : parcours « lien wa.me »)
  *   npm run simulate -- complet              (remplit le prochain jour de travail de ton barber)
- *   npm run simulate -- texte "Salut"  puis  choix "Coupe", choix <jour « complet · Yanis dispo »>, choix <heure>, choix "Oui"
- *   npm run simulate -- lien                 (ouvre le lien « Écrire à Yanis » : envoie le code sur son numéro)
- *   npm run simulate -- collegue retirer     (enlève Yanis et les faux RDV)
- * Attention : ces commandes écrivent dans la base de .env. Après « lien », « choix » répond à Yanis ;
+ *   npm run simulate -- texte "Salut"  puis  choix "Coupe", choix <jour « complet · Rayan dispo »>, choix <heure>, choix "Oui"
+ *   npm run simulate -- lien                 (ouvre le lien « Écrire à Rayan » : envoie le code sur son numéro)
+ *   npm run simulate -- collegue retirer     (enlève Rayan et les faux RDV)
+ * Attention : ces commandes écrivent dans la base de .env. Après « lien », « choix » répond à Rayan ;
  * « texte » repart sur le numéro de ton barber.
  *
  * Bilan du dimanche (étape 5) :

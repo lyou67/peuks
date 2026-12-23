@@ -40,51 +40,54 @@ async function barberOf(db: Db, phoneNumberId: string) {
 // Report vers un collègue : de quoi jouer le parcours en local
 // ---------------------------------------------------------------------------
 
+/** Prénom du collègue de démo : différent des vrais barbers, « collegue retirer » le désactive. */
+const DEMO_COLLEAGUE = 'Rayan';
+
 /** Numéro inventé du collègue : rien ne part vers lui, tout reste en simulation. */
 const DEMO_NUMBER = { phoneNumberId: 'SIMU-COLLEGUE', displayPhoneNumber: '+33 7 00 00 00 99' };
 
 /**
- * `collegue` : ajoute Yanis (salarié, mêmes horaires et prestations) au salon et active le report.
- * `collegue numero` : Yanis a en plus son propre numéro, pour jouer le parcours « lien wa.me ».
+ * `collegue` : ajoute Rayan (salarié, mêmes horaires et prestations) au salon et active le report.
+ * `collegue numero` : Rayan a en plus son propre numéro, pour jouer le parcours « lien wa.me ».
  */
 export async function simulateColleague(db: Db, opts: { phoneNumberId: string; ownNumber: boolean; now: Date }): Promise<string> {
   const origin = await barberOf(db, opts.phoneNumberId);
   const today = parisDate(opts.now);
-  let [yanis] = await db.select().from(barbers).where(and(eq(barbers.salonId, origin.salonId), eq(barbers.firstName, 'Yanis')));
-  if (yanis && !yanis.active) await db.update(barbers).set({ active: true }).where(eq(barbers.id, yanis.id));
-  if (!yanis) {
-    [yanis] = await db.insert(barbers).values({ salonId: origin.salonId, firstName: 'Yanis', status: 'salarie' }).returning();
+  let [rayan] = await db.select().from(barbers).where(and(eq(barbers.salonId, origin.salonId), eq(barbers.firstName, DEMO_COLLEAGUE)));
+  if (rayan && !rayan.active) await db.update(barbers).set({ active: true }).where(eq(barbers.id, rayan.id));
+  if (!rayan) {
+    [rayan] = await db.insert(barbers).values({ salonId: origin.salonId, firstName: DEMO_COLLEAGUE, status: 'salarie' }).returning();
     const [salon] = await db.select().from(salons).where(eq(salons.id, origin.salonId));
-    await installDemoAgenda(db, { barberId: yanis!.id, salonId: origin.salonId, today, address: salon!.address ?? '12 rue Oberkampf, 75011 Paris' });
+    await installDemoAgenda(db, { barberId: rayan!.id, salonId: origin.salonId, today, address: salon!.address ?? '12 rue Oberkampf, 75011 Paris' });
   }
   // Le congé et le blocage de l'agenda de démo tomberaient parfois sur le jour à tester.
-  await db.delete(timeBlocks).where(and(eq(timeBlocks.barberId, yanis!.id), eq(timeBlocks.reason, DEMO_BLOCK_REASON)));
+  await db.delete(timeBlocks).where(and(eq(timeBlocks.barberId, rayan!.id), eq(timeBlocks.reason, DEMO_BLOCK_REASON)));
   await db.update(salons).set({ colleagueReferralEnabled: true }).where(eq(salons.id, origin.salonId));
   if (opts.ownNumber) {
     await db
       .insert(whatsappNumbers)
-      .values({ ...DEMO_NUMBER, barberId: yanis!.id, kind: 'test' })
-      .onConflictDoUpdate({ target: whatsappNumbers.phoneNumberId, set: { barberId: yanis!.id, active: true } });
+      .values({ ...DEMO_NUMBER, barberId: rayan!.id, kind: 'test' })
+      .onConflictDoUpdate({ target: whatsappNumbers.phoneNumberId, set: { barberId: rayan!.id, active: true } });
   } else {
     await db.update(whatsappNumbers).set({ active: false }).where(eq(whatsappNumbers.phoneNumberId, DEMO_NUMBER.phoneNumberId));
   }
   return [
-    `Yanis est dans le salon, report activé. ${opts.ownNumber ? `Son numéro : ${DEMO_NUMBER.displayPhoneNumber} (lien wa.me).` : 'Pas de numéro à lui : tout se passe dans la même conversation.'}`,
+    `Rayan est dans le salon, report activé. ${opts.ownNumber ? `Son numéro : ${DEMO_NUMBER.displayPhoneNumber} (lien wa.me).` : 'Pas de numéro à lui : tout se passe dans la même conversation.'}`,
     'Ensuite : npm run simulate -- complet   puis   npm run simulate -- texte "Salut"',
   ].join('\n');
 }
 
-/** `collegue retirer` : Yanis s'en va, le report est coupé et les faux RDV à venir sont effacés. */
+/** `collegue retirer` : Rayan s'en va, le report est coupé et les faux RDV à venir sont effacés. */
 export async function removeSimulatedColleague(db: Db, opts: { phoneNumberId: string; now: Date }): Promise<string> {
   const origin = await barberOf(db, opts.phoneNumberId);
-  await db.update(barbers).set({ active: false }).where(and(eq(barbers.salonId, origin.salonId), eq(barbers.firstName, 'Yanis')));
+  await db.update(barbers).set({ active: false }).where(and(eq(barbers.salonId, origin.salonId), eq(barbers.firstName, DEMO_COLLEAGUE)));
   await db.update(whatsappNumbers).set({ active: false }).where(eq(whatsappNumbers.phoneNumberId, DEMO_NUMBER.phoneNumberId));
   await db.update(salons).set({ colleagueReferralEnabled: false }).where(eq(salons.id, origin.salonId));
   const gone = await db
     .delete(appointments)
     .where(and(eq(appointments.barberId, origin.id), eq(appointments.source, 'barber'), isNull(appointments.clientId), gt(appointments.startsAt, opts.now)))
     .returning({ id: appointments.id });
-  return `Yanis retiré, report coupé, ${gone.length} faux RDV effacé(s).`;
+  return `Rayan retiré, report coupé, ${gone.length} faux RDV effacé(s).`;
 }
 
 /** `complet` : remplit le prochain jour de travail de ce barber (RDV « saisis par le barber »). */

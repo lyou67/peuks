@@ -36,33 +36,33 @@ async function toSlot() {
 }
 
 describe('npm run simulate, report vers un collègue', () => {
-  it('même numéro : collegue, complet, puis réservation chez Yanis', async () => {
+  it('même numéro : collegue, complet, puis réservation chez Rayan', async () => {
     await simulateColleague(h.db, { phoneNumberId, ownNumber: false, now: h.now });
     await toSlot();
-    expect(sami().body()).toContain('avec Yanis');
+    expect(sami().body()).toContain('avec Rayan');
     await sami().choix('Oui');
     expect(await h.appointmentsOf(SAMI)).toEqual([expect.objectContaining({ source: 'report_collegue' })]);
   });
 
-  it('collegue numero : le lien est noté, « lien » envoie le code au numéro de Yanis', async () => {
+  it('collegue numero : le lien est noté, « lien » envoie le code au numéro de Rayan', async () => {
     await simulateColleague(h.db, { phoneNumberId, ownNumber: true, now: h.now });
     await toSlot();
     recordLastMessage(SAMI, sami().last(), dir, phoneNumberId);
     const target = parseWaMeLink(readLastLink(SAMI, dir)!)!;
-    const yanisNumber = await numberByDisplay(h.db, target.digits);
-    expect(yanisNumber).toBe('SIMU-COLLEGUE');
+    const rayanNumber = await numberByDisplay(h.db, target.digits);
+    expect(rayanNumber).toBe('SIMU-COLLEGUE');
 
-    await sami(yanisNumber).texte(target.text);
-    expect(sami(yanisNumber).body()).toContain('avec Yanis');
-    recordLastMessage(SAMI, sami(yanisNumber).last(), dir, yanisNumber);
-    // « choix » répondra à Yanis, et le lien reste disponible.
-    expect(readLastNumber(SAMI, dir)).toBe(yanisNumber);
+    await sami(rayanNumber).texte(target.text);
+    expect(sami(rayanNumber).body()).toContain('avec Rayan');
+    recordLastMessage(SAMI, sami(rayanNumber).last(), dir, rayanNumber);
+    // « choix » répondra à Rayan, et le lien reste disponible.
+    expect(readLastNumber(SAMI, dir)).toBe(rayanNumber);
     expect(readLastLink(SAMI, dir)).not.toBeNull();
-    await sami(yanisNumber).choix('Oui');
+    await sami(rayanNumber).choix('Oui');
     expect(await h.appointmentsOf(SAMI)).toHaveLength(1);
   });
 
-  it('un mercredi : le congé de démo ne tombe pas sur Yanis le jeudi à tester', async () => {
+  it('un mercredi : le congé de démo ne tombe pas sur Rayan le jeudi à tester', async () => {
     h.setNow('2026-12-16T08:00:00Z');
     await simulateColleague(h.db, { phoneNumberId, ownNumber: false, now: h.now });
     await h.db.delete(timeBlocks).where(eq(timeBlocks.barberId, h.karim.barber.id));
@@ -70,7 +70,7 @@ describe('npm run simulate, report vers un collègue', () => {
     await sami().texte('Salut');
     await sami().choix('Coupe');
     await sami().choix('Jeudi 17 déc.');
-    expect(sami().body()).toContain('Yanis a de la place');
+    expect(sami().body()).toContain('Rayan a de la place');
   });
 
   it('complet : plus aucun créneau, même pour la prestation la plus courte et une fin à 19h40', async () => {
@@ -81,7 +81,7 @@ describe('npm run simulate, report vers un collègue', () => {
     expect(await findDaySlots(h.db, { barber, durationMinutes: 20, now: h.now }, '2026-12-15')).toEqual([]);
   });
 
-  it('collegue retirer : Yanis part, les faux RDV sont effacés ; « collegue » le fait revenir', async () => {
+  it('collegue retirer : Rayan part, les faux RDV sont effacés ; « collegue » le fait revenir', async () => {
     await simulateColleague(h.db, { phoneNumberId, ownNumber: false, now: h.now });
     await simulateFullDay(h.db, { phoneNumberId, now: h.now });
     expect(await removeSimulatedColleague(h.db, { phoneNumberId, now: h.now })).toMatch(/1[0-9] faux RDV effacé/);
