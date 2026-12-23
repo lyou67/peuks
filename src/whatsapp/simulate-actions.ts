@@ -3,32 +3,119 @@
  * base ; c'est le serveur local qui envoie ensuite les messages (worker), en simulation.
  * Chaque fonction renvoie le texte à afficher dans le terminal. Testées avec la vraie app.
  */
-import { and, asc, eq, gt, inArray, isNotNull, isNull } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { UPCOMING_STATUSES } from '../agenda/appointments.js';
 import { loadDayDelay, pressDelay, type DelayKind } from '../agenda/delays.js';
-import { addDays, parisDate, parisDateTime, timeToMinutes } from '../agenda/time.js';
+import { findDaySlots } from '../agenda/availability.js';
+import { addDays, isoWeekday, parisDate, parisDateTime, timeToMinutes } from '../agenda/time.js';
 import type { Db } from '../db/client.js';
-import { appointments, barbers, clients, jobs, whatsappNumbers } from '../db/schema.js';
+import { installDemoAgenda } from '../db/demo-agenda.js';
+import { appointments, barbers, clients, jobs, salons, whatsappNumbers, workingHours } from '../db/schema.js';
 import { DELAY_ALERT_JOB } from '../agenda/delays.js';
 import { CHECKIN_JOB, checkinDecision } from '../delays/checkin.js';
 import { TIMEOUT_JOB } from '../delays/client-late.js';
 import { applyImprevu, listAffected } from '../imprevu/imprevu.js';
 import { enqueue } from '../jobs/queue.js';
-import { heure } from '../messages/fr.js';
+import { heure, jourCourt } from '../messages/fr.js';
 import { DEFAULT_POLICY } from '../reminders/rules.js';
 import { buildSummaryMessages, SUMMARY_JOB } from '../summary/job.js';
 import { currentSunday, periodEndingOn } from '../summary/period.js';
 import { freeContent } from './templates.js';
 
-/** Le barber du numéro WhatsApp Peuks visé. */
+/** Le barber du numéro WhatsApp Peuks visé (numéro de salon : son premier salarié). */
 async function barberOf(db: Db, phoneNumberId: string) {
   const [row] = await db
     .select({ barber: barbers })
     .from(whatsappNumbers)
-    .innerJoin(barbers, eq(barbers.id, whatsappNumbers.barberId))
-    .where(eq(whatsappNumbers.phoneNumberId, phoneNumberId));
+    .innerJoin(barbers, or(eq(barbers.id, whatsappNumbers.barberId), eq(barbers.salonId, whatsappNumbers.salonId)))
+    .where(eq(whatsappNumbers.phoneNumberId, phoneNumberId))
+    .orderBy(asc(barbers.createdAt))
+    .limit(1);
   if (!row) throw new Error(`Aucun barber sur le numéro ${phoneNumberId}.`);
   return row.barber;
+}
+
+// ---------------------------------------------------------------------------
+// Report vers un collègue : de quoi jouer le parcours en local
+// ---------------------------------------------------------------------------
+
+/** Numéro inventé du collègue : rien ne part vers lui, tout reste en simulation. */
+const DEMO_NUMBER = { phoneNumberId: 'SIMU-COLLEGUE', displayPhoneNumber: '+33 7 00 00 00 99' };
+
+/**
+ * `collegue` : ajoute Yanis (salarié, mêmes horaires et prestations) au salon et active le report.
+ * `collegue numero` : Yanis a en plus son propre numéro, pour jouer le parcours « lien wa.me ».
+ */
+export async function simulateColleague(db: Db, opts: { phoneNumberId: string; ownNumber: boolean; now: Date }): Promise<string> {
+  const origin = await barberOf(db, opts.phoneNumberId);
+  const today = parisDate(opts.now);
+  let [yanis] = await db.select().from(barbers).where(and(eq(barbers.salonId, origin.salonId), eq(barbers.firstName, 'Yanis')));
+  if (yanis && !yanis.active) await db.update(barbers).set({ active: true }).where(eq(barbers.id, yanis.id));
+  if (!yanis) {
+    [yanis] = await db.insert(barbers).values({ salonId: origin.salonId, firstName: 'Yanis', status: 'salarie' }).returning();
+    const [salon] = await db.select().from(salons).where(eq(salons.id, origin.salonId));
+    await installDemoAgenda(db, { barberId: yanis!.id, salonId: origin.salonId, today, address: salon!.address ?? '12 rue Oberkampf, 75011 Paris' });
+  }
+  await db.update(salons).set({ colleagueReferralEnabled: true }).where(eq(salons.id, origin.salonId));
+  if (opts.ownNumber) {
+    await db
+      .insert(whatsappNumbers)
+      .values({ ...DEMO_NUMBER, barberId: yanis!.id, kind: 'test' })
+      .onConflictDoUpdate({ target: whatsappNumbers.phoneNumberId, set: { barberId: yanis!.id, active: true } });
+  } else {
+    await db.update(whatsappNumbers).set({ active: false }).where(eq(whatsappNumbers.phoneNumberId, DEMO_NUMBER.phoneNumberId));
+  }
+  return [
+    `Yanis est dans le salon, report activé. ${opts.ownNumber ? `Son numéro : ${DEMO_NUMBER.displayPhoneNumber} (lien wa.me).` : 'Pas de numéro à lui : tout se passe dans la même conversation.'}`,
+    'Ensuite : npm run simulate -- complet   puis   npm run simulate -- texte "Salut"',
+  ].join('\n');
+}
+
+/** `collegue retirer` : Yanis s'en va, le report est coupé et les faux RDV à venir sont effacés. */
+export async function removeSimulatedColleague(db: Db, opts: { phoneNumberId: string; now: Date }): Promise<string> {
+  const origin = await barberOf(db, opts.phoneNumberId);
+  await db.update(barbers).set({ active: false }).where(and(eq(barbers.salonId, origin.salonId), eq(barbers.firstName, 'Yanis')));
+  await db.update(whatsappNumbers).set({ active: false }).where(eq(whatsappNumbers.phoneNumberId, DEMO_NUMBER.phoneNumberId));
+  await db.update(salons).set({ colleagueReferralEnabled: false }).where(eq(salons.id, origin.salonId));
+  const gone = await db
+    .delete(appointments)
+    .where(and(eq(appointments.barberId, origin.id), eq(appointments.source, 'barber'), isNull(appointments.clientId), gt(appointments.startsAt, opts.now)))
+    .returning({ id: appointments.id });
+  return `Yanis retiré, report coupé, ${gone.length} faux RDV effacé(s).`;
+}
+
+/** `complet` : remplit le prochain jour de travail de ce barber (RDV « saisis par le barber »). */
+export async function simulateFullDay(db: Db, opts: { phoneNumberId: string; now: Date }): Promise<string> {
+  const barber = await barberOf(db, opts.phoneNumberId);
+  const hours = await db.select().from(workingHours).where(eq(workingHours.barberId, barber.id));
+  for (let i = 1; i <= 14; i++) {
+    const date = addDays(parisDate(opts.now), i);
+    const ranges = hours.filter((h) => h.weekday === isoWeekday(date));
+    if (ranges.length === 0) continue;
+    const free = await findDaySlots(db, { barber, durationMinutes: barber.slotStepMinutes, now: opts.now }, date);
+    if (free.length === 0) continue;
+    for (const start of free) {
+      await createAppointmentAsBarber(db, barber.id, start, barber.slotStepMinutes);
+    }
+    return `${barber.firstName} est complet le ${jourCourt(date)} (${free.length} faux RDV, sans client).`;
+  }
+  throw new Error(`Aucun jour à remplir pour ${barber.firstName}.`);
+}
+
+/** Un faux RDV sans client, seulement pour occuper la place. Un chevauchement est ignoré. */
+async function createAppointmentAsBarber(db: Db, barberId: string, start: Date, minutes: number) {
+  await db
+    .insert(appointments)
+    .values({ barberId, startsAt: start, endsAt: new Date(start.getTime() + minutes * 60_000), status: 'confirme', source: 'barber' })
+    .onConflictDoNothing();
+}
+
+/** `lien` : le numéro Meta visé par le dernier lien wa.me reçu. */
+export async function numberByDisplay(db: Db, digits: string): Promise<string> {
+  const rows = await db.select().from(whatsappNumbers).where(eq(whatsappNumbers.active, true));
+  const found = rows.find((n) => n.displayPhoneNumber.replace(/\D/g, '') === digits);
+  if (!found) throw new Error(`Aucun numéro actif ne correspond à ${digits}.`);
+  return found.phoneNumberId;
 }
 
 const KINDS: Record<string, DelayKind> = { '+10': 'plus_10', '+20': 'plus_20', '-10': 'moins_10', heure: 'a_l_heure' };

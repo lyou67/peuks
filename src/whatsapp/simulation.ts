@@ -67,17 +67,43 @@ const FILE = 'derniers-messages.json';
 /** Le numéro n'est pas écrit en clair dans le fichier. */
 const keyFor = (waId: string) => createHash('sha256').update(waId).digest('hex').slice(0, 16);
 
-function readAll(dir: string): Record<string, { at: string; options: SimOption[] }> {
+interface Entry {
+  at: string;
+  options: SimOption[];
+  /** Le numéro Peuks qui a envoyé ce message : « choix » répond au même. */
+  phoneNumberId?: string;
+  /** Lien du dernier bouton « Écrire à … » reçu (report vers un collègue). */
+  link?: string;
+}
+
+/** Le lien d'un message à bouton URL, sinon null. */
+export function extractLink(payload: Obj): string | null {
+  if (payload.type !== 'interactive' || !isObj(payload.interactive) || payload.interactive.type !== 'cta_url') return null;
+  const action = payload.interactive.action;
+  const parameters = isObj(action) ? action.parameters : null;
+  return isObj(parameters) && typeof parameters.url === 'string' ? parameters.url : null;
+}
+
+/** « https://wa.me/33700000099?text=RDV-7F3K » → le numéro visé et le message tout prêt. */
+export function parseWaMeLink(link: string): { digits: string; text: string } | null {
+  const url = new URL(link);
+  const digits = url.pathname.replace(/\D/g, '');
+  const text = url.searchParams.get('text');
+  return url.hostname === 'wa.me' && digits && text ? { digits, text } : null;
+}
+
+function readAll(dir: string): Record<string, Entry> {
   try {
-    return JSON.parse(readFileSync(join(dir, FILE), 'utf8')) as Record<string, { at: string; options: SimOption[] }>;
+    return JSON.parse(readFileSync(join(dir, FILE), 'utf8')) as Record<string, Entry>;
   } catch {
     return {};
   }
 }
 
-export function recordLastMessage(to: string, payload: Obj, dir = DEFAULT_DIR): void {
+export function recordLastMessage(to: string, payload: Obj, dir = DEFAULT_DIR, phoneNumberId?: string): void {
   const all = readAll(dir);
-  all[keyFor(to)] = { at: new Date().toISOString(), options: extractOptions(payload) };
+  const link = extractLink(payload) ?? all[keyFor(to)]?.link;
+  all[keyFor(to)] = { at: new Date().toISOString(), options: extractOptions(payload), phoneNumberId, ...(link ? { link } : {}) };
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, FILE), JSON.stringify(all, null, 2));
 }
@@ -85,3 +111,6 @@ export function recordLastMessage(to: string, payload: Obj, dir = DEFAULT_DIR): 
 export function readLastOptions(to: string, dir = DEFAULT_DIR): SimOption[] | null {
   return readAll(dir)[keyFor(to)]?.options ?? null;
 }
+
+export const readLastNumber = (to: string, dir = DEFAULT_DIR): string | null => readAll(dir)[keyFor(to)]?.phoneNumberId ?? null;
+export const readLastLink = (to: string, dir = DEFAULT_DIR): string | null => readAll(dir)[keyFor(to)]?.link ?? null;

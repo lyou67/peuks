@@ -18,9 +18,9 @@ const config = readConfig();
 const { db, close } = createDb(config.databaseUrl);
 // En simulation, on note les options du dernier message de chaque client dans .simulation/
 // (relues par `npm run simulate -- choix N`). Jamais en envoi réel.
-function noteLastMessage(to: string, payload: Record<string, unknown>): void {
+function noteLastMessage(to: string, payload: Record<string, unknown>, phoneNumberId: string): void {
   try {
-    recordLastMessage(to, payload);
+    recordLastMessage(to, payload, undefined, phoneNumberId);
   } catch (err) {
     console.error('Impossible d’écrire .simulation/ :', err instanceof Error ? err.message : err);
   }

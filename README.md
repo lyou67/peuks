@@ -99,6 +99,33 @@ Page web pour mobile, ouverte par un **lien secret personnel** (`https://…/b/<
 
 Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché une seule fois). Ensuite, le gérant crée ceux de ses salariés depuis son écran.
 
+## Report vers un collègue (étape 5bis)
+
+Coupé par défaut. Salon : le gérant l'active (écran, onglet « Équipe »). Loueur : ses deux cases « envoyer » et « recevoir » (réglages, onglet « RDV »).
+
+**Attention : ces commandes écrivent dans la base de `.env`** (un barber de démo « Yanis », des faux RDV). Serveur lancé avec `npm run dev`.
+
+Même conversation (Yanis n'a pas de numéro à lui) :
+
+```
+npm run simulate -- collegue
+npm run simulate -- complet
+npm run simulate -- texte "Salut"
+npm run simulate -- choix "Coupe"
+npm run simulate -- choix 1          # le jour « … complet · Yanis dispo »
+npm run simulate -- choix 1          # une heure chez Yanis
+npm run simulate -- choix "Oui"
+```
+
+Deux numéros (lien `wa.me` avec un code) : `collegue numero` à la place de `collegue`, et après le choix de l'heure :
+
+```
+npm run simulate -- lien             # envoie le code sur le numéro de Yanis
+npm run simulate -- choix "Oui"
+```
+
+Pour tout enlever : `npm run simulate -- collegue retirer`.
+
 ## Scripts
 
 | Commande | Rôle |
@@ -167,6 +194,8 @@ src/
   bot/handle-event.ts  idempotence, statuts, client ; passe les messages au parcours
   bot/flow.ts          le parcours : réserver, modifier, annuler (étapes, récap, « Oui »)
   bot/screens.ts       construit chaque message (liste, boutons, texte)
+  bot/greeting.ts      salutation miroir
+  referral/            report vers un collègue : qui peut, lesquels, codes « RDV-7F3K »
   bot/conversation.ts  mémoire du parcours en base (table conversations)
   agenda/              heure de Paris, créneaux libres, RDV, retards (cascade), blocages / imprévu, réglages
   whatsapp/            signature, lecture des webhooks, envoi intelligent (fenêtre 24 h, plafonds), modèles, limites Meta, simulation

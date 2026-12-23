@@ -26,6 +26,16 @@
  *   npm run simulate -- imprevu 14:00 19:00  (imprévu aujourd'hui sur cette plage ; ou : imprevu journee)
  *   npm run simulate -- statut dernier --pricing utility    (statut Meta avec facturation, voir plus bas)
  *
+ * Report vers un collègue (étape 5bis) :
+ *   npm run simulate -- collegue             (Yanis rejoint le salon, sans numéro à lui : même conversation)
+ *   npm run simulate -- collegue numero      (Yanis a son propre numéro : parcours « lien wa.me »)
+ *   npm run simulate -- complet              (remplit le prochain jour de travail de ton barber)
+ *   npm run simulate -- texte "Salut"  puis  choix "Coupe", choix <jour « complet · Yanis dispo »>, choix <heure>, choix "Oui"
+ *   npm run simulate -- lien                 (ouvre le lien « Écrire à Yanis » : envoie le code sur son numéro)
+ *   npm run simulate -- collegue retirer     (enlève Yanis et les faux RDV)
+ * Attention : ces commandes écrivent dans la base de .env. Après « lien », « choix » répond à Yanis ;
+ * « texte » repart sur le numéro de ton barber.
+ *
  * Bilan du dimanche (étape 5) :
  *   npm run simulate -- bilan                (envoie tout de suite le bilan du salon, semaine en cours)
  *
@@ -55,6 +65,10 @@ import { loadDotEnv } from '../src/config.js';
 import { createDb, type Db } from '../src/db/client.js';
 import {
   barberPersonalPhone,
+  numberByDisplay,
+  removeSimulatedColleague,
+  simulateColleague,
+  simulateFullDay,
   simulateAlertsNow,
   simulateCheckin,
   simulateDelay,
@@ -68,7 +82,7 @@ import { REMINDER_JOB } from '../src/reminders/jobs.js';
 import { MENU_BUTTONS } from '../src/messages/fr.js';
 import { buttonWebhook, clickWebhook, nowTs, PRICING_PRESETS, statusWebhook, textWebhook } from '../src/whatsapp/fake-webhooks.js';
 import { signBody } from '../src/whatsapp/signature.js';
-import { pickOption, readLastOptions } from '../src/whatsapp/simulation.js';
+import { parseWaMeLink, pickOption, readLastLink, readLastNumber, readLastOptions } from '../src/whatsapp/simulation.js';
 
 loadDotEnv();
 
@@ -98,14 +112,15 @@ function stop(message: string): never {
 const [kind, arg] = positionals;
 const SHORTCUTS = { viens: 'Je viens', annule: "J'annule", prends: 'Je la prends' } as const;
 /** Commandes qui agissent directement sur la base ; le serveur envoie ensuite les messages. */
-const DB_COMMANDS = ['retard', 'alertes', 'page', 'verif', 'delai', 'imprevu', 'bilan'];
-const WEBHOOK_COMMANDS = ['texte', 'bouton', 'choix', 'statut', 'retard-client', 'barber', ...Object.keys(SHORTCUTS)];
+const DB_COMMANDS = ['retard', 'alertes', 'page', 'verif', 'delai', 'imprevu', 'bilan', 'collegue', 'complet'];
+const WEBHOOK_COMMANDS = ['texte', 'bouton', 'choix', 'statut', 'retard-client', 'barber', 'lien', ...Object.keys(SHORTCUTS)];
 if (!kind || !(kind === 'rappeler' || DB_COMMANDS.includes(kind) || WEBHOOK_COMMANDS.includes(kind))) {
   stop(
     [
       'Usage : npm run simulate -- texte "ton message"   |   choix <numéro>   |   viens | annule | prends   |   rappeler   |   bouton reserver|modifier|annuler',
       '        retard +10|+20|-10|heure   |   alertes   |   page   |   verif   |   barber "<bouton>"   |   retard-client   |   delai   |   imprevu 14:00 19:00|journee',
       '        bilan   |   statut dernier|<wamid> [--pricing gratuit|service|utility|marketing]',
+      '        collegue [numero|retirer]   |   complet   |   lien',
     ].join('\n'),
   );
 }
@@ -123,8 +138,10 @@ async function resolvePhoneNumberId(): Promise<string> {
       .select({ id: whatsappNumbers.phoneNumberId })
       .from(whatsappNumbers)
       .where(eq(whatsappNumbers.active, true));
-    if (rows.length !== 1) stop(`${rows.length} numéros actifs en base : précise --phone-number-id.`);
-    return rows[0]!.id;
+    // Le faux numéro du collègue (« collegue numero ») ne compte pas.
+    const real = rows.filter((r) => !r.id.startsWith('SIMU-'));
+    if (real.length !== 1) stop(`${real.length} numéros actifs en base : précise --phone-number-id.`);
+    return real[0]!.id;
   } finally {
     await close();
   }
@@ -170,7 +187,10 @@ if (kind === 'rappeler') {
   process.exit(0);
 }
 
-const phoneNumberId = await resolvePhoneNumberId();
+// « choix » répond au numéro qui a envoyé le dernier message (utile avec deux numéros).
+const isClick = kind === 'choix' || kind in SHORTCUTS;
+const lastNumber = isClick && !values['phone-number-id'] ? readLastNumber(values.from) : null;
+let phoneNumberId = lastNumber ?? (await resolvePhoneNumberId());
 
 async function withDb<T>(fn: (db: Db) => Promise<T>): Promise<T> {
   const url = process.env.DATABASE_URL?.trim();
@@ -203,6 +223,11 @@ if (DB_COMMANDS.includes(kind)) {
         return simulateImprevu(db, { phoneNumberId, args: positionals.slice(1), now });
       case 'bilan':
         return simulateSummary(db, { phoneNumberId, now });
+      case 'collegue':
+        if (arg === 'retirer') return removeSimulatedColleague(db, { phoneNumberId, now });
+        return simulateColleague(db, { phoneNumberId, ownNumber: arg === 'numero', now });
+      case 'complet':
+        return simulateFullDay(db, { phoneNumberId, now });
       default:
         return simulatePublicPage(db, { waId: values.from, baseUrl: `http://localhost:${process.env.PORT ?? 3000}`, now });
     }
@@ -212,6 +237,15 @@ if (DB_COMMANDS.includes(kind)) {
 }
 
 const from = kind === 'barber' ? await withDb((db) => barberPersonalPhone(db, { phoneNumberId })) : values.from;
+let linkText = '';
+if (kind === 'lien') {
+  const link = readLastLink(from);
+  const target = link ? parseWaMeLink(link) : null;
+  if (!target) stop('Aucun lien « Écrire à … » reçu par ce client.');
+  phoneNumberId = await withDb((db) => numberByDisplay(db, target.digits));
+  linkText = target.text;
+  console.log(`Lien ouvert : « ${linkText} » envoyé sur ${target.digits}`);
+}
 const common = { phoneNumberId, from, name: values.nom, wamid: `wamid.SIMU.${randomUUID()}`, timestamp: nowTs() };
 
 let payload;
@@ -223,6 +257,8 @@ if (kind === 'statut') {
   payload = statusWebhook({ phoneNumberId, wamid, status: values.statut, pricing: preset });
 } else if (kind === 'texte') {
   payload = textWebhook({ ...common, text: arg ?? 'Salut' });
+} else if (kind === 'lien') {
+  payload = textWebhook({ ...common, text: linkText });
 } else if (kind === 'retard-client') {
   payload = textWebhook({ ...common, text: "Désolé, j'ai du retard" });
 } else if (kind === 'choix' || kind === 'barber' || kind in SHORTCUTS) {

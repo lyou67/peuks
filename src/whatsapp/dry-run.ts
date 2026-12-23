@@ -11,6 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { GraphApi } from './graph-api.js';
+import { extractLink } from './simulation.js';
 import { TEMPLATES } from './templates.js';
 
 export function maskPhone(waId: string): string {
@@ -33,7 +34,7 @@ export function describePayload(payload: Obj): string {
     const it = payload.interactive;
     const body = isObj(it.body) ? String(it.body.text) : '';
     const action = isObj(it.action) ? it.action : {};
-    lines.push(`À ${to} · ${it.type === 'list' ? 'liste interactive' : 'boutons'}`);
+    lines.push(`À ${to} · ${it.type === 'list' ? 'liste interactive' : it.type === 'cta_url' ? 'bouton lien' : 'boutons'}`);
     if (isObj(it.header)) lines.push(`  │ [titre] ${String(it.header.text)}`);
     lines.push(...body.split('\n').map((l) => `  │ ${l}`));
     if (isObj(it.footer)) lines.push(`  │ [pied] ${String(it.footer.text)}`);
@@ -51,6 +52,11 @@ export function describePayload(payload: Obj): string {
           if (isObj(r)) lines.push(`     ${++n}. ${String(r.title)}${r.description ? ` — ${String(r.description)}` : ''}`);
         }
       }
+    }
+    const link = extractLink(payload);
+    if (link) {
+      const parameters = action.parameters as { display_text?: unknown };
+      lines.push(`  └ [${String(parameters.display_text)}] → ${link}`, '  ↳ pour l’ouvrir : npm run simulate -- lien');
     }
     if (n > 0) lines.push('  ↳ pour cliquer : npm run simulate -- choix <numéro>');
   } else if (payload.type === 'template' && isObj(payload.template)) {
@@ -80,11 +86,11 @@ export function describePayload(payload: Obj): string {
  */
 export function createDryRunGraphApi(
   print: (text: string) => void = (t) => process.stdout.write(t + '\n'),
-  onSent?: (to: string, payload: Obj) => void,
+  onSent?: (to: string, payload: Obj, phoneNumberId: string) => void,
 ): GraphApi {
   return {
-    async sendMessage(_phoneNumberId, payload) {
-      if (onSent && typeof payload.to === 'string') onSent(payload.to, payload);
+    async sendMessage(phoneNumberId, payload) {
+      if (onSent && typeof payload.to === 'string') onSent(payload.to, payload, phoneNumberId);
       print(`\n📵 SIMULATION — message NON envoyé à Meta\n${describePayload(payload)}\n`);
       return { wamid: `wamid.SIMU.${randomUUID()}`, simulated: true };
     },
