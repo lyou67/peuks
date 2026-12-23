@@ -67,6 +67,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - Le client écrit à son barber, ou envoie un vocal.
 - Les créneaux sont proposés **sous forme de liste interactive**, avec la confirmation dans le même message quand c'est possible (moins de messages = moins de coûts).
 - **Récap obligatoire avant tout enregistrement** : « Samedi 14h, coupe + barbe, c'est bon ? [Oui] [Changer] ». **Sans le clic « Oui », aucun RDV n'est créé.**
+  - **Seule exception : le RDV ajouté à la main par le barber** (« + Ajouter un RDV » ou appui sur une place libre de la semaine), pour lui, par le gérant pour ses salariés, jamais par le gérant chez un loueur. Pas de délai minimum, même contrainte anti double réservation, numéro facultatif. Il compte dans les retards et l'occupation, **pas** dans « RDV pris par Peuks ». **Aucun WhatsApp à un client qui n'a jamais écrit au numéro Peuks** (« pas de rappel »).
 - Le client peut modifier ou annuler tout seul.
 - Si le barber est complet : proposer un collègue du salon (si le report est activé) avec un lien `wa.me` vers le WhatsApp du collègue et le créneau pré-rempli, ou l'inscription en liste d'attente :
   « Karim est complet samedi aprèm. Yanis a 15h30 au salon → [Prendre avec Yanis] [Préviens-moi si Karim se libère] ».
@@ -230,7 +231,9 @@ Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gér
 
 - Les numéros et prénoms des clients sont des données personnelles.
 - Premier message à un nouveau client : une phrase courte d'information (ce qu'on garde, pourquoi, comment demander la suppression).
-- Prévoir la suppression des données d'un client sur demande.
+- Suppression des données d'un client sur demande : `npm run client:supprimer` (à blanc par défaut). Elle efface sa fiche et le **prénom et le numéro saisis à la main** par un barber ; les RDV restent, sans nom. Toute nouvelle donnée personnelle passe par `src/privacy/erase.ts`.
+- Le barber qui saisit un numéro à la main est invité à prévenir son client, qui reçoit la phrase d'information à son premier message au bot.
+- **Aucune durée de conservation n'est encore définie** (à décider). Une future purge devra couvrir aussi les champs saisis à la main.
 - Ne jamais logguer le contenu complet des messages en production au-delà du nécessaire. Pas de données perso dans les logs d'erreur.
 - Ne jamais envoyer de données clients à un service tiers non prévu.
 
@@ -255,10 +258,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
+| 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` **pas encore appliquée** sur Supabase, pas en ligne |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
-**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
+**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 5quater (pilote) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
@@ -335,6 +339,15 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **App iPhone** : manifest + icône, nom « Peuks », plein écran, aide « Sur l'écran d'accueil » une fois connecté. Depuis iOS 17.2, Safari recopie le cookie de connexion dans l'app au moment de l'ajout ; ensuite les deux sont séparés. Sinon (iOS plus ancien, session expirée) on **colle son lien** sur l'écran de connexion, sans réinstaller. L'adresse de l'icône ne contient aucun secret. Session de 30 jours, renouvelée à chaque ouverture, revérifiée en base à chaque page. **À vérifier sur un vrai iPhone.**
 - Limites connues : passer un loueur en salarié donne au gérant accès à son historique ; un « Oui » client validé pendant le clic « Il ne travaille plus ici » peut passer ; un salon pas encore relié n'a pas « Mon planning » pour le gérant.
 
+### Étape 5quater : prêt pour le pilote (24/12/2026, pas encore en ligne)
+- **RDV à la main** (§4.1) : `src/agenda/manual.ts`, écrans « Nouveau RDV » et « Déplacer ou annuler » (réservés aux RDV saisis à la main). Un client qui écrit ensuite avec le numéro saisi est relié à son RDV.
+- **Déplacé ou annulé par le barber** : message 2 min après (`src/agenda/barber-change.ts`). Fenêtre ouverte : message libre ; fermée : annulation = modèle `peuks_imprevu`, déplacement = « À prévenir toi-même ». L'annulation libère le créneau pour la liste d'attente, le déplacement reprogramme le rappel. **À soumettre si voulu** : modèle utility `peuks_rdv_deplace` (« Info RDV : {{barber}} a déplacé ton RDV du {{ancien}} au {{nouveau}}. Si ça ne te va pas, tu peux le changer ici. », boutons [Modifier] [Annuler]).
+- **Installation** : `npm run salon:installer -- salons/<nom>.json` (voir README) : à blanc par défaut, n'ajoute que ce qui manque, `--remplacer horaires|prix` avec confirmation. Les fichiers `salons/*.json` ne sont pas versionnés.
+- **Surveillance** : `/surveillance` répond « ok » (200) ou « erreur » (503), à faire surveiller par UptimeRobot ; détail avec `npm run alertes`. Base, file bloquée, token, paiement ou compte Meta : tout de suite ; autres refus : 3 destinataires différents en 1 h ; tâche abandonnée : pendant 1 h (sauf si la cause est un refus de Meta, déjà compté).
+- Un barber garde toujours au moins une prestation active (sinon « RDV pas encore ouverts »).
+- Migration `0012_rdv_a_la_main` (5 colonnes sur `appointments`).
+- Limites connues : un RDV déplacé dont le rappel payant est déjà parti n'en reçoit pas de second en modèle ; pas de vérification sur un vrai iPhone.
+
 **Prochaine étape : l'étape 6. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
@@ -391,7 +404,9 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 
 À dérouler avec le gérant (mode salon) ou avec chaque barber (mode loueur), avant de brancher le bot.
 
-1. **Numéro WhatsApp de chaque barber** : numéro pro en coexistence ou SIM dédiée, branché sur son barber (`npm run db:seed` en attendant l'écran barber).
+Les points 1 à 3, les fiches et les liens d'accès se font d'un coup avec `npm run salon:installer -- salons/<nom>.json`.
+
+1. **Numéro WhatsApp de chaque barber** : numéro pro en coexistence ou SIM dédiée, branché sur son barber.
 2. **Plages horaires par jour, pauses incluses** : une plage par morceau de journée (ex. mardi 10h-13h et 14h-19h). **Vendredi : prévoir la pause de la prière** (ex. 10h-12h30 et 14h-19h). Aucun créneau n'est proposé pendant une pause, et une prestation qui déborderait dessus n'est pas proposée (testé). Noter aussi les jours off et les congés déjà prévus.
 3. **Prestations** : nom court (24 caractères visibles dans les listes WhatsApp), durée, prix.
 4. **Fiche du salon** (ligne « ℹ️ Infos du salon » du 1er menu) : adresse et accès (métro, étage, code), moyens de paiement, tarifs affichés, âge minimum pour un enfant, règle en cas de retard. Tout est optionnel ; seuls les champs remplis s'affichent. En mode loueur, tarifs, paiement, âge et retard sont ceux du loueur, pas ceux du salon.

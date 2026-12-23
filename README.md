@@ -103,6 +103,23 @@ Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché 
 
 Si le gérant coupe, relier sa fiche : `npm run salon:gerant -- --salon "Salon Test" --barber Karim` (il garde un seul lien, celui du gérant).
 
+## Installer un salon
+
+Copier `salons/exemple.json` en `salons/<nom>.json` (ces fichiers ne vont pas dans git : ils contiennent des numéros), le remplir, puis :
+
+```
+npm run salon:installer -- salons/<nom>.json              # à blanc : montre ce qui changerait
+npm run salon:installer -- salons/<nom>.json --appliquer  # écrit dans la base du .env, affiche les liens
+```
+
+Relançable sans doublon : seul ce qui manque est ajouté, les différences avec la base sont listées. Pour écraser : `--remplacer horaires` et / ou `--remplacer prix` (liste, puis « oui » à taper). Les liens ne s'affichent qu'une fois ; `PUBLIC_BASE_URL` (ou `--url`) doit être l'adresse en ligne.
+
+## Surveillance
+
+`/surveillance` répond « ok » (200) ou « erreur » (503). Le détail : `npm run alertes` (lecture seule) ou les logs.
+
+Dans UptimeRobot (service extérieur : il prévient même si le serveur Peuks est arrêté) : nouveau moniteur HTTP(s) sur `https://<domaine>/surveillance`, toutes les 5 min, alerte par e-mail. **Tester l'e-mail** une fois : mettre pendant quelques minutes une adresse qui n'existe pas (`/surveillance-test`), attendre l'e-mail, remettre la bonne.
+
 ## Report vers un collègue (étape 5bis)
 
 Coupé par défaut. Salon : le gérant l'active (écran, onglet « Équipe »). Loueur : ses deux cases « envoyer » et « recevoir » (réglages, onglet « RDV »).
@@ -153,6 +170,9 @@ Pour tout enlever : `npm run simulate -- collegue retirer`.
 | `npm run barber:lien -- --barber Younes` | Crée ou renouvelle le lien d'un barber (seul moyen pour un loueur) ; affiché seulement dans le terminal |
 | `npm run barber:statut -- --barber Younes --statut loueur` | Change le statut (`salarie`, `apprenti`, `loueur`) |
 | `npm run barber:depart -- --barber Younes [--retour]` | Il ne travaille plus ici (ou il revient) |
+| `npm run salon:installer -- salons/<nom>.json [--appliquer]` | Installe un salon à partir d'un fichier |
+| `npm run client:supprimer -- --telephone "06 …" [--appliquer]` | Efface les données d'un client qui le demande |
+| `npm run alertes` | Détail de ce que `/surveillance` signale |
 | `npm run salon:test-acces [-- --appliquer]` | « Salon de test » : Yanis gérant, Karim salarié ; sans `--appliquer`, montre seulement |
 
 ## Les deux URL Supabase
