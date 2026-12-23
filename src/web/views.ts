@@ -12,7 +12,8 @@ import { formatRanges, SERVICE_NAME_MAX, SLOT_STEPS } from '../agenda/settings.j
 import { addDays, parisParts } from '../agenda/time.js';
 import type { WaitlistLine } from '../waitlist/entries.js';
 import { bilan as bilanFr, fr, heure, jourLong, majuscule, prix } from '../messages/fr.js';
-import { html, page, postButton, type Raw } from './html.js';
+import { html, page, postButton, Raw } from './html.js';
+import { ICONS } from './icons.js';
 
 export interface Flash {
   kind: 'ok' | 'err';
@@ -43,10 +44,12 @@ export const OK_MESSAGES: Record<string, string> = {
   coupe_non: 'Tu ne coupes plus.',
 };
 
-const flashBox = (f: Flash | null) =>
-  !f ? null : f.kind === 'ok' ? html`<div class="toast" role="status">✓ Enregistré</div>` : html`<div class="banner err" role="alert">${f.text}</div>`;
+const icon = (name: keyof typeof ICONS) => new Raw(ICONS[name]);
 
-const pill = (href: string, label: string, aria = label) => html`<a class="hbtn" href="${href}" aria-label="${aria}">${label}</a>`;
+const flashBox = (f: Flash | null) =>
+  !f ? null : f.kind === 'ok' ? html`<div class="toast" role="status">${icon('check')}Enregistré</div>` : html`<div class="banner err" role="alert">${f.text}</div>`;
+
+const back = (href: string, label: string, aria = label) => html`<a class="hbtn" href="${href}" aria-label="${aria}">${icon('left')}${label}</a>`;
 
 const tabs = (name: string, list: [string, string][], force?: string) =>
   html`<div class="seg" role="tablist" data-tabs="${name}" ${force ? html`data-force="${force}"` : null}>${list.map(
@@ -69,12 +72,12 @@ const BLOCK_LABEL = { bloque: 'Bloqué', jour_off: 'Jour off', imprevu: 'Imprév
 
 export type TabId = 'planning' | 'equipe' | 'salon' | 'bilan' | 'reglages';
 
-const TAB_LABELS: Record<TabId, [string, string]> = {
-  planning: ['📅', 'Mon planning'],
-  equipe: ['👥', 'Équipe'],
-  salon: ['💈', 'Salon'],
-  bilan: ['📊', 'Bilan'],
-  reglages: ['⚙️', 'Réglages'],
+const TAB_LABELS: Record<TabId, [keyof typeof ICONS, string]> = {
+  planning: ['calendar', 'Mon planning'],
+  equipe: ['users', 'Équipe'],
+  salon: ['store', 'Salon'],
+  bilan: ['chart', 'Bilan'],
+  reglages: ['settings', 'Réglages'],
 };
 
 /** Qui est connecté, et ses onglets (ils dépendent de son rôle). */
@@ -90,7 +93,7 @@ const installHint = html`<div class="banner" id="installer" hidden><p><b>Garde P
 
 function screen(shell: Shell, v: { active: TabId; title: string; body: Raw; left?: Raw | null }): string {
   const nav = html`<nav class="tabbar">${shell.tabs.map(
-    (t) => html`<a href="${t.href}" class="${t.id === v.active ? 'on' : ''}" ${t.id === v.active ? html`aria-current="page"` : null}><i aria-hidden="true">${TAB_LABELS[t.id][0]}</i>${TAB_LABELS[t.id][1]}</a>`,
+    (t) => html`<a href="${t.href}" class="${t.id === v.active ? 'on' : ''}" ${t.id === v.active ? html`aria-current="page"` : null}><i aria-hidden="true">${icon(TAB_LABELS[t.id][0])}</i>${TAB_LABELS[t.id][1]}</a>`,
   )}</nav>`;
   return page(
     `Peuks · ${v.title}`,
@@ -192,9 +195,9 @@ function weekPanel(base: string, w: WeekView) {
   const hourMarks = Array.from({ length: (max - min) / 60 }, (_, i) => min + i * 60);
   const href = (day: string) => `${base}?jour=${day}`;
 
-  return html`<div class="datebar"><a class="btn light" href="${href(addDays(monday, -7))}" aria-label="Semaine précédente">◂</a>
+  return html`<div class="datebar"><a class="btn light" href="${href(addDays(monday, -7))}" aria-label="Semaine précédente">${icon('left')}</a>
     <div class="mid"><b class="ub">Semaine du ${shortDay(monday)}</b></div>
-    <a class="btn light" href="${href(addDays(monday, 7))}" aria-label="Semaine suivante">▸</a></div>
+    <a class="btn light" href="${href(addDays(monday, 7))}" aria-label="Semaine suivante">${icon('right')}</a></div>
     ${w.days.some((d) => d.day === w.today) ? null : html`<p><a class="btn light full" href="${base}">Cette semaine</a></p>`}
     <div class="week"><div class="wgrid"><div class="wh wc"></div>
       ${w.days.map(
@@ -247,9 +250,9 @@ function freeGaps(v: PlanningView): { from: number; to: number }[] {
 
 function statusPill(status: string) {
   const [cls, label] =
-    status === 'confirme' ? ['ok', '✔ confirmé']
-    : status === 'non_confirme' ? ['warn', '● non confirmé']
-    : status === 'honore' ? ['ok', 'venu ✓']
+    status === 'confirme' ? ['ok', 'confirmé']
+    : status === 'non_confirme' ? ['warn', 'non confirmé']
+    : status === 'honore' ? ['ok', 'venu']
     : status === 'lapin' ? ['bad', 'lapin']
     : status === 'annule' ? ['bad', 'annulé']
     : ['', 'en attente'];
@@ -294,11 +297,11 @@ export function planningPage(v: PlanningView): string {
         : null
       : v.delayNotices.length + v.earlier.length > 0
       ? html`<div class="card warn"><h2>À prévenir (retard de plus de 10 min)</h2>
-        <p class="muted">Peuks n'a pas prévenu ces clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « Prévenu ».</p>
+        <p class="muted">Peuks n'a pas prévenu ces clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « J’ai prévenu ».</p>
         ${v.delayNotices.map(
           ({ appt, shift }) => html`<div class="item"><p><b>${name(appt)}</b> · ${heure(appt.startsAt)} → <span class="late">${heure(shift.newStartsAt)}</span></p>
             <div class="row">${waLink(appt.clientWaId, fr.barberEcrit.retard(appt.clientFirstName, appt.startsAt, shift.newStartsAt))}
-            ${postButton(`${base}/retard/prevenu`, '✓ Prévenu', q({ rdv: appt.id }), 'light')}</div></div>`,
+            ${postButton(`${base}/retard/prevenu`, 'J’ai prévenu', q({ rdv: appt.id }), 'light')}</div></div>`,
         )}
         ${v.earlier.map(
           ({ appt, at }) => html`<div class="item"><p><b>${name(appt)}</b> peut venir à ${heure(at)} <span class="muted">(prévenu +${appt.notifiedShiftMinutes} min, pas d'obligation)</span></p>
@@ -310,11 +313,11 @@ export function planningPage(v: PlanningView): string {
     (a) => html`<div class="item"><p><b>${name(a)}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p>
       ${
         a.imprevuNotifiedAt
-          ? html`<div class="muted">✓ prévenu, RDV annulé</div>`
+          ? html`<div class="muted">Prévenu · RDV annulé</div>`
           : v.imprevuSending.has(a.id)
             ? html`<div class="muted">RDV annulé. Peuks est en train de le prévenir…</div>`
             : html`<div class="row">${waLink(a.clientWaId, fr.barberEcrit.imprevu(a.clientFirstName, a.startsAt, v.isToday))}
-              ${postButton(`${base}/imprevu/prevenu`, a.imprevuAt ? '✓ Prévenu' : '✓ Prévenu (annule le RDV)', q({ rdv: a.id }), a.imprevuAt ? 'light' : 'red')}</div>`
+              ${postButton(`${base}/imprevu/prevenu`, a.imprevuAt ? 'J’ai prévenu' : 'Prévenu (annule le RDV)', q({ rdv: a.id }), a.imprevuAt ? 'light' : 'red')}</div>`
       }</div>`,
   );
   const imprevuCard =
@@ -323,9 +326,9 @@ export function planningPage(v: PlanningView): string {
       : v.imprevu.some((a) => !a.imprevuNotifiedAt)
         ? html`<div class="card warn"><h2>Imprévu : clients à prévenir</h2>
           ${v.imprevu.some((a) => !a.imprevuNotifiedAt && !v.imprevuSending.has(a.id))
-            ? html`<p class="muted">Peuks n'a pas pu prévenir certains clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « Prévenu ».</p>`
+            ? html`<p class="muted">Peuks n'a pas pu prévenir certains clients : ouvre WhatsApp (le message est prêt), envoie, puis coche « J’ai prévenu ».</p>`
             : null}${imprevuList}</div>`
-        : html`<details class="card"><summary class="muted">✓ Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
+        : html`<details class="card"><summary class="muted">Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
 
   const apptCard = ({ appt, shift, canMark, canLapin }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
       <div class="when">${
@@ -347,7 +350,7 @@ export function planningPage(v: PlanningView): string {
 
   const apptList =
     v.appts.length === 0
-      ? html`<div class="card muted" style="text-align:center">✂️ Aucun RDV ce jour-là.</div>`
+      ? html`<div class="card muted" style="text-align:center">Aucun RDV ce jour-là.</div>`
       : timeline.map((t) => t.node);
 
   /** Matin / après-midi / soir, d'après l'heure de début de la plage demandée. */
@@ -367,7 +370,7 @@ export function planningPage(v: PlanningView): string {
           <div class="muted">Dès qu'une place se libère, les 3 premiers sont prévenus par WhatsApp.</div></div>`;
 
   const blocksBanner = v.blocks.map(
-    (b) => html`<div class="banner row"><div class="grow">⛔ ${BLOCK_LABEL[b.kind]} · ${b.kind === 'jour_off' ? 'toute la journée' : `${heure(b.startsAt)} – ${heure(b.endsAt)}`}${b.reason ? html` <span class="muted">(${b.reason})</span>` : null}</div>
+    (b) => html`<div class="banner row"><div class="grow"><b>${BLOCK_LABEL[b.kind]}</b> · ${b.kind === 'jour_off' ? 'toute la journée' : `${heure(b.startsAt)} – ${heure(b.endsAt)}`}${b.reason ? html` <span class="muted">(${b.reason})</span>` : null}</div>
       ${postButton(`${base}/debloquer`, 'Supprimer', q({ bloc: b.id }), 'light')}</div>`,
   );
 
@@ -400,16 +403,16 @@ export function planningPage(v: PlanningView): string {
         <button class="red full">Déclarer un imprévu</button>
       </form></div>`;
 
-  const dayPanel = html`<div class="datebar"><a class="btn light" href="${`${base}?jour=${v.prevDay}`}" aria-label="Jour précédent">◂</a>
+  const dayPanel = html`<div class="datebar"><a class="btn light" href="${`${base}?jour=${v.prevDay}`}" aria-label="Jour précédent">${icon('left')}</a>
       <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
-      <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">▸</a></div>
+      <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">${icon('right')}</a></div>
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
     ${clientLateCards}${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${waitlistCard}${panels}`;
 
   return screen(v.shell, {
     active: v.own ? 'planning' : 'equipe',
     title: v.barber.firstName,
-    left: v.own ? null : pill('/ecran/equipe', '‹ Équipe', 'Retour à l’équipe'),
+    left: v.own ? null : back('/ecran/equipe', 'Équipe', 'Retour à l’équipe'),
     body: html`${v.own ? null : html`<h3>Planning de ${v.barber.firstName}</h3>`}
     ${tabs('planning', [['jour', 'Jour'], ['semaine', 'Semaine']], v.flash ? 'jour' : undefined)}
     ${flashBox(v.flash)}
@@ -529,7 +532,7 @@ export function settingsPage(v: SettingsView): string {
     </form>`;
 
   const servicesCard = html`
-    ${v.services.length > 0 && v.services.every((s) => !s.active) ? html`<div class="banner warn">⚠️ Toutes les prestations sont masquées : tes clients ne peuvent plus réserver.</div>` : null}
+    ${v.services.length > 0 && v.services.every((s) => !s.active) ? html`<div class="banner warn">Toutes les prestations sont masquées : tes clients ne peuvent plus réserver.</div>` : null}
     ${v.services.map(
       (s) => html`<div class="card svc ${s.active ? '' : 'off'}"><details><summary>${s.name} · ${s.durationMinutes} min · ${euros(s.priceCents)} €</summary>${serviceForm(s)}</details>
         <label class="sw"><input type="checkbox" name="actif" form="${`svc-${s.id}`}" aria-label="${`Proposer ${s.name}`}" ${s.active ? html`checked` : null} ${ro ? html`disabled` : null}></label></div>`,
@@ -577,7 +580,7 @@ export function settingsPage(v: SettingsView): string {
   return screen(v.shell, {
     active: v.own ? 'reglages' : 'equipe',
     title: v.own ? 'Réglages' : `Réglages de ${v.barber.firstName}`,
-    left: v.own ? null : pill(base, '‹ Planning', 'Retour au planning'),
+    left: v.own ? null : back(base, 'Planning', 'Retour au planning'),
     body: html`${v.own ? null : html`<h3>Réglages de ${v.barber.firstName}</h3>`}
       ${tabs('reglages', sections)}
       ${ro ? html`<div class="banner muted">Tes horaires, prestations et prix sont réglés par le gérant du salon.</div>` : null}
@@ -763,7 +766,7 @@ export function salonPage(v: SalonView): string {
   const field = (label: string, name: string, max: number, value: string | null) =>
     html`<label>${label}<input type="text" name="${name}" ${name === 'paiement' ? html`id="paiement"` : null} maxlength="${max}" value="${value ?? ''}"></label>`;
   const fiche = html`<div class="card"><h2>Fiche du salon</h2>
-    <p class="muted">Ce que voient les clients dans « ℹ️ Infos du salon ». Tout est facultatif.</p>
+    <p class="muted">Ce que voient les clients dans « Infos du salon ». Tout est facultatif.</p>
     <form method="post" action="/ecran/salon/fiche" class="stack">
       ${field('Adresse', 'adresse', 150, s.address)}
       ${field('Accès (métro, étage, code)', 'acces', 120, s.accessInfo)}
@@ -874,10 +877,10 @@ export function newLinkPage(opts: { shell: Shell; active: TabId; who: string; ur
   return screen(opts.shell, {
     active: opts.active,
     title: 'Nouveau lien',
-    left: pill(opts.backHref, '‹ Retour'),
+    left: back(opts.backHref, 'Retour'),
     body: html`<div class="card stack"><h2>Nouveau lien pour ${opts.who}</h2><div>L'ancien lien ne marche plus. <b>Ce lien ne sera plus affiché</b> : envoie-le maintenant.</div>
       <input type="text" id="lien" readonly value="${opts.url}">
-      <button type="button" class="light" onclick="navigator.clipboard.writeText(document.getElementById('lien').value);this.textContent='Copié ✓'">Copier</button>
+      <button type="button" class="light" onclick="navigator.clipboard.writeText(document.getElementById('lien').value);this.textContent='Copié'">Copier</button>
       <a class="btn green" target="_blank" rel="noopener" href="${share}">Envoyer par WhatsApp</a></div>
     <a class="btn light full" href="${opts.backHref}">Retour</a>`,
   });

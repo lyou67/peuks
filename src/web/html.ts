@@ -3,7 +3,8 @@
  * (protection contre l'injection de code via un prénom de client, un nom de prestation…),
  * sauf ce qui vient déjà d'un html`…`.
  */
-import { CLIENT_JS, CSS, THEME_BOOT } from './theme.js';
+import { ICONS } from './icons.js';
+import { BG, CLIENT_JS, CSS, THEME_BOOT } from './theme.js';
 
 export class Raw {
   constructor(readonly s: string) {}
@@ -50,17 +51,28 @@ export interface PageOptions {
 /** Ce qui rend l'écran installable sur l'iPhone (« Sur l'écran d'accueil ») : nom, icône, plein écran. */
 const APP_HEAD = `<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icones/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Peuks"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0B0F14">`;
+<meta name="apple-mobile-web-app-title" content="Peuks"><meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="${BG.dark}">`;
+
+/** Système, clair, nuit : comme dans les applis Claude. */
+const THEME_SWITCH = `<div class="themes" id="theme" role="group" aria-label="Apparence">${(
+  [
+    ['system', 'Comme le téléphone', ICONS.monitor],
+    ['light', 'Mode clair', ICONS.sun],
+    ['dark', 'Mode nuit', ICONS.moon],
+  ] as const
+)
+  .map(([mode, label, icon]) => `<button type="button" data-mode="${mode}" aria-label="${label}" title="${label}">${icon}</button>`)
+  .join('')}</div>`;
 
 export function page(title: string, body: Raw, header: Header = { title }, options: PageOptions = {}): string {
   return `<!doctype html><html lang="fr" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
 <meta name="referrer" content="same-origin">${options.app ? APP_HEAD : ''}
 <title>${escapeHtml(title)}</title><script>${THEME_BOOT}</script>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400..700&display=swap">
 <style>${CSS}</style></head><body${options.nav ? ' class="tabs"' : ''}>
-<header class="top">${header.left?.s ?? ''}<h1><span class="who">${escapeHtml(header.title)}</span>${header.role ? `<span class="role"> · ${escapeHtml(header.role)}</span>` : ''}</h1><button type="button" id="theme" class="hbtn" aria-label="Thème clair ou sombre">☀️</button></header>
+<header class="top">${header.left?.s ?? ''}<h1><span class="who">${escapeHtml(header.title)}</span>${header.role ? `<span class="role"><span class="sep"> · </span>${escapeHtml(header.role)}</span>` : ''}</h1>${THEME_SWITCH}</header>
 <main>${body.s}</main>${options.nav?.s ?? ''}<script>${CLIENT_JS}</script></body></html>`;
 }
 

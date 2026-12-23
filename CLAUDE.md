@@ -189,6 +189,8 @@ L'en-tête dit le rôle (« Salon X · gérant », « Karim · barber »). Les o
 - **Réservé à Peuks** pour un loueur : lien (`barber:lien`, affiché seulement dans le terminal, jamais dans les logs), statut (`barber:statut`), départ (`barber:depart`).
 - Chacun peut renouveler son propre lien (Réglages).
 
+**Style de l'écran** (demandé le 23/12/2026) : sobre et moderne, police Geist, un mode clair et un mode nuit neutres, sélecteur système / clair / nuit, icônes au trait (`src/web/icons.ts`). **Aucun emoji dans l'écran** (les messages WhatsApp ne sont pas concernés). Barre d'onglets collée en bas ; sur iPhone, la barre d'état reste en `default` (en `black-translucent`, la barre du bas flotte).
+
 ### 5.2 Tarifs (rien à coder)
 
 Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gérant qui n'a que des loueurs et qui ne coupe pas ne paie rien.
