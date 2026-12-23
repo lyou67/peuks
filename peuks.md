@@ -9,7 +9,9 @@
 - Le bot rend le bonjour : « Wesh », « Salam », « Bonsoir »… sinon « Salut ».
 - Le RDV porte « reporté depuis Karim » et compte dans son bilan.
 
-**Ce qui reste** : tester sur un vrai téléphone (la migration 0010 est sur Supabase).
+**Testé sur un vrai téléphone le 23/12/2026** : Karim complet, RDV pris chez le collègue de démo puis annulé. Démo retirée.
+
+**Ce qui reste** : tester le lien avec code et « Avec qui ? », qui demandent un 2e vrai numéro.
 
 ## Site vitrine : codé le 19 décembre 2026, pas encore en ligne
 
