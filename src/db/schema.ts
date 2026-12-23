@@ -214,8 +214,13 @@ export const barbers = pgTable(
     active: boolean('active').notNull().default(true),
     /** Numéro WhatsApp perso (notifications de secours), format international sans « + ». */
     personalPhone: text('personal_phone'),
-    /** Report vers un collègue réglé par le barber lui-même (mode loueur). */
+    /**
+     * Loueur seulement, réglé par lui seul : « envoyer mes clients complets vers un collègue ».
+     * Pour un salarié, c'est le réglage du salon qui compte (src/referral/rules.ts).
+     */
     colleagueReferralEnabled: boolean('colleague_referral_enabled').notNull().default(false),
+    /** Loueur seulement, réglé par lui seul : « recevoir les clients d'un collègue ». */
+    colleagueReceiveEnabled: boolean('colleague_receive_enabled').notNull().default(false),
     /** Écart entre deux créneaux proposés (30 = 10h, 10h30, 11h…), compté depuis le début de chaque plage. */
     slotStepMinutes: integer('slot_step_minutes').notNull().default(30),
     /** Délai minimum avant un RDV : pas de créneau proposé dans les N minutes qui viennent. */
@@ -355,6 +360,8 @@ export const clients = pgTable(
     lateRebookCount: integer('late_rebook_count').notNull().default(0),
     /** Date d'envoi de la phrase d'information RGPD (null = jamais envoyée). */
     rgpdNoticeSentAt: tstz('rgpd_notice_sent_at'),
+    /** Salutation du client reprise par le bot (« Wesh », « Salam »…). Null = « Salut ». */
+    greeting: text('greeting'),
     /** Date du dernier PS « avis Google » envoyé à ce client (au plus un tous les 60 jours). */
     lastReviewPsAt: tstz('last_review_ps_at'),
     /** Contact exclu par le barber (famille, potes) : le bot ne lui répond jamais. */
@@ -390,6 +397,8 @@ export const appointments = pgTable(
     priceCents: integer('price_cents').notNull().default(0),
     status: appointmentStatusEnum('status').notNull().default('en_attente_oui'),
     source: appointmentSourceEnum('source').notNull().default('bot'),
+    /** « Reporté depuis <barber> » : le barber complet (ou absent) qui a envoyé le client. */
+    referredFromBarberId: uuid('referred_from_barber_id').references(() => barbers.id, { onDelete: 'set null' }),
     confirmedAt: tstz('confirmed_at'),
     cancelledAt: tstz('cancelled_at'),
     cancelledBy: cancelledByEnum('cancelled_by'),
@@ -719,6 +728,12 @@ export const conversations = pgTable('conversations', {
   /** Page affichée (liste des créneaux ou des prestations). */
   page: integer('page').notNull().default(0),
   slotStartsAt: tstz('slot_starts_at'),
+  /** Numéro de salon, ou report dans la même conversation : le barber choisi. */
+  barberId: uuid('barber_id').references(() => barbers.id, { onDelete: 'set null' }),
+  /** Parcours en cours chez un collègue : le barber qui était complet. */
+  referredFromBarberId: uuid('referred_from_barber_id').references(() => barbers.id, { onDelete: 'set null' }),
+  /** « Peu importe » (numéro de salon) : jours et créneaux de tous les barbers réunis. */
+  anyBarber: boolean('any_barber').notNull().default(false),
   /** RDV visé par « Modifier » ou « Annuler ». */
   appointmentId: uuid('appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
   pendingToken: text('pending_token'),
@@ -729,6 +744,36 @@ export const conversations = pgTable('conversations', {
   flowStartedAt: tstz('flow_started_at').notNull().defaultNow(),
   lastInboundAt: tstz('last_inbound_at').notNull().defaultNow(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
+// Report vers un collègue qui a son propre numéro
+// ---------------------------------------------------------------------------
+
+/**
+ * Code « RDV-7F3K » du lien wa.me envoyé au client : valable 30 min, une seule fois, sur le numéro
+ * du collègue. AUCUNE donnée du client ici : le collègue ne sait rien tant qu'il n'a pas écrit.
+ */
+export const referralCodes = pgTable('referral_codes', {
+  id: id(),
+  code: text('code').notNull().unique(),
+  /** Numéro Peuks sur lequel le code est attendu (celui du collègue). */
+  whatsappNumberId: uuid('whatsapp_number_id')
+    .notNull()
+    .references(() => whatsappNumbers.id, { onDelete: 'cascade' }),
+  barberId: uuid('barber_id')
+    .notNull()
+    .references(() => barbers.id, { onDelete: 'cascade' }),
+  originBarberId: uuid('origin_barber_id')
+    .notNull()
+    .references(() => barbers.id, { onDelete: 'cascade' }),
+  serviceId: uuid('service_id')
+    .notNull()
+    .references(() => services.id, { onDelete: 'cascade' }),
+  startsAt: tstz('starts_at').notNull(),
+  expiresAt: tstz('expires_at').notNull(),
+  usedAt: tstz('used_at'),
+  createdAt: createdAt(),
 });
 
 // ---------------------------------------------------------------------------
