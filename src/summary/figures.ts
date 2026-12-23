@@ -40,13 +40,13 @@ export async function loadFigures(
   const mine = inArray(appointments.barberId, opts.barberIds);
   const created = and(gte(appointments.createdAt, from), lt(appointments.createdAt, to));
 
-  // L'une après l'autre : le pooler Supabase n'aime pas les rafales de requêtes.
-  const [booked] = await db
+  // Toutes en même temps : l'écran « Bilan » attendait sinon six allers-retours par ligne.
+  const bookedQuery = db
     .select({ n: count })
     .from(appointments)
     .where(and(mine, created, inArray(appointments.source, [...BY_PEUKS])));
 
-  const [cancelled] = await db
+  const cancelledQuery = db
     .select({ n: count })
     .from(appointments)
     .where(
@@ -60,18 +60,18 @@ export async function loadFigures(
       ),
     );
 
-  const [refilled] = await db
+  const refilledQuery = db
     .select({ n: count, cents: sql<number>`coalesce(sum(${appointments.priceCents}), 0)::int` })
     .from(appointments)
     .where(and(mine, created, eq(appointments.source, 'liste_attente'), ne(appointments.status, 'annule')));
 
   // Attribué au barber qui a envoyé (« reporté depuis »), pas à celui qui coupe.
-  const [sentAway] = await db
+  const sentAwayQuery = db
     .select({ n: sql<number>`count(distinct ${appointments.clientId})::int` })
     .from(appointments)
     .where(and(created, inArray(appointments.referredFromBarberId, opts.barberIds)));
 
-  const [warned] = await db
+  const warnedQuery = db
     .select({ n: sql<number>`count(distinct ${outboundMessages.appointmentId})::int` })
     .from(outboundMessages)
     .innerJoin(appointments, eq(appointments.id, outboundMessages.appointmentId))
@@ -89,7 +89,7 @@ export async function loadFigures(
 
   // Date du clic « Lapin » (les lapins d'avant la migration 0009 n'en ont pas : heure du RDV).
   const signalledAt = sql`coalesce(${appointments.noShowAt}, ${appointments.startsAt})`;
-  const [noShows] = await db
+  const noShowsQuery = db
     .select({ n: count })
     .from(appointments)
     .where(
@@ -100,6 +100,15 @@ export async function loadFigures(
         sql`${signalledAt} < ${to.toISOString()}::timestamptz`,
       ),
     );
+
+  const [[booked], [cancelled], [refilled], [sentAway], [warned], [noShows]] = await Promise.all([
+    bookedQuery,
+    cancelledQuery,
+    refilledQuery,
+    sentAwayQuery,
+    warnedQuery,
+    noShowsQuery,
+  ]);
 
   return {
     rdv: booked?.n ?? 0,

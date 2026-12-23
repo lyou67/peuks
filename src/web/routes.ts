@@ -505,12 +505,17 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   }
 
   async function settingsHtml(p: Principal, b: NonNullable<Awaited<ReturnType<typeof loadBarber>>>, flash: Flash | null, hoursInput?: Record<number, string>) {
-    const [hours, list] = await Promise.all([loadWeekHours(db, b.id), listServices(db, b.id)]);
     const own = ownBarberId(p) === b.id;
+    const [hours, list, shell, account] = await Promise.all([
+      loadWeekHours(db, b.id),
+      listServices(db, b.id),
+      shellFor(p),
+      own ? accountView(p) : null,
+    ]);
     return settingsPage({
-      shell: await shellFor(p),
+      shell,
       own,
-      account: own ? await accountView(p) : null,
+      account,
       barber: b,
       canEditSchedule: canEditSchedule(p, b),
       canEditRenterProfile: canEditRenterProfile(p, b),
@@ -625,38 +630,41 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   const salonTeam = (salonId: string) => db.select().from(barbers).where(eq(barbers.salonId, salonId)).orderBy(asc(barbers.firstName));
 
   async function teamHtml(p: Principal, flash: Flash | null) {
-    const [salon] = await db.select().from(salons).where(eq(salons.id, p.salonId));
-    const everyone = await salonTeam(p.salonId);
-    const links = await db
+    const [[salon], everyone, links, shell] = await Promise.all([
+      db.select().from(salons).where(eq(salons.id, p.salonId)),
+      salonTeam(p.salonId),
+      db
       .select({ barberId: accessLinks.barberId, lastUsedAt: accessLinks.lastUsedAt })
       .from(accessLinks)
       .where(and(eq(accessLinks.salonId, p.salonId), eq(accessLinks.role, 'barber'), isNull(accessLinks.revokedAt)))
-      .orderBy(desc(accessLinks.createdAt));
+      .orderBy(desc(accessLinks.createdAt)),
+      shellFor(p),
+    ]);
     const today = parisDate(deps.now());
     const percentOf = async (b: (typeof everyone)[number]) =>
       canViewOccupancy(p, b) ? (await occupancy(db, { barberId: b.id, fromDay: today, days: 7 })).percent : null;
 
+    const listed = everyone.filter((b) => b.active && b.id !== p.managerBarberId);
+    const percents = await Promise.all(listed.map(percentOf));
     const team = [];
     const chairs = [];
-    // L'un après l'autre : le pooler Supabase n'aime pas les rafales de requêtes.
-    for (const b of everyone) {
-      if (!b.active || b.id === p.managerBarberId) continue;
+    for (const [i, b] of listed.entries()) {
       if (b.status === 'loueur') {
         // D'un loueur : prénom et occupation, rien d'autre (ni identifiant, ni lien).
-        chairs.push({ firstName: b.firstName, occupancyPercent: await percentOf(b) });
+        chairs.push({ firstName: b.firstName, occupancyPercent: percents[i]! });
       } else {
         const link = links.find((l) => l.barberId === b.id);
         team.push({
           id: b.id,
           firstName: b.firstName,
           status: b.status,
-          occupancyPercent: await percentOf(b),
+          occupancyPercent: percents[i]!,
           link: link ? { active: true, lastUsedAt: link.lastUsedAt } : { active: false, lastUsedAt: null },
         });
       }
     }
     return teamPage({
-      shell: await shellFor(p),
+      shell,
       team,
       chairs,
       gone: everyone.filter((b) => !b.active && b.id !== p.managerBarberId && canManageMember(p, b)).map((b) => ({ id: b.id, firstName: b.firstName })),
@@ -667,8 +675,8 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   }
 
   async function salonHtml(p: Principal, flash: Flash | null) {
-    const [salon] = await db.select().from(salons).where(eq(salons.id, p.salonId));
-    return salonPage({ shell: await shellFor(p), salon: salon!, flash });
+    const [[salon], shell] = await Promise.all([db.select().from(salons).where(eq(salons.id, p.salonId)), shellFor(p)]);
+    return salonPage({ shell, salon: salon!, flash });
   }
 
   app.get('/ecran/equipe', async (req, reply) => {
@@ -702,40 +710,47 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   const figuresOf = (barberIds: string[], period: { from: Date; to: Date }) =>
     loadFigures(db, { barberIds, period, lateCancelHours: deps.policy.lateCancelHours });
 
+  // Tout part en même temps : semaine par semaine et barber par barber, le bilan prenait plus d'une seconde.
   async function managerWeeks(p: Principal): Promise<BilanWeek[]> {
     const everyone = await salonTeam(p.salonId);
     const mine = p.cuts ? p.managerBarberId : null;
     const members = everyone.filter((b) => b.status !== 'loueur');
-    const out: BilanWeek[] = [];
-    for (const { label, period, periode } of weeks()) {
-      const week: BilanWeek = { label, periode, team: null, me: null, own: null, chairs: [] };
-      if (mine && members.every((b) => b.id === mine)) {
-        week.own = await figuresOf([mine], period);
-      } else {
-        const total = await figuresOf(members.map((b) => b.id), period);
-        if (members.some((b) => b.active) || !isEmpty(total)) week.team = total;
-        if (mine) week.me = await figuresOf([mine], period);
-      }
-      for (const b of everyone) {
-        if (b.status !== 'loueur' || !b.active) continue;
-        week.chairs.push({ firstName: b.firstName, occupancyPercent: (await occupancyBetween(db, { barberId: b.id, ...period })).percent });
-      }
-      out.push(week);
-    }
-    return out;
+    const renters = everyone.filter((b) => b.status === 'loueur' && b.active);
+    const alone = mine !== null && members.every((b) => b.id === mine);
+    return Promise.all(
+      weeks().map(async ({ label, period, periode }): Promise<BilanWeek> => {
+        const [total, me, occupied] = await Promise.all([
+          alone ? null : figuresOf(members.map((b) => b.id), period),
+          mine ? figuresOf([mine], period) : null,
+          Promise.all(renters.map((b) => occupancyBetween(db, { barberId: b.id, ...period }))),
+        ]);
+        return {
+          label,
+          periode,
+          team: total && (members.some((b) => b.active) || !isEmpty(total)) ? total : null,
+          me: alone ? null : me,
+          own: alone ? me : null,
+          chairs: renters.map((b, i) => ({ firstName: b.firstName, occupancyPercent: occupied[i]!.percent })),
+        };
+      }),
+    );
   }
 
   async function ownWeeks(barberId: string): Promise<BilanWeek[]> {
-    const out: BilanWeek[] = [];
-    for (const { label, period, periode } of weeks()) {
-      out.push({ label, periode, team: null, me: null, own: await figuresOf([barberId], period), chairs: [] });
-    }
-    return out;
+    return Promise.all(
+      weeks().map(async ({ label, period, periode }): Promise<BilanWeek> => {
+        return { label, periode, team: null, me: null, own: await figuresOf([barberId], period), chairs: [] };
+      }),
+    );
   }
 
   async function managerBilanHtml(p: Principal, flash: Flash | null) {
-    const [salon] = await db.select({ managerPhone: salons.managerPhone, summaryTime: salons.summaryTime }).from(salons).where(eq(salons.id, p.salonId));
-    return bilanPage({ shell: await shellFor(p), weeks: await managerWeeks(p), settings: salon!, flash });
+    const [[salon], shell, list] = await Promise.all([
+      db.select({ managerPhone: salons.managerPhone, summaryTime: salons.summaryTime }).from(salons).where(eq(salons.id, p.salonId)),
+      shellFor(p),
+      managerWeeks(p),
+    ]);
+    return bilanPage({ shell, weeks: list, settings: salon!, flash });
   }
 
   app.get('/ecran/bilan', async (req, reply) => {

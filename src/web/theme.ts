@@ -39,12 +39,12 @@ header.top h1 .role::first-letter{text-transform:uppercase}header.top h1 .sep{di
 .themes button{width:32px;height:30px;min-height:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted)}
 .themes button[aria-pressed=true]{background:var(--thumb);color:var(--text);box-shadow:var(--shadow)}
 .themes .ic{width:17px;height:17px}
-nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;padding:6px 18px max(6px,calc(env(safe-area-inset-bottom) - 22px));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--border)}
+nav.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;padding:6px 18px max(6px,calc(env(safe-area-inset-bottom) - 18px));background:var(--bar);-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-top:1px solid var(--border)}
 nav.tabbar a{display:flex;flex:1 1 auto;max-width:120px;min-width:0;min-height:44px;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);text-decoration:none;font-size:11px;font-weight:500;text-align:center;white-space:nowrap}
 nav.tabbar a i{display:flex}nav.tabbar a .ic{width:23px;height:23px}
 nav.tabbar a.on{color:var(--text);font-weight:600}nav.tabbar a.on .ic{stroke-width:2.25}
-body.tabs main{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
-body.tabs .toast{bottom:calc(52px + env(safe-area-inset-bottom))}
+body.tabs main{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+body.tabs .toast{bottom:calc(56px + env(safe-area-inset-bottom))}
 .hbtn{display:inline-flex;flex:none;align-items:center;justify-content:center;gap:2px;min-width:36px;height:36px;margin-left:-4px;padding:0 10px 0 6px;border-radius:11px;background:var(--elevated);color:var(--text);font-size:13.5px;font-weight:500;text-decoration:none}
 .hbtn .ic{width:17px;height:17px}
 main{max-width:560px;margin:0 auto;padding:calc(72px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom))}
@@ -147,13 +147,11 @@ export const CLIENT_JS = String.raw`
 var $=function(s,r){return (r||document).querySelector(s)},$$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
 var store={get:function(k){try{return localStorage.getItem(k)}catch(e){return null}},set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 
+function markTheme(){var modes=$$('#theme button');var m=document.documentElement.dataset.mode;modes.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.mode===m)})}
+function init(){
 var modes=$$('#theme button');
-function markTheme(){var m=document.documentElement.dataset.mode;modes.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.mode===m)})}
 markTheme();
 modes.forEach(function(b){b.addEventListener('click',function(){store.set('peuks_theme',b.dataset.mode);window.peuksTheme(b.dataset.mode);markTheme()})});
-var scheme=window.matchMedia&&matchMedia('(prefers-color-scheme: light)');
-if(scheme&&scheme.addEventListener)scheme.addEventListener('change',function(){if(document.documentElement.dataset.mode==='system')window.peuksTheme('system')});
-
 function centerWeek(){
   var w=$('.week');if(!w)return;var h=$('.wh.today',w);
   if(h)w.scrollLeft=h.offsetLeft-46-(w.clientWidth-46-h.offsetWidth)/2;
@@ -182,10 +180,6 @@ if(hint){
   if(ios&&!installed&&!store.get('peuks_install_vu'))hint.hidden=false;
   $('button',hint).addEventListener('click',function(){store.set('peuks_install_vu','1');hint.hidden=true});
 }
-
-document.addEventListener('submit',function(e){var m=e.target.dataset.confirm;if(m&&!window.confirm(m))e.preventDefault()});
-
-if(/[?&]ok=/.test(location.search)&&history.replaceState){var u=new URL(location.href);u.searchParams.delete('ok');history.replaceState(null,'',u)}
 
 /* Accordéons Bloquer / Imprévu */
 $$('[data-open]').forEach(function(b){b.addEventListener('click',function(){
@@ -267,5 +261,56 @@ if(pay){var payBtns=$$('[data-pay]');
     var next=list().some(same(v))?list().filter(function(x){return !same(v)(x)}):list().concat(v);
     pay.value=next.join(', ').slice(0,120);markPay()})});
   pay.addEventListener('input',markPay);markPay()}
+}
+init();
+
+var scheme=window.matchMedia&&matchMedia('(prefers-color-scheme: light)');
+if(scheme&&scheme.addEventListener)scheme.addEventListener('change',function(){if(document.documentElement.dataset.mode==='system')window.peuksTheme('system')});
+document.addEventListener('submit',function(e){var m=e.target.dataset.confirm;if(m&&!window.confirm(m))e.preventDefault()});
+if(/[?&]ok=/.test(location.search)&&history.replaceState){var u=new URL(location.href);u.searchParams.delete('ok');history.replaceState(null,'',u)}
+
+/* Onglets du bas : préchargés, affichés au toucher, puis rafraîchis. Gardés en mémoire seulement,
+   jamais écrits sur le téléphone. */
+if(window.fetch&&window.DOMParser&&history.pushState&&$('nav.tabbar')){
+  var pages={},turn=0,used=0;
+  var load=function(url){
+    var e={at:Date.now()};
+    e.html=fetch(url,{credentials:'same-origin'}).then(function(r){if(!r.ok||r.redirected)throw new Error();return r.text()});
+    e.html.then(function(t){e.text=t},function(){if(pages[url]===e)delete pages[url]});
+    return pages[url]=e;
+  };
+  var preload=function(){
+    var urls=$$('nav.tabbar a').map(function(a){return a.pathname});
+    var next=function(){var u=urls.shift();if(u&&!document.hidden)load(u).html.then(next,next)};
+    next();
+  };
+  var swap=function(text){
+    var d=new DOMParser().parseFromString(text,'text/html');
+    ['header.top','main','nav.tabbar'].forEach(function(s){var a=$(s),b=d.querySelector(s);if(a&&b)a.replaceWith(b)});
+    document.title=d.title;document.body.className=d.body.className;init();
+  };
+  var goTo=function(url){
+    var n=++turn,path=url.split('?')[0],old=pages[url],shown=null;
+    $$('nav.tabbar a').forEach(function(a){a.classList.toggle('on',a.pathname===path)});
+    if(old&&old.text&&Date.now()-old.at<120000){swap(shown=old.text);window.scrollTo(0,0)}
+    var seen=used;
+    (old&&!old.text?old:load(url)).html.then(function(t){
+      // Déjà passé à autre chose, ou en train de toucher la page : on ne la change pas sous ses doigts.
+      if(n!==turn||t===shown||(shown!==null&&used!==seen))return;
+      swap(t);if(shown===null)window.scrollTo(0,0);
+    },function(){if(n===turn)location.href=url});
+  };
+  document.addEventListener('click',function(e){
+    var a=e.target.closest&&e.target.closest('nav.tabbar a');
+    if(!a){if(e.target.closest&&e.target.closest('main'))used++;return}
+    if(e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;
+    e.preventDefault();history.pushState(null,'',a.pathname);goTo(a.pathname);
+  });
+  document.addEventListener('input',function(){used++});
+  window.addEventListener('popstate',function(){goTo(location.pathname+location.search)});
+  // Au retour dans l'app après une pause, on repart de pages fraîches.
+  document.addEventListener('visibilitychange',function(){if(!document.hidden){pages={};preload()}});
+  setTimeout(preload,200);
+}
 })();
 `;
