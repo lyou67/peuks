@@ -252,7 +252,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 4C | Retards (cascade, vérification « T'es à l'heure ? »), retard client, imprévu, notifications au barber par WhatsApp et sur l'écran. Notifications du navigateur : **reporté**. | **codée** (16/12/2026, 436 tests) — migration `0008` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : test sur un vrai téléphone |
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
-| 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` **à appliquer** sur Supabase **avant** de pousser |
+| 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — à finir : push, Salon de test, essai sur iPhone |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -328,8 +328,8 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 
 ### Étape 5ter : les accès (23/12/2026, pas encore en ligne)
 - Règles : §5.1. Code : `src/agenda/staff.ts` (« Je coupe aussi », départ, liaison, statut), `src/web/` (droits, onglets, écrans), `scripts/barber.ts`, `scripts/salon-test-acces.ts`.
-- Migration `0011_gerant_barber` (une colonne, `salons.manager_barber_id`) : **à appliquer avant le push** (le code la lit à chaque connexion).
-- Salon de test : `npm run salon:test-acces` montre ce qui changerait (Yanis gérant qui coupe, Karim salarié), `-- --appliquer` écrit. Après la migration.
+- Migration `0011_gerant_barber` (une colonne, `salons.manager_barber_id`) : **appliquée sur Supabase le 23/12/2026** (colonne, clé étrangère et RLS vérifiés).
+- Salon de test : `npm run salon:test-acces` montre ce qui changerait (Yanis gérant qui coupe, Karim salarié), `-- --appliquer` écrit.
 - **App iPhone** : manifest + icône, nom « Peuks », plein écran, aide « Sur l'écran d'accueil » une fois connecté. Depuis iOS 17.2, Safari recopie le cookie de connexion dans l'app au moment de l'ajout ; ensuite les deux sont séparés. Sinon (iOS plus ancien, session expirée) on **colle son lien** sur l'écran de connexion, sans réinstaller. L'adresse de l'icône ne contient aucun secret. Session de 30 jours, renouvelée à chaque ouverture, revérifiée en base à chaque page. **À vérifier sur un vrai iPhone.**
 - Limites connues : passer un loueur en salarié donne au gérant accès à son historique ; un « Oui » client validé pendant le clic « Il ne travaille plus ici » peut passer ; un salon pas encore relié n'a pas « Mon planning » pour le gérant.
 

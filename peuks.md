@@ -11,10 +11,10 @@
 - Tarifs : le gérant paie pour lui et ses salariés, chaque loueur pour lui.
 
 **Ce qui reste, dans cet ordre**
-1. Appliquer la migration 0011 sur Supabase (une colonne sur `salons`).
-2. Pousser sur Railway.
-3. Salon de test : `npm run salon:test-acces` (montre), puis `-- --appliquer`.
-4. Essai sur iPhone.
+La migration 0011 est appliquée sur Supabase (23/12/2026).
+1. Pousser sur Railway.
+2. Salon de test : `npm run salon:test-acces` (montre), puis `-- --appliquer`.
+3. Essai sur iPhone.
 
 ## Étape 5bis, report vers un collègue : en ligne depuis le 23 décembre 2026
 
