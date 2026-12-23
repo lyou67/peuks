@@ -8,6 +8,8 @@
  *
  * Salarié / apprenti : horaires, prestations, prix et réglages sont fixés par le gérant ; le
  * barber gère sa journée (retards, blocages, imprévu, venu / lapin).
+ *
+ * Gérant qui coupe aussi : un seul lien, il est « lui-même » sur sa fiche de barber reliée.
  */
 import type { Principal } from './access.js';
 
@@ -17,7 +19,10 @@ export interface TargetBarber {
   status: 'salarie' | 'apprenti' | 'loueur';
 }
 
-const isSelf = (p: Principal, b: TargetBarber) => p.role === 'barber' && p.barberId === b.id;
+const isSelf = (p: Principal, b: TargetBarber) =>
+  p.role === 'barber'
+    ? p.barberId === b.id
+    : p.cuts && p.managerBarberId === b.id && p.salonId === b.salonId && b.status !== 'loueur';
 const isManagerOfEmployee = (p: Principal, b: TargetBarber) =>
   p.role === 'gerant' && p.salonId === b.salonId && b.status !== 'loueur';
 
@@ -52,8 +57,14 @@ export const canEditRenterReferral = (p: Principal, b: TargetBarber) => isSelf(p
 export const canViewOccupancy = (p: Principal, b: TargetBarber) =>
   isSelf(p, b) || (p.role === 'gerant' && p.salonId === b.salonId);
 
-/** Couper / recréer le lien d'accès d'un barber depuis l'écran du gérant. */
-export const canManageLinks = (p: Principal, b: TargetBarber) => isManagerOfEmployee(p, b);
+/**
+ * Gérer un membre de son équipe (salarié ou apprenti) : son accès à l'app, « Il ne travaille plus
+ * ici ». Jamais un loueur, jamais la fiche du gérant lui-même.
+ */
+export const canManageMember = (p: Principal, b: TargetBarber) => isManagerOfEmployee(p, b) && p.managerBarberId !== b.id;
 
-/** Fiche du salon, lien d'avis Google, PS avis. */
+/** Écrans du gérant : équipe, salon (fiche, avis, report, bilan), « Je coupe aussi ». */
 export const canEditSalon = (p: Principal, salonId: string) => p.role === 'gerant' && p.salonId === salonId;
+
+/** Bilan à l'écran d'un loueur : le sien. Un salarié le reçoit seulement sur WhatsApp. */
+export const canViewOwnSummary = (p: Principal, b: TargetBarber) => isSelf(p, b) && b.status === 'loueur';

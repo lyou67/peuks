@@ -266,8 +266,8 @@ describe('qui peut déclencher', () => {
   const loueur = { id: 'b1', salonId, status: 'loueur' as const };
   const salarie = { id: 'b2', salonId, status: 'salarie' as const };
   const apprenti = { id: 'b3', salonId, status: 'apprenti' as const };
-  const gerant = { linkId: 'l', role: 'gerant' as const, salonId, barberId: null };
-  const self = (barberId: string) => ({ linkId: 'l', role: 'barber' as const, salonId, barberId });
+  const gerant = { linkId: 'l', role: 'gerant' as const, salonId, barberId: null, managerBarberId: null, cuts: false };
+  const self = (barberId: string) => ({ linkId: 'l', role: 'barber' as const, salonId, barberId, managerBarberId: null, cuts: false });
 
   it.each([
     ['gérant → loueur', gerant, loueur, false],

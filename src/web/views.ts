@@ -4,13 +4,15 @@
  * pré-remplis des liens wa.me) restent dans src/messages/fr.ts.
  */
 import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
+import type { UpcomingForBarber } from '../agenda/staff.js';
+import type { Figures } from '../summary/figures.js';
 import { minutesLabel, type PendingLate } from '../delays/client-late.js';
 import type { Shift } from '../agenda/delays.js';
 import { formatRanges, SERVICE_NAME_MAX, SLOT_STEPS } from '../agenda/settings.js';
 import { addDays, parisParts } from '../agenda/time.js';
 import type { WaitlistLine } from '../waitlist/entries.js';
-import { fr, heure, jourLong, majuscule, prix } from '../messages/fr.js';
-import { html, page, postButton } from './html.js';
+import { bilan as bilanFr, fr, heure, jourLong, majuscule, prix } from '../messages/fr.js';
+import { html, page, postButton, type Raw } from './html.js';
 
 export interface Flash {
   kind: 'ok' | 'err';
@@ -34,7 +36,11 @@ export const OK_MESSAGES: Record<string, string> = {
   fiche: 'Fiche enregistrée.',
   bilan: 'Réglages enregistrés.',
   report: 'Réglages enregistrés.',
-  lien_coupe: 'Lien coupé : il ne marche plus.',
+  lien_coupe: 'Accès retiré.',
+  parti: 'Noté : il n’est plus proposé aux clients.',
+  revient: 'Il est de retour. Envoie-lui un nouveau lien.',
+  coupe_oui: 'Tu coupes aussi.',
+  coupe_non: 'Tu ne coupes plus.',
 };
 
 const flashBox = (f: Flash | null) =>
@@ -57,20 +63,77 @@ const hhmm = (d: Date) => {
 
 const BLOCK_LABEL = { bloque: 'Bloqué', jour_off: 'Jour off', imprevu: 'Imprévu' } as const;
 
-export const errorPage = (title: string, text: string) => page(title, html`<div class="card">${text}</div>`);
+// ---------------------------------------------------------------------------
+// Cadre commun : rôle en haut, onglets en bas
+// ---------------------------------------------------------------------------
+
+export type TabId = 'planning' | 'equipe' | 'salon' | 'bilan' | 'reglages';
+
+const TAB_LABELS: Record<TabId, [string, string]> = {
+  planning: ['📅', 'Mon planning'],
+  equipe: ['👥', 'Équipe'],
+  salon: ['💈', 'Salon'],
+  bilan: ['📊', 'Bilan'],
+  reglages: ['⚙️', 'Réglages'],
+};
+
+/** Qui est connecté, et ses onglets (ils dépendent de son rôle). */
+export interface Shell {
+  /** Nom du salon (gérant) ou prénom (barber). */
+  who: string;
+  role: 'gérant' | 'barber';
+  tabs: { id: TabId; href: string }[];
+}
+
+/** Montrée seulement une fois connecté, sur iPhone, hors de l'app (voir theme.ts). */
+const installHint = html`<div class="banner" id="installer" hidden><p><b>Garde Peuks sur ton écran d'accueil.</b><br>Dans Safari, touche Partager, puis « Sur l'écran d'accueil ».</p><button type="button" class="light full">Compris</button></div>`;
+
+function screen(shell: Shell, v: { active: TabId; title: string; body: Raw; left?: Raw | null }): string {
+  const nav = html`<nav class="tabbar">${shell.tabs.map(
+    (t) => html`<a href="${t.href}" class="${t.id === v.active ? 'on' : ''}" ${t.id === v.active ? html`aria-current="page"` : null}><i aria-hidden="true">${TAB_LABELS[t.id][0]}</i>${TAB_LABELS[t.id][1]}</a>`,
+  )}</nav>`;
+  return page(
+    `Peuks · ${v.title}`,
+    html`${installHint}${v.body}`,
+    { title: shell.who, role: shell.role, left: v.left ?? null },
+    { app: true, nav },
+  );
+}
+
+export const errorPage = (title: string, text: string) =>
+  page(title, html`<div class="card">${text}</div><a class="btn light full" href="/ecran">Retour à l'accueil</a>`, { title }, { app: true });
+
+/**
+ * Pas connecté (ou lien qui ne marche plus). Dans l'app installée sur l'iPhone, un lien touché dans
+ * WhatsApp s'ouvre dans Safari : on se reconnecte en collant le lien ici.
+ */
+export const loginPage = (text: string) =>
+  page(
+    'Connexion',
+    html`<div class="card">${text}</div>
+    <div class="card"><h2>Colle ton lien</h2>
+      <p class="muted">Dans WhatsApp, appuie longtemps sur ton lien Peuks, « Copier », puis colle-le ici.</p>
+      <form method="post" action="/ecran/connexion" class="stack">
+        <input type="text" name="lien" placeholder="https://…/b/…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-label="Ton lien Peuks">
+        <button class="full">Me connecter</button>
+      </form></div>`,
+    { title: 'Peuks' },
+    { app: true },
+  );
 
 // ---------------------------------------------------------------------------
 // Planning du jour
 // ---------------------------------------------------------------------------
 
 export interface PlanningView {
+  shell: Shell;
+  /** Son propre planning (onglet « Mon planning »), ou celui d'un membre de l'équipe (« Équipe »). */
+  own: boolean;
   barber: { id: string; firstName: string };
   day: string;
   isToday: boolean;
   prevDay: string;
   nextDay: string;
-  /** Le gérant regarde le planning d'un salarié : lien retour vers le salon. */
-  viewerIsManager: boolean;
   hours: { startTime: string; endTime: string }[];
   delay: { currentMinutes: number; declaredMinutes: number } | null;
   appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean; canLapin: boolean }[];
@@ -343,23 +406,22 @@ export function planningPage(v: PlanningView): string {
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
     ${clientLateCards}${delayCard}${noticeCard}${imprevuCard}${blocksBanner}${apptList}${waitlistCard}${panels}`;
 
-  return page(
-    `${v.barber.firstName} · planning`,
-    html`${tabs('planning', [['jour', 'Jour'], ['semaine', 'Semaine']], v.flash ? 'jour' : undefined)}
+  return screen(v.shell, {
+    active: v.own ? 'planning' : 'equipe',
+    title: v.barber.firstName,
+    left: v.own ? null : pill('/ecran/equipe', '‹ Équipe', 'Retour à l’équipe'),
+    body: html`${v.own ? null : html`<h3>Planning de ${v.barber.firstName}</h3>`}
+    ${tabs('planning', [['jour', 'Jour'], ['semaine', 'Semaine']], v.flash ? 'jour' : undefined)}
     ${flashBox(v.flash)}
     <div data-panel="jour">${dayPanel}</div>
-    <div data-panel="semaine" hidden>${weekPanel(base, v.week)}</div>
-    ${v.viewerIsManager ? null : html`<div class="full" style="margin-top:24px">${postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'outline-red', 'Te déconnecter de cet écran ?')}</div>`}`,
-    {
-      title: `Peuks · ${v.barber.firstName}`,
-      left: v.viewerIsManager ? pill('/ecran', '‹ Salon', 'Retour au salon') : null,
-      right: pill(`${base}/reglages`, '⚙ Réglages', 'Réglages'),
-    },
-  );
+    <div data-panel="semaine" hidden>${weekPanel(base, v.week)}</div>`,
+  });
 }
 
 /** « Ces RDV vont être annulés » : dernière étape avant d'envoyer les messages d'imprévu. */
 export function imprevuConfirmPage(v: {
+  shell: Shell;
+  own: boolean;
   barberId: string;
   form: Record<string, string | undefined>;
   wholeDay: boolean;
@@ -375,9 +437,10 @@ export function imprevuConfirmPage(v: {
     const value = v.form[k];
     if (value) fields[k] = value;
   }
-  return page(
-    'Imprévu',
-    html`<div class="card warn"><h2>${n > 1 ? `${n} RDV vont être annulés` : '1 RDV va être annulé'}</h2>
+  return screen(v.shell, {
+    active: v.own ? 'planning' : 'equipe',
+    title: 'Imprévu',
+    body: html`<div class="card warn"><h2>${n > 1 ? `${n} RDV vont être annulés` : '1 RDV va être annulé'}</h2>
       <p class="muted">${majuscule(jourLong(day))}, ${v.wholeDay ? 'toute la journée' : `${heure(v.start)} – ${heure(v.end)}`}. Peuks écrit à chaque client tout de suite, pour lui proposer un autre créneau.</p>
       ${v.affected.map((a) => html`<div class="item"><p><b>${a.clientFirstName ?? 'Client'}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p></div>`)}
       </div>
@@ -385,8 +448,7 @@ export function imprevuConfirmPage(v: {
         ${postButton(`${base}/imprevu`, 'Annuler ces RDV et prévenir', fields, 'red full')}
         <a class="btn light full" href="${`${base}?jour=${day}`}">Ne rien faire</a>
       </div>`,
-    { title: 'Imprévu' },
-  );
+  });
 }
 
 export const timeInput = hhmm;
@@ -399,6 +461,10 @@ const WEEKDAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', '
 const NOTICE_CHOICES = [0, 30, 60, 120, 180, 1440];
 
 export interface SettingsView {
+  shell: Shell;
+  /** Ses propres réglages (avec « Compte »), ou ceux d'un membre de l'équipe vus par le gérant. */
+  own: boolean;
+  account: AccountView | null;
   barber: {
     id: string;
     firstName: string;
@@ -414,7 +480,6 @@ export interface SettingsView {
   canEditSchedule: boolean;
   canEditRenterProfile: boolean;
   canEditRenterReferral: boolean;
-  viewerIsManager: boolean;
   hours: { weekday: number; startTime: string; endTime: string }[];
   /** Saisie refusée à réafficher telle quelle (horaires). */
   hoursInput?: Record<number, string>;
@@ -507,52 +572,85 @@ export function settingsPage(v: SettingsView): string {
       </form></div>`
     : null;
 
-  return page(
-    `${v.barber.firstName} · réglages`,
-    html`${tabs('reglages', [['horaires', 'Horaires'], ['prestations', 'Prestations'], ['rdv', 'RDV'], ['retards', 'Retards']])}
+  const sections: [string, string][] = [['horaires', 'Horaires'], ['prestations', 'Prestations'], ['rdv', 'RDV'], ['retards', 'Retards']];
+  if (v.account) sections.push(['compte', 'Compte']);
+  return screen(v.shell, {
+    active: v.own ? 'reglages' : 'equipe',
+    title: v.own ? 'Réglages' : `Réglages de ${v.barber.firstName}`,
+    left: v.own ? null : pill(base, '‹ Planning', 'Retour au planning'),
+    body: html`${v.own ? null : html`<h3>Réglages de ${v.barber.firstName}</h3>`}
+      ${tabs('reglages', sections)}
       ${ro ? html`<div class="banner muted">Tes horaires, prestations et prix sont réglés par le gérant du salon.</div>` : null}
       ${flashBox(v.flash)}
       <div data-panel="horaires">${hoursCard}</div>
       <div data-panel="prestations" hidden>${servicesCard}</div>
       <div data-panel="rdv" hidden>${bookingCard}${referralCard}${renterCard}</div>
-      <div data-panel="retards" hidden>${checkinCard}</div>`,
-    {
-      title: `Réglages · ${v.barber.firstName}`,
-      left: html`<a class="hbtn" data-back href="${base}" aria-label="Retour au planning">‹ Planning</a>`,
-      right: v.viewerIsManager ? html`<a class="hbtn" data-alt href="/ecran">Salon</a>` : null,
-    },
-  );
+      <div data-panel="retards" hidden>${checkinCard}</div>
+      ${v.account ? html`<div data-panel="compte" hidden>${accountCards(v.account)}</div>` : null}`,
+  });
 }
 
 const payChips = () =>
   html`<div class="chips" style="margin:0">${['CB', 'Espèces', 'Apple Pay', 'Wero'].map((p) => html`<button type="button" class="chip" data-pay="${p}">${p}</button>`)}</div>`;
 
 // ---------------------------------------------------------------------------
-// Écran du gérant
+// « Compte » : ce que chacun règle pour lui (dans Réglages)
 // ---------------------------------------------------------------------------
 
-export interface SalonView {
-  salon: {
-    name: string;
-    address: string | null;
-    accessInfo: string | null;
-    paymentMethods: string | null;
-    displayedPrices: string | null;
-    childMinAge: number | null;
-    latePolicy: string | null;
-    googleReviewUrl: string | null;
-    reviewPsEnabled: boolean;
-    colleagueReferralEnabled: boolean;
-    summaryTime: string;
-    managerPhone: string | null;
-  };
+export interface AccountView {
+  /** Gérant seulement : « Je coupe aussi ». `linked` : il a déjà une fiche de barber. */
+  cutting: { cuts: boolean; linked: boolean; firstName: string | null } | null;
+}
+
+export function accountCards(v: AccountView): Raw {
+  const c = v.cutting;
+  const cutting = !c
+    ? null
+    : html`<div class="card"><h2>Je coupe aussi : ${c.cuts ? 'oui' : 'non'}</h2>
+        ${
+          c.cuts
+            ? html`<p class="muted">Tes clients peuvent réserver avec toi. Si tu désactives, « Mon planning » disparaît et tu n'es plus proposé aux clients. Ton historique est gardé.</p>
+              <div class="stack full">${postButton('/ecran/coupe', 'Je ne coupe plus', {}, 'outline-red', 'Ne plus couper ? Tu ne seras plus proposé aux clients.')}</div>`
+            : html`<p class="muted">Tu n'es pas proposé aux clients et tu n'as pas de planning à toi.</p>
+              <form method="post" action="/ecran/coupe" class="stack">
+                <input type="hidden" name="actif" value="on">
+                ${c.linked ? null : html`<label>Ton prénom (vu par tes clients)<input type="text" name="prenom" maxlength="20" value="${c.firstName ?? ''}" required></label>
+                  <div class="muted">Ta nouvelle fiche sera vide : ajoute ensuite tes horaires et tes prestations. Si tu avais déjà une fiche de barber, demande à Peuks de la relier.</div>`}
+                <button class="full">Je coupe aussi</button>
+              </form>`
+        }</div>`;
+  return html`${cutting}
+    <div class="card"><h2>Ton accès à l'app</h2>
+      <p class="muted what">Nouveau téléphone ou lien perdu. L'ancien ne marchera plus.</p>
+      <div class="stack full">${postButton('/ecran/mon-lien', 'Envoyer un nouveau lien', {}, 'accent', 'Créer un nouveau lien ? L’ancien ne marchera plus.')}
+      ${postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'outline-red', 'Te déconnecter de cet écran ?')}</div></div>`;
+}
+
+/** Réglages d'un gérant qui n'a pas de planning à lui. */
+export function accountPage(v: { shell: Shell; account: AccountView; flash: Flash | null }): string {
+  return screen(v.shell, { active: 'reglages', title: 'Réglages', body: html`${flashBox(v.flash)}${accountCards(v.account)}` });
+}
+
+// ---------------------------------------------------------------------------
+// Équipe (gérant)
+// ---------------------------------------------------------------------------
+
+export interface TeamView {
+  shell: Shell;
+  /** Salariés et apprentis, sans la fiche du gérant. */
   team: {
     id: string;
     firstName: string;
-    status: 'salarie' | 'apprenti' | 'loueur';
+    status: 'salarie' | 'apprenti';
     occupancyPercent: number | null;
-    link: { active: boolean; lastUsedAt: Date | null } | null;
+    link: { active: boolean; lastUsedAt: Date | null };
   }[];
+  /** Loueurs : prénom et occupation, RIEN d'autre (§5). */
+  chairs: { firstName: string; occupancyPercent: number | null }[];
+  /** Anciens de l'équipe (salariés, apprentis). */
+  gone: { id: string; firstName: string }[];
+  /** Report entre barbers du salon ; null : il ne concernerait personne. */
+  referral: boolean | null;
   flash: Flash | null;
 }
 
@@ -561,33 +659,107 @@ const parisDateOf = (d: Date) => {
   const p = parisParts(d);
   return `${p.year}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`;
 };
+const meter = (p: number | null) => html`<div class="meter"><i style="width:${p ?? 0}%"></i></div>`;
+const percent = (p: number | null) => (p === null ? 'pas d’horaires' : `${p} %`);
+
+export function teamPage(v: TeamView): string {
+  const action = (label: string, explain: string, path: string, fields: Record<string, string>, cls: string, confirm: string) =>
+    html`<div class="stack full"><p class="muted" style="margin:0">${explain}</p>${postButton(path, label, fields, cls, confirm)}</div>`;
+
+  const member = (b: TeamView['team'][number]) => html`<div class="card"><div class="row"><span class="name grow">${b.firstName}</span><span class="badge">${b.status === 'apprenti' ? 'apprenti' : 'salarié'}</span></div>
+      <div class="muted" style="margin-top:8px">Occupation sur 7 jours : ${percent(b.occupancyPercent)}</div>${meter(b.occupancyPercent)}
+      <div class="actions"><a class="btn light" href="${`/ecran/barber/${b.id}`}">Planning</a><a class="btn light" href="${`/ecran/barber/${b.id}/reglages`}">Horaires et prix</a></div>
+      <details><summary class="muted">Accès de ${b.firstName} à l'app</summary>
+        <p class="muted">${b.link.active ? `Lien ${lastUse(b.link.lastUsedAt)}` : 'Aucun accès pour le moment.'}</p>
+        <div class="stack">
+          ${action(
+            'Envoyer un nouveau lien',
+            'Nouveau téléphone ou lien perdu. L’ancien ne marchera plus.',
+            '/ecran/salon/liens',
+            { barber: b.id, action: 'nouveau' },
+            'accent',
+            b.link.active ? `Envoyer un nouveau lien à ${b.firstName} ? L’ancien ne marchera plus.` : `Créer un lien pour ${b.firstName} ?`,
+          )}
+          ${
+            b.link.active
+              ? action(
+                  'Retirer son accès',
+                  'S’il a perdu son téléphone. Les clients peuvent toujours réserver avec lui.',
+                  '/ecran/salon/liens',
+                  { barber: b.id, action: 'couper' },
+                  'outline-red',
+                  `Retirer l’accès de ${b.firstName} à l’app ? Les clients peuvent toujours réserver avec lui.`,
+                )
+              : null
+          }
+        </div></details>
+      <details><summary class="muted">Départ du salon</summary>
+        ${action(
+          'Il ne travaille plus ici',
+          'Il n’est plus proposé aux clients et son accès est coupé. Son historique est gardé. Tu pourras le faire revenir.',
+          '/ecran/salon/depart',
+          { barber: b.id, action: 'parti' },
+          'outline-red',
+          `${b.firstName} ne travaille plus ici ?`,
+        )}</details></div>`;
+
+  const referral =
+    v.referral === null
+      ? null
+      : html`<div class="card"><h2>Report vers un collègue</h2>
+        <p class="muted">Quand un barber est complet, Peuks propose à son client un collègue qui a de la place. Vaut pour tes salariés, tes apprentis et toi ; un loueur règle le sien lui-même.</p>
+        <form method="post" action="/ecran/salon/report" class="stack">
+          <label class="sw"><input type="checkbox" name="report" ${v.referral ? html`checked` : null}> Activer le report entre barbers</label>
+          <button class="full">Enregistrer</button>
+        </form></div>`;
+
+  const gone =
+    v.gone.length === 0
+      ? null
+      : html`<details class="card"><summary class="muted">Anciens de l'équipe (${v.gone.length})</summary>
+        ${v.gone.map(
+          (b) => html`<div class="item row"><span class="grow">${b.firstName}</span>${postButton(
+            '/ecran/salon/depart',
+            'Il revient',
+            { barber: b.id, action: 'revient' },
+            'light',
+            `${b.firstName} revient ? Il sera de nouveau proposé aux clients.`,
+          )}</div>`,
+        )}</details>`;
+
+  const teamBlock = v.team.length === 0 ? null : html`<h3>Ton équipe</h3>${v.team.map(member)}`;
+  const chairBlock =
+    v.chairs.length === 0
+      ? null
+      : html`<h3>Fauteuils loués</h3>${v.chairs.map(
+          (c) => html`<div class="card"><div class="row"><span class="name grow">${c.firstName}</span><span class="pct">${percent(c.occupancyPercent)}</span></div>${meter(c.occupancyPercent)}</div>`,
+        )}`;
+  const empty = v.team.length === 0 && v.chairs.length === 0 ? html`<div class="card muted" style="text-align:center">Personne d'autre dans le salon pour le moment.</div>` : null;
+
+  return screen(v.shell, { active: 'equipe', title: 'Équipe', body: html`${flashBox(v.flash)}${teamBlock}${referral}${chairBlock}${empty}${gone}` });
+}
+
+// ---------------------------------------------------------------------------
+// Salon (gérant)
+// ---------------------------------------------------------------------------
+
+export interface SalonView {
+  shell: Shell;
+  salon: {
+    address: string | null;
+    accessInfo: string | null;
+    paymentMethods: string | null;
+    displayedPrices: string | null;
+    childMinAge: number | null;
+    latePolicy: string | null;
+    googleReviewUrl: string | null;
+    reviewPsEnabled: boolean;
+  };
+  flash: Flash | null;
+}
 
 export function salonPage(v: SalonView): string {
   const s = v.salon;
-  const occ = (p: number | null) => (p === null ? 'pas d’horaires' : `${p} % sur 7 jours`);
-  const meter = (p: number | null) => html`<div class="meter"><i style="width:${p ?? 0}%"></i></div>`;
-
-  const team = v.team.map((b) =>
-    b.status === 'loueur'
-      ? html`<div class="card"><div class="row"><span class="name grow">${b.firstName}</span><span class="badge">loueur</span></div>
-          <p class="muted" style="margin:8px 0 0">Fauteuil occupé : ${occ(b.occupancyPercent)}. Son agenda, ses horaires et ses prix sont à lui.</p>${meter(b.occupancyPercent)}</div>`
-      : html`<div class="card"><div class="row"><span class="name grow">${b.firstName}</span><span class="badge ${b.link?.active ? 'ok' : ''}">${b.link?.active ? 'lien actif' : 'aucun lien'}</span></div>
-          <div class="muted" style="margin-top:8px">Occupation : ${occ(b.occupancyPercent)}</div>${meter(b.occupancyPercent)}
-          <div class="actions"><a class="btn light" href="${`/ecran/barber/${b.id}`}">Planning</a><a class="btn light" href="${`/ecran/barber/${b.id}/reglages`}">Réglages</a></div>
-          <details><summary class="muted">${b.link?.active ? 'Gérer son lien' : 'Créer son lien'}</summary>
-            <p class="muted">${b.link?.active ? `Lien ${lastUse(b.link.lastUsedAt)}` : 'Aucun lien actif.'}</p>
-            <div class="stack full">
-              ${b.link?.active ? postButton('/ecran/salon/liens', 'Couper son lien', { barber: b.id, action: 'couper' }, 'outline-red', `Couper le lien de ${b.firstName} ?`) : null}
-              ${postButton(
-                '/ecran/salon/liens',
-                b.link?.active ? 'Nouveau lien (coupe l’ancien)' : 'Créer son lien',
-                { barber: b.id, action: 'nouveau' },
-                'accent',
-                b.link?.active ? `Remplacer le lien de ${b.firstName} ? L’ancien ne marchera plus.` : `Créer un lien pour ${b.firstName} ?`,
-              )}
-            </div></details></div>`,
-  );
-
   const field = (label: string, name: string, max: number, value: string | null) =>
     html`<label>${label}<input type="text" name="${name}" ${name === 'paiement' ? html`id="paiement"` : null} maxlength="${max}" value="${value ?? ''}"></label>`;
   const fiche = html`<div class="card"><h2>Fiche du salon</h2>
@@ -604,51 +776,109 @@ export function salonPage(v: SalonView): string {
       <label class="sw"><input type="checkbox" name="ps_avis" ${s.reviewPsEnabled ? html`checked` : null}> Ajouter « Un avis Google aide beaucoup le salon » en bas de « C'est calé »</label>
       <button class="full">Enregistrer la fiche</button>
     </form></div>`;
+  return screen(v.shell, { active: 'salon', title: 'Salon', body: html`${flashBox(v.flash)}${fiche}` });
+}
 
-  const summary = html`<div class="card"><h2>Bilan du dimanche</h2>
-    <p class="muted">Les chiffres de ta semaine (du dimanche 20h au dimanche 20h), sur ton WhatsApp perso. Chaque barber reçoit les siens sur le numéro perso de ses réglages. D'un loueur, tu ne reçois que l'occupation de son fauteuil.</p>
-    <form method="post" action="/ecran/salon/bilan" class="stack">
-      <label>Ton WhatsApp perso<input type="tel" name="gerant" value="${s.managerPhone ? `+${s.managerPhone}` : ''}" placeholder="06 12 34 56 78" autocomplete="off"></label>
-      <div class="muted">Ce numéro ne sera jamais traité comme un client. Si tu coupes aussi, mets le même que dans tes réglages de barber : tu recevras un seul bilan. Vide = pas de bilan pour toi.</div>
-      <label>Envoyé le dimanche à<input type="time" name="heure" min="20:00" max="23:30" value="${s.summaryTime.slice(0, 5)}" required></label>
-      <button class="full">Enregistrer</button>
-    </form></div>`;
+// ---------------------------------------------------------------------------
+// Bilan (gérant et loueur)
+// ---------------------------------------------------------------------------
 
-  const referral = html`<div class="card"><h2>Report vers un collègue</h2>
-    <p class="muted">Quand un barber est complet, Peuks propose à son client un collègue qui a de la place. Vaut pour tes salariés et apprentis ; un loueur règle le sien lui-même.</p>
-    <form method="post" action="/ecran/salon/report" class="stack">
-      <label class="sw"><input type="checkbox" name="report" ${s.colleagueReferralEnabled ? html`checked` : null}> Activer le report entre barbers</label>
-      <button class="full">Enregistrer</button>
-    </form></div>`;
+export interface BilanWeek {
+  label: string;
+  /** « 13 au 20 déc. » */
+  periode: string;
+  /** Total des salariés et apprentis ; null : pas d'équipe. */
+  team: Figures | null;
+  /** La ligne du gérant qui coupe, sous le total de son équipe. */
+  me: { rdv: number; lapins: number } | null;
+  /** Chiffres de la personne elle-même (loueur, ou gérant qui est toute son équipe). */
+  own: Figures | null;
+  /** Loueurs vus par le gérant : l'occupation, RIEN d'autre (§5). */
+  chairs: { firstName: string; occupancyPercent: number | null }[];
+}
 
-  const me = html`<div class="card"><h2>🔒 Ton accès</h2>
-    <p class="muted">Téléphone perdu ou lien transféré ? Crée un nouveau lien : l'ancien ne marchera plus nulle part.</p>
-    <div class="stack full">${postButton('/ecran/salon/liens', 'Nouveau lien pour moi', { action: 'moi' }, 'accent', 'Créer un nouveau lien ? L’ancien ne marchera plus.')}
-    ${postButton('/ecran/deconnexion', 'Se déconnecter', {}, 'outline-red', 'Te déconnecter de cet écran ?')}</div></div>`;
+export interface BilanView {
+  shell: Shell;
+  weeks: BilanWeek[];
+  /** Gérant : réglages du message du dimanche. */
+  settings: { managerPhone: string | null; summaryTime: string } | null;
+  flash: Flash | null;
+}
 
-  return page(
-    s.name,
-    html`${tabs('salon', [['equipe', 'Équipe'], ['fiche', 'Fiche salon'], ['bilan', 'Bilan'], ['acces', 'Mon accès']])}${flashBox(v.flash)}
-      <div data-panel="equipe">${team}${referral}</div>
-      <div data-panel="fiche" hidden>${fiche}</div>
-      <div data-panel="bilan" hidden>${summary}</div>
-      <div data-panel="acces" hidden>${me}</div>`,
-  );
+const figureList = (f: Figures) => html`<dl class="figures">
+  <dt>RDV pris par Peuks</dt><dd>${f.rdv}</dd>
+  <dt>Annulations à l'avance</dt><dd>${f.annulations}</dd>
+  <dt>Places re-remplies</dt><dd>${bilanFr.places(f.places, f.placesCents)}</dd>
+  <dt>Envoyés chez un collègue</dt><dd>${f.collegue}</dd>
+  <dt>Prévenus d'un retard</dt><dd>${f.retards}</dd>
+  <dt>Lapins signalés</dt><dd>${f.lapins}</dd></dl>`;
+
+export function bilanPage(v: BilanView): string {
+  const week = (w: BilanWeek) => html`<h3>${w.label} · ${w.periode}</h3>
+    ${w.own ? html`<div class="card"><h2>Tes chiffres</h2>${figureList(w.own)}</div>` : null}
+    ${
+      w.team
+        ? html`<div class="card"><h2>Ton équipe</h2>${figureList(w.team)}
+            ${w.me ? html`<p style="margin:12px 0 0"><b>Toi : ${bilanFr.toi(w.me.rdv, w.me.lapins)}</b></p>` : null}</div>`
+        : null
+    }
+    ${
+      w.chairs.length
+        ? html`<div class="card"><h2>Fauteuils loués</h2>${w.chairs.map(
+            (c) => html`<div class="row"><span class="grow">${c.firstName}</span><b>${percent(c.occupancyPercent)}</b></div>${meter(c.occupancyPercent)}`,
+          )}</div>`
+        : null
+    }
+    ${!w.own && !w.team && !w.chairs.length ? html`<div class="card muted" style="text-align:center">Rien à compter pour le moment.</div>` : null}`;
+
+  const s = v.settings;
+  const settings = !s
+    ? null
+    : html`<div class="card" style="margin-top:24px"><h2>Bilan du dimanche</h2>
+      <p class="muted">Ces chiffres (du dimanche 20h au dimanche 20h) sur ton WhatsApp perso. Chaque barber reçoit les siens sur le numéro perso de ses réglages. D'un loueur, tu ne reçois que l'occupation de son fauteuil.</p>
+      <form method="post" action="/ecran/salon/bilan" class="stack">
+        <label>Ton WhatsApp perso<input type="tel" name="gerant" value="${s.managerPhone ? `+${s.managerPhone}` : ''}" placeholder="06 12 34 56 78" autocomplete="off"></label>
+        <div class="muted">Ce numéro ne sera jamais traité comme un client. Vide = pas de bilan pour toi.</div>
+        <label>Envoyé le dimanche à<input type="time" name="heure" min="20:00" max="23:30" value="${s.summaryTime.slice(0, 5)}" required></label>
+        <button class="full">Enregistrer</button>
+      </form></div>`;
+
+  return screen(v.shell, { active: 'bilan', title: 'Bilan', body: html`${flashBox(v.flash)}${v.weeks.map(week)}${settings}` });
+}
+
+// ---------------------------------------------------------------------------
+// Refus (RDV à venir) et nouveau lien
+// ---------------------------------------------------------------------------
+
+/** « Impossible : il reste des RDV à venir », avec la liste. */
+export function blockedPage(v: { shell: Shell; active: TabId; title: string; barberId: string; upcoming: UpcomingForBarber[]; backHref: string }): string {
+  const n = v.upcoming.length;
+  return screen(v.shell, {
+    active: v.active,
+    title: v.title,
+    body: html`<div class="card warn"><h2>${v.title}</h2>
+      <p>Impossible : il reste ${n > 1 ? `${n} RDV à venir` : '1 RDV à venir'}. Attends qu'ils soient passés, ou annule-les d'abord (« Imprévu » sur le planning).</p>
+      ${v.upcoming.map(
+        (a) => html`<div class="item"><a href="${`/ecran/barber/${v.barberId}?jour=${parisDateOf(a.startsAt)}`}" style="color:inherit"><b>${a.clientFirstName ?? 'Client'}</b> · ${jourLong(parisDateOf(a.startsAt))} à ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</a></div>`,
+      )}</div>
+      <a class="btn light full" href="${v.backHref}">Retour</a>`,
+  });
 }
 
 /** Le lien n'est montré qu'une fois, juste après sa création. */
-export function newLinkPage(opts: { who: string; url: string; personalPhone: string | null; backHref: string }): string {
-  const text = `Ton lien Fade, garde-le pour toi : ${opts.url}`;
+export function newLinkPage(opts: { shell: Shell; active: TabId; who: string; url: string; personalPhone: string | null; backHref: string }): string {
+  const text = `Ton lien Peuks, garde-le pour toi : ${opts.url}`;
   const share = opts.personalPhone
     ? `https://wa.me/${opts.personalPhone}?text=${encodeURIComponent(text)}`
     : `https://wa.me/?text=${encodeURIComponent(text)}`;
-  return page(
-    'Nouveau lien',
-    html`<div class="card stack"><h2>Nouveau lien pour ${opts.who}</h2><div>L'ancien lien ne marche plus. <b>Ce lien ne sera plus affiché</b> : envoie-le maintenant.</div>
+  return screen(opts.shell, {
+    active: opts.active,
+    title: 'Nouveau lien',
+    left: pill(opts.backHref, '‹ Retour'),
+    body: html`<div class="card stack"><h2>Nouveau lien pour ${opts.who}</h2><div>L'ancien lien ne marche plus. <b>Ce lien ne sera plus affiché</b> : envoie-le maintenant.</div>
       <input type="text" id="lien" readonly value="${opts.url}">
       <button type="button" class="light" onclick="navigator.clipboard.writeText(document.getElementById('lien').value);this.textContent='Copié ✓'">Copier</button>
       <a class="btn green" target="_blank" rel="noopener" href="${share}">Envoyer par WhatsApp</a></div>
     <a class="btn light full" href="${opts.backHref}">Retour</a>`,
-    { title: 'Nouveau lien', left: pill(opts.backHref, '‹ Retour') },
-  );
+  });
 }

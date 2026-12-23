@@ -123,12 +123,12 @@ describe('bilan du dimanche : réglages', () => {
     const form = { gerant: '06 12 34 56 78', heure: '21:15' };
     expect((await post('/ecran/salon/bilan', form, await asBarber(karim.id))).statusCode).toBe(403);
     const gerant = await asGerant();
-    expect((await post('/ecran/salon/bilan', form, gerant)).headers.location).toBe('/ecran?ok=bilan');
+    expect((await post('/ecran/salon/bilan', form, gerant)).headers.location).toBe('/ecran/bilan?ok=bilan');
     const [s] = await db.select().from(salons).where(eq(salons.id, salonId));
     expect(s).toMatchObject({ managerPhone: '33612345678', summaryTime: '21:15:00' });
-    const home = await get('/ecran', gerant);
-    expect(home.body).toContain('Bilan du dimanche');
-    expect(home.body).toContain('value="21:15"');
+    const bilanPage = await get('/ecran/bilan', gerant);
+    expect(bilanPage.body).toContain('Bilan du dimanche');
+    expect(bilanPage.body).toContain('value="21:15"');
   });
 
   it('heure avant 20h : refusée', async () => {
@@ -144,9 +144,9 @@ describe('mode loueur : le gérant ne voit que l’occupation', () => {
     expect((await post(`/ecran/barber/${yanis}/horaires`, { j1: '10h-19h' }, gerant)).statusCode).toBe(403);
     expect((await post(`/ecran/barber/${yanis}/retard`, { kind: 'plus_10' }, gerant)).statusCode).toBe(403);
     expect((await post('/ecran/salon/liens', { barber: yanis, action: 'nouveau' }, gerant)).statusCode).toBe(403);
-    const home = await get('/ecran', gerant);
-    expect(home.body).toContain('Fauteuil occupé');
-    expect(home.body).not.toContain(`/ecran/barber/${yanis}`);
+    const equipe = await get('/ecran/equipe', gerant);
+    expect(equipe.body).toContain('Fauteuils loués');
+    expect(equipe.body).not.toContain(yanis);
   });
 
   it('le loueur règle ses horaires et sa fiche ; le bot montre SA fiche à ses clients', async () => {
@@ -307,7 +307,7 @@ describe('report vers un collègue', () => {
   it('coupé par défaut ; le gérant l’active pour ses salariés, ce qui ne touche pas le loueur', async () => {
     expect(await salonFlag()).toBe(false);
     const gerant = await asGerant();
-    expect((await get('/ecran', gerant)).body).toContain('Activer le report entre barbers');
+    expect((await get('/ecran/equipe', gerant)).body).toContain('Activer le report entre barbers');
     expect((await post('/ecran/salon/report', { report: 'on' }, gerant)).statusCode).toBe(303);
     expect(await salonFlag()).toBe(true);
     expect(await flags(yanis)).toMatchObject({ colleagueReferralEnabled: false, colleagueReceiveEnabled: false });
@@ -322,7 +322,7 @@ describe('report vers un collègue', () => {
 
   it('le loueur règle « envoyer » et « recevoir » séparément ; un salarié n’a pas ces réglages', async () => {
     const loueur = await asBarber(yanis);
-    expect((await get(`/ecran/barber/${yanis}/reglages`, loueur)).body).toContain('Recevoir les clients');
+    expect((await get('/ecran/reglages', loueur)).body).toContain('Recevoir les clients');
     expect((await post(`/ecran/barber/${yanis}/report`, { recevoir: 'on' }, loueur)).statusCode).toBe(303);
     expect(await flags(yanis)).toMatchObject({ colleagueReferralEnabled: false, colleagueReceiveEnabled: true });
 

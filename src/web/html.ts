@@ -35,19 +35,33 @@ export function html(strings: TemplateStringsArray, ...values: Value[]): Raw {
 
 export interface Header {
   title: string;
+  /** Rôle affiché après le titre : « Salon X · gérant ». Il n'est jamais coupé, le titre si. */
+  role?: string;
   left?: Raw | null;
-  right?: Raw | null;
 }
 
-export function page(title: string, body: Raw, header: Header = { title }): string {
+export interface PageOptions {
+  /** Écran barber : installable sur l'écran d'accueil. Jamais sur la page publique des clients. */
+  app?: boolean;
+  /** Barre d'onglets du bas. */
+  nav?: Raw | null;
+}
+
+/** Ce qui rend l'écran installable sur l'iPhone (« Sur l'écran d'accueil ») : nom, icône, plein écran. */
+const APP_HEAD = `<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icones/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Peuks"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0B0F14">`;
+
+export function page(title: string, body: Raw, header: Header = { title }, options: PageOptions = {}): string {
   return `<!doctype html><html lang="fr" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
-<meta name="referrer" content="same-origin">
+<meta name="referrer" content="same-origin">${options.app ? APP_HEAD : ''}
 <title>${escapeHtml(title)}</title><script>${THEME_BOOT}</script>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;700&display=swap">
-<style>${CSS}</style></head><body>
-<header class="top">${header.left?.s ?? ''}<h1>${escapeHtml(header.title)}</h1>${header.right?.s ?? ''}<button type="button" id="theme" class="hbtn" aria-label="Thème clair ou sombre">☀️</button></header>
-<main>${body.s}</main><script>${CLIENT_JS}</script></body></html>`;
+<style>${CSS}</style></head><body${options.nav ? ' class="tabs"' : ''}>
+<header class="top">${header.left?.s ?? ''}<h1><span class="who">${escapeHtml(header.title)}</span>${header.role ? `<span class="role"> · ${escapeHtml(header.role)}</span>` : ''}</h1><button type="button" id="theme" class="hbtn" aria-label="Thème clair ou sombre">☀️</button></header>
+<main>${body.s}</main>${options.nav?.s ?? ''}<script>${CLIENT_JS}</script></body></html>`;
 }
 
 /** Bouton qui envoie un petit formulaire POST (champs cachés). `confirm` : question posée avant l'envoi. */

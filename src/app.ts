@@ -10,6 +10,7 @@ import type { Db } from './db/client.js';
 import { DELAY_ALERT_JOB, delayAlertHandler } from './delays/alerts.js';
 import { CHECKIN_JOB, checkinHandler } from './delays/checkin.js';
 import { clientLateHandlers } from './delays/client-late.js';
+import { appFileRoutes } from './web/app-files.js';
 import { publicRoutes } from './web/public.js';
 import { IMPREVU_JOB, imprevuHandler } from './imprevu/imprevu.js';
 import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
@@ -71,7 +72,9 @@ export function buildApp(deps: AppDeps) {
   // Toute requête sur une adresse inconnue est logguée (sans la partie « ?… », qui peut contenir un token) :
   // indispensable pour comprendre une URL mal recopiée dans la console Meta.
   app.setNotFoundHandler(async (req, reply) => {
-    app.log.warn({ method: req.method, path: req.url.split('?')[0] }, 'Adresse inconnue (404)');
+    // /b/<code> et /r/<code> sont des liens secrets : jamais dans les logs.
+    const path = req.url.split('?')[0]!.replace(/\/(b|r)\/.*/i, '/$1/…');
+    app.log.warn({ method: req.method, path }, 'Adresse inconnue (404)');
     return reply.code(404).send('Not Found');
   });
 
@@ -171,6 +174,9 @@ export function buildApp(deps: AppDeps) {
     now: deps.now ?? (() => new Date()),
     policy,
   });
+
+  // Manifest et icône de l'app installée sur l'écran d'accueil (publics, sans donnée).
+  app.register(appFileRoutes);
 
   // Page publique d'un RDV (retard du barber), ouverte par son lien secret.
   app.register(publicRoutes, { db: deps.db, now: deps.now ?? (() => new Date()) });

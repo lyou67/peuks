@@ -11,7 +11,7 @@ import {
   canEditRenterProfile,
   canEditSalon,
   canEditSchedule,
-  canManageLinks,
+  canManageMember,
   canOperateDay,
   canViewAgenda,
   canViewOccupancy,
@@ -26,19 +26,19 @@ describe('permissions salon / loueur', () => {
   const salarie: TargetBarber = { id: 's', salonId: 'A', status: 'salarie' };
   const loueur: TargetBarber = { id: 'l', salonId: 'A', status: 'loueur' };
   const ailleurs: TargetBarber = { id: 'x', salonId: 'B', status: 'salarie' };
-  const gerant: Principal = { linkId: '1', role: 'gerant', salonId: 'A', barberId: null };
-  const moiSalarie: Principal = { linkId: '2', role: 'barber', salonId: 'A', barberId: 's' };
-  const moiLoueur: Principal = { linkId: '3', role: 'barber', salonId: 'A', barberId: 'l' };
+  const gerant: Principal = { linkId: '1', role: 'gerant', salonId: 'A', barberId: null, managerBarberId: null, cuts: false };
+  const moiSalarie: Principal = { linkId: '2', role: 'barber', salonId: 'A', barberId: 's', managerBarberId: null, cuts: false };
+  const moiLoueur: Principal = { linkId: '3', role: 'barber', salonId: 'A', barberId: 'l', managerBarberId: null, cuts: false };
 
   it('le gérant ne voit ni ne modifie RIEN de l’agenda d’un loueur, seulement son occupation', () => {
-    for (const f of [canViewAgenda, canOperateDay, canEditSchedule, canEditRenterProfile, canManageLinks]) {
+    for (const f of [canViewAgenda, canOperateDay, canEditSchedule, canEditRenterProfile, canManageMember]) {
       expect(f(gerant, loueur)).toBe(false);
     }
     expect(canViewOccupancy(gerant, loueur)).toBe(true);
   });
 
   it('le gérant règle tout pour un salarié de SON salon, rien ailleurs', () => {
-    for (const f of [canViewAgenda, canOperateDay, canEditSchedule, canManageLinks]) {
+    for (const f of [canViewAgenda, canOperateDay, canEditSchedule, canManageMember]) {
       expect(f(gerant, salarie)).toBe(true);
       expect(f(gerant, ailleurs)).toBe(false);
     }
@@ -58,7 +58,7 @@ describe('permissions salon / loueur', () => {
     expect(canEditSchedule(moiLoueur, loueur)).toBe(true);
     expect(canEditRenterProfile(moiLoueur, loueur)).toBe(true);
     expect(canViewAgenda(moiLoueur, salarie)).toBe(false);
-    expect(canManageLinks(moiLoueur, loueur)).toBe(false);
+    expect(canManageMember(moiLoueur, loueur)).toBe(false);
   });
 });
 

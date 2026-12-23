@@ -1,18 +1,29 @@
 /**
- * Routes de l'écran barber.
+ * Routes de l'écran barber. Une personne, un lien ; les onglets dépendent du rôle.
  *
  *   GET  /b/:code                      ouvre la session (lien secret) puis renvoie vers /ecran
- *   GET  /ecran                        gérant : le salon ; barber : son planning
+ *   POST /ecran/connexion              même chose avec le lien collé (app installée sur l'iPhone)
+ *   GET  /ecran                        renvoie vers son planning (gérant qui ne coupe pas : Équipe)
  *   GET  /ecran/barber/:id[?jour=…]    planning du jour
  *   POST /ecran/barber/:id/…           retard, prévenu, bloquer, débloquer, imprévu, venu / lapin
- *   GET  /ecran/barber/:id/reglages    horaires, créneaux, prestations, fiche du loueur
- *   POST /ecran/salon/fiche | /bilan | /liens   gérant : fiche du salon, bilan du dimanche, liens d'accès
+ *   GET  /ecran/reglages               ses propres réglages et son accès
+ *   GET  /ecran/barber/:id/reglages    horaires, créneaux, prestations d'un membre de l'équipe
+ *   GET  /ecran/equipe | /salon        gérant
+ *   GET  /ecran/bilan                  gérant ; loueur (le sien)
+ *   POST /ecran/coupe                  gérant : « Je coupe aussi » (sans aucun identifiant de barber)
+ *   POST /ecran/mon-lien               chacun : renouveler son propre lien
+ *   POST /ecran/salon/fiche | /report | /bilan | /liens | /depart    gérant
  *
- * Chaque action revérifie les droits (permissions.ts) côté serveur : masquer un bouton ne suffit pas.
+ * Chaque page et chaque action revérifie les droits (permissions.ts) côté serveur : masquer un bouton
+ * ne suffit pas.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
-import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanning, markImprevuNotified, occupancy, removeBlock, setAttendance } from '../agenda/day.js';
+import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanning, markImprevuNotified, occupancy, occupancyBetween, removeBlock, setAttendance } from '../agenda/day.js';
+import { bringBack, removeFromTeam, setManagerCuts } from '../agenda/staff.js';
+import { bilan } from '../messages/fr.js';
+import { isEmpty, loadFigures } from '../summary/figures.js';
+import { currentSunday, periodEndingOn } from '../summary/period.js';
 import { listWaitlistForBarber } from '../waitlist/entries.js';
 import { enqueueFreedRange } from '../waitlist/offers.js';
 import { DELAY_KINDS, loadDayDelay, markDelayNotified, pressDelay, type DelayKind } from '../agenda/delays.js';
@@ -50,6 +61,7 @@ import {
   findActiveLinkByToken,
   linkUrl,
   makeSessionValue,
+  ownBarberId,
   readCookie,
   readSessionValue,
   revokeLinks,
@@ -63,13 +75,32 @@ import {
   canEditSalon,
   canDeclareImprevu,
   canEditSchedule,
-  canManageLinks,
+  canManageMember,
   canOperateDay,
   canViewAgenda,
   canViewOccupancy,
+  canViewOwnSummary,
   type TargetBarber,
 } from './permissions.js';
-import { errorPage, imprevuConfirmPage, newLinkPage, OK_MESSAGES, planningPage, salonPage, settingsPage, timeInput, type Flash } from './views.js';
+import {
+  accountPage,
+  bilanPage,
+  blockedPage,
+  errorPage,
+  imprevuConfirmPage,
+  loginPage,
+  newLinkPage,
+  OK_MESSAGES,
+  planningPage,
+  salonPage,
+  settingsPage,
+  teamPage,
+  timeInput,
+  type AccountView,
+  type BilanWeek,
+  type Flash,
+  type Shell,
+} from './views.js';
 
 export interface WebDeps {
   db: Db;
@@ -130,11 +161,58 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const linkId = readSessionValue(deps.sessionSecret, readCookie(req.headers.cookie, SESSION_COOKIE), deps.now());
     const principal = linkId ? await findActiveLinkById(db, linkId) : null;
     if (!principal) {
-      await sendError(reply, 401, 'Connexion', 'Ouvre ton lien personnel Fade pour accéder à ton écran. Si ton lien ne marche plus, demande-en un nouveau.');
+      await send(reply, loginPage('Ouvre ton lien personnel Peuks pour accéder à ton écran. Si ton lien ne marche plus, demande-en un nouveau.'), 401);
       return null;
     }
     await touchLink(db, principal.linkId);
+    // Les 30 jours repartent à chaque ouverture (pas sur les envois de formulaire : « Nouveau lien »
+    // pose lui-même son cookie).
+    if (req.method === 'GET') openSession(reply, principal.linkId);
     return principal;
+  }
+
+  function openSession(reply: FastifyReply, linkId: string) {
+    const session = makeSessionValue(deps.sessionSecret!, linkId, deps.now());
+    reply.header('set-cookie', cookie(session.value, session.maxAgeSeconds));
+  }
+
+  /** En-tête (rôle) et onglets de la personne connectée. */
+  async function shellFor(p: Principal): Promise<Shell> {
+    if (p.role === 'barber') {
+      const [b] = await db.select({ firstName: barbers.firstName, status: barbers.status }).from(barbers).where(eq(barbers.id, p.barberId!));
+      return {
+        who: b!.firstName,
+        role: 'barber',
+        tabs: [
+          { id: 'planning', href: `/ecran/barber/${p.barberId}` },
+          ...(b!.status === 'loueur' ? [{ id: 'bilan' as const, href: '/ecran/bilan' }] : []),
+          { id: 'reglages', href: '/ecran/reglages' },
+        ],
+      };
+    }
+    const [salon] = await db.select({ name: salons.name }).from(salons).where(eq(salons.id, p.salonId));
+    return {
+      who: salon!.name,
+      role: 'gérant',
+      tabs: [
+        ...(p.cuts ? [{ id: 'planning' as const, href: `/ecran/barber/${p.managerBarberId}` }] : []),
+        { id: 'equipe', href: '/ecran/equipe' },
+        { id: 'salon', href: '/ecran/salon' },
+        { id: 'bilan', href: '/ecran/bilan' },
+        { id: 'reglages', href: '/ecran/reglages' },
+      ],
+    };
+  }
+
+  /** Page réservée au gérant. */
+  async function manager(req: FastifyRequest, reply: FastifyReply): Promise<Principal | null> {
+    const p = await auth(req, reply);
+    if (!p) return null;
+    if (!canEditSalon(p, p.salonId)) {
+      await sendError(reply, 403, 'Accès refusé', 'Réservé au gérant du salon.');
+      return null;
+    }
+    return p;
   }
 
   async function loadBarber(id: string) {
@@ -171,13 +249,25 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   // Connexion
   // -------------------------------------------------------------------------
 
-  app.get('/b/:code', async (req, reply) => {
+  const badLink = 'Ce lien ne marche pas, ou il a été remplacé par un nouveau. Demande un nouveau lien.';
+
+  /** Ouvre la session du lien `code`, ou renvoie l'écran de connexion. */
+  async function connect(reply: FastifyReply, code: string) {
     if (!deps.sessionSecret) return sendError(reply, 503, 'Écran indisponible', 'L’écran barber n’est pas encore configuré.');
-    const principal = await findActiveLinkByToken(db, (req.params as { code: string }).code);
-    if (!principal) return sendError(reply, 404, 'Lien invalide', 'Ce lien ne marche pas, ou il a été remplacé par un nouveau. Demande un nouveau lien.');
-    const session = makeSessionValue(deps.sessionSecret, principal.linkId, deps.now());
+    const principal = await findActiveLinkByToken(db, code);
+    if (!principal) return send(reply, loginPage(badLink), 404);
     await touchLink(db, principal.linkId);
-    return reply.header('set-cookie', cookie(session.value, session.maxAgeSeconds)).header('referrer-policy', 'no-referrer').redirect('/ecran', 303);
+    openSession(reply, principal.linkId);
+    return reply.header('referrer-policy', 'no-referrer').redirect('/ecran', 303);
+  }
+
+  app.get('/b/:code', async (req, reply) => connect(reply, (req.params as { code: string }).code));
+
+  // Lien collé dans l'app installée : l'adresse entière, ou seulement son code.
+  app.post('/ecran/connexion', async (req, reply) => {
+    const pasted = ((req.body as Form).lien ?? '').trim();
+    const code = /\/b\/([A-Za-z0-9_-]+)/.exec(pasted)?.[1] ?? /[A-Za-z0-9_-]{20,100}/.exec(pasted)?.[0] ?? '';
+    return connect(reply, code);
   });
 
   app.post('/ecran/deconnexion', async (_req, reply) =>
@@ -187,8 +277,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   app.get('/ecran', async (req, reply) => {
     const p = await auth(req, reply);
     if (!p) return reply;
-    if (p.role === 'barber') return reply.redirect(`/ecran/barber/${p.barberId}`, 303);
-    return send(reply, await salonHtml(p, okFlash(req)));
+    const own = ownBarberId(p);
+    const ok = (req.query as Form).ok;
+    const query = ok && OK_MESSAGES[ok] ? `?ok=${ok}` : '';
+    return reply.redirect(`${own ? `/ecran/barber/${own}` : '/ecran/equipe'}${query}`, 303);
   });
 
   // -------------------------------------------------------------------------
@@ -218,12 +310,13 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const lastEnd = hours.length ? hours[hours.length - 1]!.endTime.slice(0, 5) : '19:00';
     const nowClock = timeInput(new Date(Math.floor(now.getTime() / 300_000) * 300_000));
     return planningPage({
+      shell: await shellFor(p),
+      own: ownBarberId(p) === b.id,
       barber: { id: b.id, firstName: b.firstName },
       day,
       isToday,
       prevDay: addDays(day, -1),
       nextDay: addDays(day, 1),
-      viewerIsManager: p.role === 'gerant',
       hours,
       delay: isToday ? { currentMinutes: delay.currentMinutes, declaredMinutes: delay.declaredMinutes } : null,
       appts: appts
@@ -348,7 +441,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const now = deps.now();
     if (f.confirme !== '1') {
       const affected = await listAffected(db, { barberId: t.b.id, start: r.start, end: r.end, now });
-      if (affected.length > 0) return send(reply, imprevuConfirmPage({ barberId: t.b.id, form: f, wholeDay: r.wholeDay, start: r.start, end: r.end, affected }));
+      if (affected.length > 0) {
+        const view = { shell: await shellFor(t.p), own: ownBarberId(t.p) === t.b.id, barberId: t.b.id };
+        return send(reply, imprevuConfirmPage({ ...view, form: f, wholeDay: r.wholeDay, start: r.start, end: r.end, affected }));
+      }
     }
     const res = await applyImprevu(db, { barberId: t.b.id, start: r.start, end: r.end, now, reason: f.raison ?? null });
     return backToDay(reply, t.b.id, f.jour, res.ok && res.cancelled > 0 ? 'imprevu' : 'imprevu_vide');
@@ -382,14 +478,24 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   // Réglages
   // -------------------------------------------------------------------------
 
+  /** « Compte » : ce que la personne connectée règle pour elle-même. */
+  async function accountView(p: Principal): Promise<AccountView> {
+    if (p.role !== 'gerant') return { cutting: null };
+    const [salon] = await db.select({ firstName: salons.managerFirstName }).from(salons).where(eq(salons.id, p.salonId));
+    return { cutting: { cuts: p.cuts, linked: p.managerBarberId !== null, firstName: salon!.firstName } };
+  }
+
   async function settingsHtml(p: Principal, b: NonNullable<Awaited<ReturnType<typeof loadBarber>>>, flash: Flash | null, hoursInput?: Record<number, string>) {
     const [hours, list] = await Promise.all([loadWeekHours(db, b.id), listServices(db, b.id)]);
+    const own = ownBarberId(p) === b.id;
     return settingsPage({
+      shell: await shellFor(p),
+      own,
+      account: own ? await accountView(p) : null,
       barber: b,
       canEditSchedule: canEditSchedule(p, b),
       canEditRenterProfile: canEditRenterProfile(p, b),
       canEditRenterReferral: canEditRenterReferral(p, b),
-      viewerIsManager: p.role === 'gerant',
       hours,
       ...(hoursInput ? { hoursInput } : {}),
       services: list,
@@ -398,11 +504,30 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     });
   }
 
-  const backToSettings = (reply: FastifyReply, id: string, ok: string) => reply.redirect(`/ecran/barber/${id}/reglages?ok=${ok}`, 303);
+  /** Ses réglages : ceux de sa fiche de barber s'il en a une, sinon (gérant qui ne coupe pas) son accès seul. */
+  async function ownSettingsHtml(p: Principal, flash: Flash | null) {
+    const own = ownBarberId(p);
+    const b = own ? await loadBarber(own) : null;
+    if (b) return settingsHtml(p, b, flash);
+    return accountPage({ shell: await shellFor(p), account: await accountView(p), flash });
+  }
+
+  app.get('/ecran/reglages', async (req, reply) => {
+    const p = await auth(req, reply);
+    if (!p) return reply;
+    return send(reply, await ownSettingsHtml(p, okFlash(req)));
+  });
+
+  const backToSettings = (reply: FastifyReply, t: { p: Principal; b: { id: string } }, ok: string) =>
+    reply.redirect(`${ownBarberId(t.p) === t.b.id ? '/ecran/reglages' : `/ecran/barber/${t.b.id}/reglages`}?ok=${ok}`, 303);
 
   app.get('/ecran/barber/:id/reglages', async (req, reply) => {
     const t = await target(req, reply, canViewAgenda);
     if (!t) return reply;
+    if (ownBarberId(t.p) === t.b.id) {
+      const ok = (req.query as Form).ok;
+      return reply.redirect(`/ecran/reglages${ok && OK_MESSAGES[ok] ? `?ok=${ok}` : ''}`, 303);
+    }
     return send(reply, await settingsHtml(t.p, t.b, okFlash(req)));
   });
 
@@ -422,7 +547,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       week.set(wd, parsed.value);
     }
     await setWeekHours(db, t.b.id, week);
-    return backToSettings(reply, t.b.id, 'horaires');
+    return backToSettings(reply, t, 'horaires');
   });
 
   app.post('/ecran/barber/:id/reglages', async (req, reply) => {
@@ -432,7 +557,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const c = checkBookingSettings(f.ecart ?? '', f.delai ?? '');
     if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
     await updateBookingSettings(db, t.b.id, c.value);
-    return backToSettings(reply, t.b.id, 'reglages');
+    return backToSettings(reply, t, 'reglages');
   });
 
   // Numéro perso et « T'es à l'heure ? » : le barber lui-même, ou le gérant pour un salarié.
@@ -442,7 +567,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const c = checkDelayCheckSettings(req.body as Form);
     if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
     await updateDelayCheckSettings(db, t.b.id, c.value);
-    return backToSettings(reply, t.b.id, 'verif');
+    return backToSettings(reply, t, 'verif');
   });
 
   app.post('/ecran/barber/:id/prestations', async (req, reply) => {
@@ -453,7 +578,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
     const ok = await saveService(db, t.b.id, { ...c.value, serviceId: isUuid(f.id) ? f.id : null, active: f.actif === 'on' });
     if (!ok) return sendError(reply, 404, 'Erreur', 'Prestation introuvable.');
-    return backToSettings(reply, t.b.id, 'prestation');
+    return backToSettings(reply, t, 'prestation');
   });
 
   // Report d'un loueur : lui seul, jamais le gérant (§5).
@@ -462,7 +587,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     if (!t) return reply;
     const f = req.body as Form;
     await updateRenterReferral(db, t.b.id, { send: f.envoyer === 'on', receive: f.recevoir === 'on' });
-    return backToSettings(reply, t.b.id, 'report');
+    return backToSettings(reply, t, 'report');
   });
 
   app.post('/ecran/barber/:id/fiche', async (req, reply) => {
@@ -471,97 +596,236 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const c = checkRenterProfile(req.body as Form);
     if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
     await updateRenterProfile(db, t.b.id, c.value);
-    return backToSettings(reply, t.b.id, 'fiche');
+    return backToSettings(reply, t, 'fiche');
   });
 
   // -------------------------------------------------------------------------
-  // Gérant : salon, équipe, liens
+  // Gérant : équipe, salon
   // -------------------------------------------------------------------------
 
-  async function salonHtml(p: Principal, flash: Flash | null) {
+  const salonTeam = (salonId: string) => db.select().from(barbers).where(eq(barbers.salonId, salonId)).orderBy(asc(barbers.firstName));
+
+  async function teamHtml(p: Principal, flash: Flash | null) {
     const [salon] = await db.select().from(salons).where(eq(salons.id, p.salonId));
-    const team = await db
-      .select()
-      .from(barbers)
-      .where(and(eq(barbers.salonId, p.salonId), eq(barbers.active, true)))
-      .orderBy(asc(barbers.firstName));
+    const everyone = await salonTeam(p.salonId);
     const links = await db
       .select({ barberId: accessLinks.barberId, lastUsedAt: accessLinks.lastUsedAt })
       .from(accessLinks)
       .where(and(eq(accessLinks.salonId, p.salonId), eq(accessLinks.role, 'barber'), isNull(accessLinks.revokedAt)))
       .orderBy(desc(accessLinks.createdAt));
     const today = parisDate(deps.now());
-    return salonPage({
-      salon: salon!,
-      team: await Promise.all(
-        team.map(async (b) => {
-          const link = links.find((l) => l.barberId === b.id);
-          return {
-            id: b.id,
-            firstName: b.firstName,
-            status: b.status,
-            occupancyPercent: canViewOccupancy(p, b) ? (await occupancy(db, { barberId: b.id, fromDay: today, days: 7 })).percent : null,
-            // Les liens d'un loueur ne regardent pas le gérant.
-            link: b.status === 'loueur' ? null : link ? { active: true, lastUsedAt: link.lastUsedAt } : { active: false, lastUsedAt: null },
-          };
-        }),
-      ),
+    const percentOf = async (b: (typeof everyone)[number]) =>
+      canViewOccupancy(p, b) ? (await occupancy(db, { barberId: b.id, fromDay: today, days: 7 })).percent : null;
+
+    const team = [];
+    const chairs = [];
+    // L'un après l'autre : le pooler Supabase n'aime pas les rafales de requêtes.
+    for (const b of everyone) {
+      if (!b.active || b.id === p.managerBarberId) continue;
+      if (b.status === 'loueur') {
+        // D'un loueur : prénom et occupation, rien d'autre (ni identifiant, ni lien).
+        chairs.push({ firstName: b.firstName, occupancyPercent: await percentOf(b) });
+      } else {
+        const link = links.find((l) => l.barberId === b.id);
+        team.push({
+          id: b.id,
+          firstName: b.firstName,
+          status: b.status,
+          occupancyPercent: await percentOf(b),
+          link: link ? { active: true, lastUsedAt: link.lastUsedAt } : { active: false, lastUsedAt: null },
+        });
+      }
+    }
+    return teamPage({
+      shell: await shellFor(p),
+      team,
+      chairs,
+      gone: everyone.filter((b) => !b.active && b.id !== p.managerBarberId && canManageMember(p, b)).map((b) => ({ id: b.id, firstName: b.firstName })),
+      // Le report du salon ne concerne que ses salariés, ses apprentis et le gérant qui coupe.
+      referral: team.length > 0 || (p.cuts && chairs.length > 0) ? salon!.colleagueReferralEnabled : null,
       flash,
     });
   }
 
-  app.post('/ecran/salon/fiche', async (req, reply) => {
+  async function salonHtml(p: Principal, flash: Flash | null) {
+    const [salon] = await db.select().from(salons).where(eq(salons.id, p.salonId));
+    return salonPage({ shell: await shellFor(p), salon: salon!, flash });
+  }
+
+  app.get('/ecran/equipe', async (req, reply) => {
+    const p = await manager(req, reply);
+    if (!p) return reply;
+    return send(reply, await teamHtml(p, okFlash(req)));
+  });
+
+  app.get('/ecran/salon', async (req, reply) => {
+    const p = await manager(req, reply);
+    if (!p) return reply;
+    return send(reply, await salonHtml(p, okFlash(req)));
+  });
+
+  // -------------------------------------------------------------------------
+  // Bilan à l'écran (gérant ; loueur, le sien)
+  // -------------------------------------------------------------------------
+
+  /** La semaine en cours et la précédente, comptées comme le bilan du dimanche. */
+  function weeks() {
+    const sunday = currentSunday(deps.now());
+    return [
+      { label: 'Cette semaine', sunday },
+      { label: 'Semaine dernière', sunday: addDays(sunday, -7) },
+    ].map((w) => {
+      const period = periodEndingOn(w.sunday);
+      return { label: w.label, period, periode: bilan.periode(parisDate(period.from), parisDate(new Date(period.to.getTime() - 1))) };
+    });
+  }
+
+  const figuresOf = (barberIds: string[], period: { from: Date; to: Date }) =>
+    loadFigures(db, { barberIds, period, lateCancelHours: deps.policy.lateCancelHours });
+
+  async function managerWeeks(p: Principal): Promise<BilanWeek[]> {
+    const everyone = await salonTeam(p.salonId);
+    const mine = p.cuts ? p.managerBarberId : null;
+    const members = everyone.filter((b) => b.status !== 'loueur');
+    const out: BilanWeek[] = [];
+    for (const { label, period, periode } of weeks()) {
+      const week: BilanWeek = { label, periode, team: null, me: null, own: null, chairs: [] };
+      if (mine && members.every((b) => b.id === mine)) {
+        week.own = await figuresOf([mine], period);
+      } else {
+        const total = await figuresOf(members.map((b) => b.id), period);
+        if (members.some((b) => b.active) || !isEmpty(total)) week.team = total;
+        if (mine) week.me = await figuresOf([mine], period);
+      }
+      for (const b of everyone) {
+        if (b.status !== 'loueur' || !b.active) continue;
+        week.chairs.push({ firstName: b.firstName, occupancyPercent: (await occupancyBetween(db, { barberId: b.id, ...period })).percent });
+      }
+      out.push(week);
+    }
+    return out;
+  }
+
+  async function ownWeeks(barberId: string): Promise<BilanWeek[]> {
+    const out: BilanWeek[] = [];
+    for (const { label, period, periode } of weeks()) {
+      out.push({ label, periode, team: null, me: null, own: await figuresOf([barberId], period), chairs: [] });
+    }
+    return out;
+  }
+
+  async function managerBilanHtml(p: Principal, flash: Flash | null) {
+    const [salon] = await db.select({ managerPhone: salons.managerPhone, summaryTime: salons.summaryTime }).from(salons).where(eq(salons.id, p.salonId));
+    return bilanPage({ shell: await shellFor(p), weeks: await managerWeeks(p), settings: salon!, flash });
+  }
+
+  app.get('/ecran/bilan', async (req, reply) => {
     const p = await auth(req, reply);
     if (!p) return reply;
-    if (!canEditSalon(p, p.salonId)) return sendError(reply, 403, 'Accès refusé', 'Seul le gérant modifie la fiche du salon.');
+    if (p.role === 'gerant') return send(reply, await managerBilanHtml(p, okFlash(req)));
+    const b = await loadBarber(p.barberId!);
+    if (!b || !canViewOwnSummary(p, b)) return sendError(reply, 403, 'Accès refusé', 'Ton bilan t’arrive sur WhatsApp le dimanche.');
+    return send(reply, bilanPage({ shell: await shellFor(p), weeks: await ownWeeks(b.id), settings: null, flash: okFlash(req) }));
+  });
+
+  // -------------------------------------------------------------------------
+  // Gérant : formulaires
+  // -------------------------------------------------------------------------
+
+  app.post('/ecran/salon/fiche', async (req, reply) => {
+    const p = await manager(req, reply);
+    if (!p) return reply;
     const c = checkSalonProfile(req.body as Form);
     if (!c.ok) return send(reply, await salonHtml(p, { kind: 'err', text: c.error }), 400);
     await updateSalonProfile(db, p.salonId, c.value);
-    return reply.redirect('/ecran?ok=fiche', 303);
+    return reply.redirect('/ecran/salon?ok=fiche', 303);
   });
 
   app.post('/ecran/salon/report', async (req, reply) => {
-    const p = await auth(req, reply);
+    const p = await manager(req, reply);
     if (!p) return reply;
-    if (!canEditSalon(p, p.salonId)) return sendError(reply, 403, 'Accès refusé', 'Seul le gérant règle le report du salon.');
     await updateSalonReferral(db, p.salonId, (req.body as Form).report === 'on');
-    return reply.redirect('/ecran?ok=report', 303);
+    return reply.redirect('/ecran/equipe?ok=report', 303);
   });
 
   app.post('/ecran/salon/bilan', async (req, reply) => {
-    const p = await auth(req, reply);
+    const p = await manager(req, reply);
     if (!p) return reply;
-    if (!canEditSalon(p, p.salonId)) return sendError(reply, 403, 'Accès refusé', 'Seul le gérant règle le bilan du salon.');
     const c = checkSummarySettings(req.body as Form);
-    if (!c.ok) return send(reply, await salonHtml(p, { kind: 'err', text: c.error }), 400);
+    if (!c.ok) return send(reply, await managerBilanHtml(p, { kind: 'err', text: c.error }), 400);
     await updateSummarySettings(db, p.salonId, c.value);
-    return reply.redirect('/ecran?ok=bilan', 303);
+    return reply.redirect('/ecran/bilan?ok=bilan', 303);
   });
 
+  const baseUrl = (req: FastifyRequest) => deps.publicBaseUrl ?? `${req.protocol}://${req.headers.host}`;
+
+  /** Le membre de l'équipe visé par un formulaire du gérant (jamais un loueur, jamais sa propre fiche). */
+  async function member(req: FastifyRequest, reply: FastifyReply) {
+    const p = await manager(req, reply);
+    if (!p) return null;
+    const b = await loadBarber((req.body as Form).barber ?? '');
+    if (!b || !canManageMember(p, b)) {
+      await sendError(reply, 403, 'Accès refusé', 'Tu ne peux pas gérer ce barber.');
+      return null;
+    }
+    return { p, b };
+  }
+
   app.post('/ecran/salon/liens', async (req, reply) => {
-    const p = await auth(req, reply);
-    if (!p) return reply;
-    if (p.role !== 'gerant') return sendError(reply, 403, 'Accès refusé', 'Réservé au gérant.');
-    const f = req.body as Form;
-    const base = deps.publicBaseUrl ?? `${req.protocol}://${req.headers.host}`;
-
-    if (f.action === 'moi') {
-      const { id, token } = await createAccessLink(db, { role: 'gerant', salonId: p.salonId, revokeOthers: true });
-      const session = makeSessionValue(deps.sessionSecret!, id, deps.now());
-      reply.header('set-cookie', cookie(session.value, session.maxAgeSeconds));
-      return send(reply, newLinkPage({ who: 'toi', url: linkUrl(base, token), personalPhone: null, backHref: '/ecran' }));
-    }
-
-    const b = await loadBarber(f.barber ?? '');
-    if (!b || !canManageLinks(p, b)) return sendError(reply, 403, 'Accès refusé', 'Tu ne peux pas gérer l’accès de ce barber.');
-    if (f.action === 'couper') {
+    const t = await member(req, reply);
+    if (!t) return reply;
+    const { p, b } = t;
+    const action = (req.body as Form).action;
+    if (action === 'couper') {
       await revokeLinks(db, { role: 'barber', salonId: p.salonId, barberId: b.id });
-      return reply.redirect('/ecran?ok=lien_coupe', 303);
+      return reply.redirect('/ecran/equipe?ok=lien_coupe', 303);
     }
-    if (f.action === 'nouveau') {
+    if (action === 'nouveau') {
+      if (!b.active) return sendError(reply, 409, 'Impossible', 'Il ne travaille plus ici : fais-le revenir d’abord.');
       const { token } = await createAccessLink(db, { role: 'barber', salonId: p.salonId, barberId: b.id, revokeOthers: true });
-      return send(reply, newLinkPage({ who: b.firstName, url: linkUrl(base, token), personalPhone: b.personalPhone, backHref: '/ecran' }));
+      const view = { shell: await shellFor(p), active: 'equipe' as const, who: b.firstName, url: linkUrl(baseUrl(req), token) };
+      return send(reply, newLinkPage({ ...view, personalPhone: b.personalPhone, backHref: '/ecran/equipe' }));
     }
     return sendError(reply, 400, 'Erreur', 'Action inconnue.');
+  });
+
+  app.post('/ecran/salon/depart', async (req, reply) => {
+    const t = await member(req, reply);
+    if (!t) return reply;
+    const action = (req.body as Form).action;
+    if (action === 'revient') {
+      await bringBack(db, t.b.id);
+      return reply.redirect('/ecran/equipe?ok=revient', 303);
+    }
+    if (action !== 'parti') return sendError(reply, 400, 'Erreur', 'Action inconnue.');
+    const res = await removeFromTeam(db, { barberId: t.b.id, now: deps.now() });
+    if (!res.ok) {
+      const view = { shell: await shellFor(t.p), active: 'equipe' as const, barberId: t.b.id, backHref: '/ecran/equipe' };
+      return send(reply, blockedPage({ ...view, title: `Départ de ${t.b.firstName}`, upcoming: res.upcoming }), 409);
+    }
+    return reply.redirect('/ecran/equipe?ok=parti', 303);
+  });
+
+  // « Je coupe aussi » : aucun identifiant de barber n'est lu dans le formulaire.
+  app.post('/ecran/coupe', async (req, reply) => {
+    const p = await manager(req, reply);
+    if (!p) return reply;
+    const f = req.body as Form;
+    const cuts = f.actif === 'on';
+    const res = await setManagerCuts(db, { salonId: p.salonId, cuts, firstName: f.prenom ?? null, now: deps.now() });
+    if (res.ok) return reply.redirect(`/ecran/reglages?ok=${cuts ? 'coupe_oui' : 'coupe_non'}`, 303);
+    if ('error' in res) return send(reply, await ownSettingsHtml(p, { kind: 'err', text: res.error }), 400);
+    const view = { shell: await shellFor(p), active: 'reglages' as const, barberId: p.managerBarberId!, backHref: '/ecran/reglages' };
+    return send(reply, blockedPage({ ...view, title: 'Je ne coupe plus', upcoming: res.upcoming }), 409);
+  });
+
+  // Son propre lien : l'ancien est coupé partout, cet appareil reste connecté.
+  app.post('/ecran/mon-lien', async (req, reply) => {
+    const p = await auth(req, reply);
+    if (!p) return reply;
+    const { id, token } = await createAccessLink(db, { role: p.role, salonId: p.salonId, barberId: p.barberId, revokeOthers: true });
+    openSession(reply, id);
+    const view = { shell: await shellFor(p), active: 'reglages' as const, who: 'toi', url: linkUrl(baseUrl(req), token) };
+    return send(reply, newLinkPage({ ...view, personalPhone: null, backHref: '/ecran/reglages' }));
   });
 }

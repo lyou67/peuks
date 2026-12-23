@@ -8,9 +8,9 @@
  *   aussitôt toutes les sessions ouvertes avec lui (téléphone perdu, lien transféré).
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { accessLinks, barbers } from '../db/schema.js';
+import { accessLinks, barbers, salons } from '../db/schema.js';
 
 export const SESSION_DAYS = 30;
 export const SESSION_COOKIE = 'fade_session';
@@ -23,7 +23,14 @@ export interface Principal {
   role: Role;
   salonId: string;
   barberId: string | null;
+  /** Gérant : sa fiche de barber reliée (même salon, jamais un loueur), qu'elle soit active ou non. */
+  managerBarberId: string | null;
+  /** Gérant : sa fiche est active, il coupe aussi (« Mon planning »). */
+  cuts: boolean;
 }
+
+/** La fiche de barber de la personne connectée, ou null (gérant qui ne coupe pas). */
+export const ownBarberId = (p: Principal): string | null => (p.role === 'barber' ? p.barberId : p.cuts ? p.managerBarberId : null);
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -47,6 +54,8 @@ export async function createAccessLink(
   if (barberId) {
     const [b] = await db.select({ salonId: barbers.salonId }).from(barbers).where(eq(barbers.id, barberId));
     if (!b || b.salonId !== opts.salonId) throw new Error('Ce barber n’est pas dans ce salon');
+    const [managed] = await db.select({ id: salons.id }).from(salons).where(eq(salons.managerBarberId, barberId));
+    if (managed) throw new Error('C’est la fiche du gérant : il a un seul lien, celui du gérant');
   }
   const token = newToken();
   const id = await db.transaction(async (tx) => {
@@ -100,7 +109,16 @@ async function findActiveLink(db: Db, where: ReturnType<typeof eq>): Promise<Pri
     .leftJoin(barbers, eq(barbers.id, accessLinks.barberId))
     // Un barber désactivé ne peut plus ouvrir son écran.
     .where(and(where, isNull(accessLinks.revokedAt), sql`(${accessLinks.barberId} is null or ${barbers.active})`));
-  return row ?? null;
+  if (!row) return null;
+  // Fiche du gérant : revérifiée à chaque page. Un loueur ou un barber d'un autre salon n'en est jamais une.
+  const [managed] = await db
+    .select({ salonId: salons.id, barberId: barbers.id, active: barbers.active })
+    .from(salons)
+    .innerJoin(barbers, and(eq(barbers.id, salons.managerBarberId), eq(barbers.salonId, salons.id), ne(barbers.status, 'loueur')))
+    .where(row.role === 'gerant' ? eq(salons.id, row.salonId) : eq(salons.managerBarberId, row.barberId!));
+  // La fiche du gérant n'a pas de lien « barber » à part : une personne, un lien.
+  if (row.role === 'barber') return managed ? null : { ...row, managerBarberId: null, cuts: false };
+  return { ...row, managerBarberId: managed?.barberId ?? null, cuts: managed?.active ?? false };
 }
 
 /** Note la dernière utilisation (affichée au gérant), au plus une fois toutes les 10 min. */
