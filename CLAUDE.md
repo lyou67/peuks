@@ -276,7 +276,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
-| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026, 680 tests) — migration `0013` appliquée sur Supabase le 24/12/2026 — en ligne le 25/12/2026 — à finir : essai sur téléphone ; avant le premier vrai client : §7 |
+| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026, 680 tests) — migration `0013` appliquée sur Supabase le 24/12/2026 — en ligne le 25/12/2026, testée sur un vrai téléphone le 25/12/2026 — avant le premier vrai client : §7 |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -373,6 +373,8 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Mise en ligne** (décidé le 25/12/2026) : le bot maintenant, le site suivra. **Aucun vrai client avant que la page de confidentialité soit publiée** (§7). Chaque étape avec l'accord du porteur du projet.
 - Modèle utility **`peuks_rdv_annule`** : dans `meta:templates`, **pas soumis** ; le porteur du projet l'enverra avec les autres sur le vrai compte WhatsApp. En attendant, le barber voit l'annulation sur son écran.
 - Limites : un contact exclu par le barber n'a pas de réponse à SUPPRIMER (passer par `client:supprimer`) ; sur Instagram, à faire à l'étape 6.
+
+**Testé sur un vrai téléphone le 25/12/2026** (numéro de test) : vocal (une seule réponse), photo, texte libre avec numéro masqué, réservation, SUPPRIMER « Non » puis « Oui », carte « Annulé par le client » chez le barber, nouvelle phrase d'information ; effacement vérifié en base. Pas testé : vocal ou photo sur un numéro habituel, message au numéro perso du barber.
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
