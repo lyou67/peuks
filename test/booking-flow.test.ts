@@ -123,7 +123,7 @@ describe('1er message', () => {
     const m = sami.last();
     expect((m.interactive as { type: string }).type).toBe('list');
     expect(sami.body()).toBe(
-      "Salut ! Ici le WhatsApp de Karim ✂️\nChoisis ta prestation pour réserver 👇\n\nℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, dis-le à Karim.",
+      "Salut ! Ici le WhatsApp de Karim ✂️\nChoisis ta prestation pour réserver 👇\n\nℹ️ On garde ton numéro et ton prénom pour tes RDV, et 60 jours les messages que je ne comprends pas. Pour tout effacer, écris SUPPRIMER.",
     );
     // L'adresse du salon est renseignée : la fiche n'est pas vide, la ligne « Infos » apparaît.
     expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'ℹ️ Infos du salon']);

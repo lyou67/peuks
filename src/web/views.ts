@@ -158,6 +158,8 @@ export interface PlanningView {
   /** RDV saisis à la main, déplacés ou annulés, dont le client n'est pas encore prévenu. */
   changes: PendingChange[];
   changesSending: Set<string>;
+  /** RDV à venir annulés parce que le client a fait effacer ses données. */
+  erased: { startsAt: Date }[];
   blocks: PlanningBlock[];
   defaults: { imprevuStart: string; imprevuEnd: string };
   flash: Flash | null;
@@ -344,6 +346,12 @@ export function planningPage(v: PlanningView): string {
               }</div>`,
           )}</div>`;
 
+  const erasedCard =
+    v.erased.length === 0
+      ? null
+      : html`<div class="card warn"><h2>Annulé par le client</h2>
+          ${v.erased.map((a) => html`<div class="item"><p><b>${quand(a.startsAt)}</b> · il a fait effacer ses infos, la place est libre.</p></div>`)}</div>`;
+
   const imprevuList = v.imprevu.map(
     (a) => html`<div class="item"><p><b>${name(a)}</b> · ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''}</p>
       ${
@@ -449,7 +457,7 @@ export function planningPage(v: PlanningView): string {
       <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
       <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">${icon('right')}</a></div>
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
-    ${clientLateCards}${delayCard}${noticeCard}${changesCard}${imprevuCard}${blocksBanner}
+    ${clientLateCards}${delayCard}${noticeCard}${changesCard}${erasedCard}${imprevuCard}${blocksBanner}
     ${canAdd ? html`<a class="btn full" href="${addHref()}">+ Ajouter un RDV</a>` : null}
     ${apptList}${waitlistCard}${panels}`;
 

@@ -106,7 +106,7 @@ export const fr = {
     peuImporteDescription: 'Le premier créneau libre',
     absent: "absent aujourd'hui",
     avec: (barber: string) => `Avec ${barber}.`,
-    /** Dans « dis-le à … » quand aucun barber n'est encore choisi. */
+    /** Quand aucun barber n'est encore choisi. */
     tonBarber: 'ton barber',
   },
 
@@ -136,7 +136,21 @@ export const fr = {
    * Phrase d'information RGPD, ajoutée au PREMIER message envoyé à un nouveau client
    * (dans le même message que le menu, pour ne pas payer un message de plus).
    */
-  infoRgpd: (barber: string) => `ℹ️ On garde ton numéro et ton prénom juste pour tes RDV. Pour les effacer, dis-le à ${barber}.`,
+  infoRgpd: () => 'ℹ️ On garde ton numéro et ton prénom pour tes RDV, et 60 jours les messages que je ne comprends pas. Pour tout effacer, écris SUPPRIMER.',
+
+  // Vocal ou photo : le bot le dit une fois, puis remet les choix.
+  vocalNonLu: 'Je ne lis pas encore les vocaux, choisis ici 👇',
+  photoNonVue: (barber: string) => `Je ne vois pas les photos, montre-la à ${barber} au salon 👇`,
+
+  // « SUPPRIMER » : effacement demandé par le client lui-même.
+  suppression: {
+    question: "Je supprime tes infos et j'annule tes RDV à venir ?",
+    oui: 'Oui, supprimer',
+    non: 'Non',
+    refus: "Ok, je ne supprime rien 🙂",
+    faite: (annules: boolean) =>
+      annules ? "C'est fait ✅ Tes infos sont supprimées et tes RDV à venir sont annulés." : "C'est fait ✅ Tes infos sont supprimées.",
+  },
 
   // Menu en liste (1er message)
   boutonListeAccueil: 'Choisir',
@@ -384,6 +398,12 @@ export const modeles = {
     corps: 'Retard client : {{client}} a {{minutes}} min de retard (RDV de {{heure}}).',
     boutons: ['Je le prends', 'Après le suivant', 'Il reprend RDV'],
     exemples: { client: 'Sami', minutes: '10', heure: '15h' },
+  },
+  /** Au numéro perso du barber : un client a écrit SUPPRIMER et avait un RDV. Aucune donnée de lui. */
+  rdvAnnuleBarber: {
+    corps: 'Info planning : le RDV du {{jour}} à {{heure}} est annulé. Le client a fait effacer ses infos, la place est libre.',
+    boutons: [],
+    exemples: { jour: 'samedi 26 décembre', heure: '14h' },
   },
   // Bilan du dimanche (CLAUDE.md §4.9), au numéro perso du barber ou du gérant. Meta refuse un
   // retour à la ligne DANS une variable : une ligne fixe par chiffre.

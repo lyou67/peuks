@@ -46,7 +46,7 @@ describe('phrase d’information', () => {
 });
 
 describe('effacement sur demande', () => {
-  it('à blanc : rien ne change ; appliqué : fiche, prénom et numéro saisis effacés, RDV gardés', async () => {
+  it('à blanc : rien ne change ; appliqué : fiche, prénom et numéro saisis effacés, RDV à venir annulés', async () => {
     const sami = h.client(SAMI, 'Sami');
     await sami.texte('Salut');
     await add('2026-12-15', 14, SAMI); // relié à sa fiche
@@ -63,7 +63,7 @@ describe('effacement sur demande', () => {
 
     const dry = await eraseClient(h.db, { waId: SAMI, now: h.now, apply: false });
     expect(dry).toMatchObject({ clients: 1, appointments: 2 });
-    expect(dry.upcoming).toHaveLength(2);
+    expect(dry.cancelled).toHaveLength(2);
     expect(await h.db.select().from(clients)).toHaveLength(1);
 
     await eraseClient(h.db, { waId: SAMI, now: h.now, apply: true });
@@ -72,7 +72,7 @@ describe('effacement sur demande', () => {
     const rows = await h.db.select().from(appointments);
     expect(rows).toHaveLength(3);
     for (const r of rows.filter((x) => x.id !== other)) {
-      expect(r).toMatchObject({ clientId: null, manualFirstName: null, manualPhone: null, status: 'confirme' });
+      expect(r).toMatchObject({ clientId: null, manualFirstName: null, manualPhone: null, status: 'annule', cancelledBy: 'client' });
     }
     const [kept] = await h.db.select().from(appointments).where(eq(appointments.id, other));
     expect(kept).toMatchObject({ manualFirstName: 'Momo', manualPhone: '33699999999' });

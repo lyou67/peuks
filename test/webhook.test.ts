@@ -8,7 +8,7 @@ import { buildApp, type App } from '../src/app.js';
 import { installDemoAgenda } from '../src/db/demo-agenda.js';
 import type { Db } from '../src/db/client.js';
 import { barbers, barberWindows, clients, inboundEvents, jobs, outboundMessages, salons, whatsappNumbers } from '../src/db/schema.js';
-import { serializeEvent } from '../src/jobs/webhook-job.js';
+import { serializeEvent, webhookJobKey } from '../src/jobs/webhook-job.js';
 import { parseWebhook } from '../src/whatsapp/parse.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { signBody } from '../src/whatsapp/signature.js';
@@ -260,7 +260,7 @@ describe('file de tâches (étape 4A)', () => {
     expect(res.statusCode).toBe(200);
     // Pas encore traité (le worker ne tourne pas) : la tâche attend en base.
     const [job] = await db.select().from(jobs);
-    expect(job).toMatchObject({ type: 'webhook_event', status: 'a_faire', dedupeKey: 'webhook:wamid.PERSISTE' });
+    expect(job).toMatchObject({ type: 'webhook_event', status: 'a_faire', dedupeKey: webhookJobKey('wamid.PERSISTE') });
     expect(meta.sent).toHaveLength(0);
 
     // « Redémarrage » : une NOUVELLE app sur la même base reprend la tâche.
@@ -287,7 +287,7 @@ describe('file de tâches (étape 4A)', () => {
     await db.update(inboundEvents).set({ processedAt: null }).where(eq(inboundEvents.wamid, 'wamid.REJOUE'));
     // La tâche est remise « à faire » avec son contenu (vidé après le 1er passage).
     const event = serializeEvent(parseWebhook(textWebhook({ wamid: 'wamid.REJOUE' }))[0]!);
-    await db.update(jobs).set({ status: 'a_faire', payload: { event } }).where(eq(jobs.dedupeKey, 'webhook:wamid.REJOUE'));
+    await db.update(jobs).set({ status: 'a_faire', payload: { event } }).where(eq(jobs.dedupeKey, webhookJobKey('wamid.REJOUE')));
     await app.drainBackground();
     // Même clé d'envoi « reply:wamid.REJOUE:0 » : rien de plus n'est parti.
     expect(meta.sent).toHaveLength(1);

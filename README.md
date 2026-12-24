@@ -171,7 +171,8 @@ Pour tout enlever : `npm run simulate -- collegue retirer`.
 | `npm run barber:statut -- --barber Younes --statut loueur` | Change le statut (`salarie`, `apprenti`, `loueur`) |
 | `npm run barber:depart -- --barber Younes [--retour]` | Il ne travaille plus ici (ou il revient) |
 | `npm run salon:installer -- salons/<nom>.json [--appliquer]` | Installe un salon à partir d'un fichier |
-| `npm run client:supprimer -- --telephone "06 …" [--appliquer]` | Efface les données d'un client qui le demande |
+| `npm run client:supprimer -- --telephone "06 …" [--appliquer]` | Même effet que « SUPPRIMER » écrit au bot : RDV à venir annulés, données effacées (à blanc par défaut) |
+| `npm run incompris` | Messages non compris par semaine, part des conversations, abandon, 50 derniers (lecture seule) |
 | `npm run alertes` | Détail de ce que `/surveillance` signale |
 | `npm run salon:test-acces [-- --appliquer]` | « Salon de test » : Yanis gérant, Karim salarié ; sans `--appliquer`, montre seulement |
 

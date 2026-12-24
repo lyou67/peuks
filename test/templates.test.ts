@@ -10,7 +10,7 @@ import { creationPayload, freeContent, templateContent, templateProblems, TEMPLA
 
 describe('modèles de Peuks', () => {
   it('les 10 modèles respectent les règles de Meta', () => {
-    expect(Object.keys(TEMPLATES)).toHaveLength(10);
+    expect(Object.keys(TEMPLATES)).toHaveLength(11);
     for (const t of Object.values(TEMPLATES)) expect(templateProblems(t), t.name).toEqual([]);
   });
 

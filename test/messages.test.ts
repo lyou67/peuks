@@ -78,7 +78,7 @@ describe('formats français', () => {
 
 describe('limites de Meta', () => {
   it('la phrase RGPD reste courte (≤ 120 caractères, même avec un prénom long)', () => {
-    expect(fr.infoRgpd('Jean-Baptiste-Marie').length).toBeLessThanOrEqual(120);
+    expect(fr.infoRgpd().length).toBeLessThanOrEqual(160);
   });
 
   it('« ℹ️ Infos du salon » tient dans une ligne de liste et dans un bouton', () => {

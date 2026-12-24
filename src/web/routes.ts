@@ -33,6 +33,7 @@ import {
   moveByBarber,
   type ManualError,
 } from '../agenda/manual.js';
+import { listErasedCancellations } from '../privacy/erase.js';
 import { bringBack, removeFromTeam, setManagerCuts } from '../agenda/staff.js';
 import { bilan } from '../messages/fr.js';
 import { isEmpty, loadFigures } from '../summary/figures.js';
@@ -333,7 +334,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const monday = addDays(day, 1 - isoWeekday(day));
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
     // Tout ce qui ne dépend de rien part en même temps : chaque aller-retour à la base retarde l'écran.
-    const [week, delay, waitlist, shell, pendingLates, changes] = await Promise.all([
+    const [week, delay, waitlist, shell, pendingLates, changes, erased] = await Promise.all([
       // La semaine contient le jour affiché : une seule lecture pour les deux onglets.
       loadPlanningDays(db, b.id, weekDays),
       loadDayDelay(db, b.id, day, now),
@@ -341,6 +342,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       shellFor(p),
       isToday ? listPendingLates(db, { barberId: b.id, now, policy: deps.policy }) : [],
       listPendingChanges(db, { barberId: b.id, now }),
+      listErasedCancellations(db, b.id, now),
     ]);
     const { appts, blocks, hours } = week.find((d) => d.day === day)!;
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
@@ -392,6 +394,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       imprevuSending: sending,
       changes,
       changesSending,
+      erased,
       blocks,
       defaults: { imprevuStart: isToday && nowClock < lastEnd ? nowClock : (hours[0]?.startTime.slice(0, 5) ?? '10:00'), imprevuEnd: lastEnd },
       flash,

@@ -6,6 +6,7 @@ import { buildApp } from './app.js';
 import { loadDotEnv, readConfig } from './config.js';
 import { createDb } from './db/client.js';
 import { planCheckinTick } from './delays/checkin.js';
+import { startPurge } from './privacy/jobs.js';
 import { createMetaCheck } from './monitoring/surveillance.js';
 import { createDryRunGraphApi } from './whatsapp/dry-run.js';
 import { createGraphApi } from './whatsapp/graph-api.js';
@@ -94,6 +95,8 @@ try {
   await planCheckinTick(db, systemClock());
   // Bilan du dimanche : même principe.
   await planSummaryTick(db, systemClock());
+  // Effacement quotidien des données arrivées au bout de leur durée.
+  await startPurge(db, systemClock());
   app.log.info({ pollMs: config.workerPollMs }, 'Worker de la file de tâches démarré');
   if (config.whatsappDryRun) {
     app.log.warn('MODE SIMULATION (WHATSAPP_DRY_RUN=true) : aucun message ne part chez Meta, ils s\'affichent ici.');

@@ -5,6 +5,7 @@
  *
  * RGPD : le payload contient le texte du client ; il est vidé dès que la tâche est terminée.
  */
+import { createHash } from 'node:crypto';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
 import { eventKey, handleEvent, type HandlerDeps } from '../bot/handle-event.js';
@@ -27,13 +28,16 @@ export function deserializeEvent(data: Record<string, unknown>): WebhookEvent {
   return data as unknown as WebhookEvent;
 }
 
+/** Une empreinte : l'identifiant Meta contient le numéro, il n'a rien à faire dans la clé. */
+export const webhookJobKey = (key: string) => `webhook:${createHash('sha256').update(key).digest('hex')}`;
+
 /** Enregistre l'événement dans la file. Un webhook renvoyé par Meta n'ajoute pas de 2e tâche. */
 export async function enqueueWebhookEvent(db: Db, event: WebhookEvent, clock: Clock): Promise<void> {
   await enqueue(db, {
     type: WEBHOOK_JOB,
     runAt: clock(),
     payload: { event: serializeEvent(event) },
-    dedupeKey: `webhook:${eventKey(event)}`,
+    dedupeKey: webhookJobKey(eventKey(event)),
   });
 }
 

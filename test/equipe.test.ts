@@ -54,7 +54,7 @@ describe('nouveau client', () => {
     await c.texte('wsh');
     expect(c.body()).toContain('Wesh ! Ici le WhatsApp de Salon Test');
     expect(c.body()).toContain('Avec qui ?');
-    expect(c.body()).toContain('dis-le à ton barber');
+    expect(c.body()).toContain('écris SUPPRIMER');
     expect(c.titles()).toEqual(expect.arrayContaining(['Karim', 'Yanis', 'Peu importe']));
   });
 

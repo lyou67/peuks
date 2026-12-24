@@ -34,6 +34,8 @@ export const IDS = {
   /** Ancien « Non, je garde », sans code (messages envoyés avant le 13/12/2026). */
   annulerNonAncien: 'annul_non',
   infos: 'infos',
+  supprimerOui: 'sup_oui:',
+  supprimerNon: 'sup_non',
   /** « ⏱️ Je suis en retard » : ligne du 1er message, seulement s'il a un RDV aujourd'hui. */
   retard: 'retard_client',
   // Liste d'attente : « a_plage:<jour>:<m|a|s> », « a_qui:<jour>:<plage>:<s|t> »
@@ -197,7 +199,7 @@ export function welcomeScreen(opts: {
   const infoRow = !infoMode && salonInfo !== null;
   const hasUpcoming = upcoming.length > 0;
 
-  const rgpd = withRgpd ? `\n${fr.infoRgpd(barberName)}` : null;
+  const rgpd = withRgpd ? `\n${fr.infoRgpd()}` : null;
   const key = (kind: string) => keyOf(`${infoMode ? 'fiche_salon' : 'accueil'}_${kind}${withRgpd ? '+info_rgpd' : ''}`, prefix);
   const intro = infoMode ? `${salonInfo}\n` : fr.bonjour(barberName, opts.greeting ?? undefined);
   const monRdvRows: ListRow[] = [
@@ -585,6 +587,20 @@ export function confirmCancelScreen(appt: UpcomingAppointment, token: string, pr
   };
 }
 
+export function eraseConfirmScreen(token: string): Screen {
+  return {
+    key: 'suppression_confirmation',
+    content: {
+      type: 'buttons',
+      body: fr.suppression.question,
+      buttons: [
+        { id: `${IDS.supprimerOui}${token}`, title: fr.suppression.oui },
+        { id: IDS.supprimerNon, title: fr.suppression.non },
+      ],
+    },
+  };
+}
+
 export function cancelledScreen(appt: { startsAt: Date }): Screen {
   return { key: 'annulation_faite', content: { type: 'text', body: fr.annule(appt.startsAt) } };
 }
@@ -603,7 +619,7 @@ export interface BarberChoice {
   absent: boolean;
 }
 
-const RGPD = (withRgpd: boolean) => (withRgpd ? `\n${fr.infoRgpd(fr.equipe.tonBarber)}` : null);
+const RGPD = (withRgpd: boolean) => (withRgpd ? `\n${fr.infoRgpd()}` : null);
 const rgpdKey = (base: string, withRgpd: boolean) => (withRgpd ? `${base}+info_rgpd` : base);
 
 /** « Avec Luffy comme d'habitude ? » [Oui] [Autre barber] (+ « Mon RDV » ou « Infos du salon »). */

@@ -2,8 +2,9 @@
  * Traitement d'un événement webhook (APRÈS la réponse 200 à Meta).
  *
  * - message texte ou clic (bouton / liste) → parcours de réservation (src/bot/flow.ts) ;
- * - autre type (image, vocal, sticker…) → on enregistre, on ne répond pas (dans le doute, le
- *   bot se tait et laisse le barber répondre) ;
+ * - vocal ou photo → parcours aussi (il dit une fois qu'il ne les lit pas), sauf sur le numéro
+ *   habituel d'un barber hors parcours ;
+ * - autre type (sticker, vidéo…) → on enregistre, on ne répond pas ;
  * - statut (sent, delivered, read, failed) → on met à jour outbound_messages, sans répondre.
  */
 import { and, eq, sql } from 'drizzle-orm';
@@ -17,6 +18,9 @@ import { handleBarberButton } from './barber-buttons.js';
 import { handleClientMessage } from './flow.js';
 import { loadTeam } from '../agenda/team.js';
 import { attachManualAppointments } from '../agenda/manual.js';
+import { isDedicatedNumber } from '../incompris/record.js';
+import { hidden } from '../privacy/erase.js';
+import { IDS } from './screens.js';
 import type { Policy } from '../reminders/rules.js';
 
 /** Valeur par défaut de MAX_BOT_MESSAGES_PER_BOOKING. */
@@ -50,6 +54,7 @@ async function findNumber(db: Db, phoneNumberId: string) {
       id: whatsappNumbers.id,
       phoneNumberId: whatsappNumbers.phoneNumberId,
       barberId: whatsappNumbers.barberId,
+      kind: whatsappNumbers.kind,
       barberActive: barbers.active,
       barberStatus: barbers.status,
       salonId: salons.id,
@@ -74,8 +79,22 @@ async function findNumber(db: Db, phoneNumberId: string) {
   return row ?? null;
 }
 
-export async function handleEvent(deps: HandlerDeps, event: WebhookEvent): Promise<void> {
+export async function handleEvent(deps: HandlerDeps, incoming: WebhookEvent): Promise<void> {
   const { db, log } = deps;
+  // Après un effacement, les identifiants Meta (qui contiennent le numéro) ne sont gardés que sous
+  // forme d'empreinte : on reconnaît ce qui revient sans jamais le réécrire en clair.
+  let event = incoming;
+  const erasedId = hidden(incoming.wamid);
+  if (incoming.kind === 'message') {
+    const [gone] = await db.select({ id: inboundEvents.id }).from(inboundEvents).where(eq(inboundEvents.eventKey, erasedId));
+    if (gone) {
+      log.info({ kind: incoming.kind }, 'Événement déjà traité (client effacé), ignoré');
+      return;
+    }
+  } else {
+    const [sent] = await db.select({ id: outboundMessages.id }).from(outboundMessages).where(eq(outboundMessages.wamid, erasedId));
+    if (sent) event = { ...incoming, wamid: erasedId };
+  }
   const number = await findNumber(db, event.phoneNumberId);
 
   // 1) Idempotence : un événement déjà TRAITÉ est ignoré. Un événement enregistré mais pas fini
@@ -195,6 +214,15 @@ async function handleMessage(
   }
   const numberBarberId = off ? null : number.barberId;
 
+  // « Oui, supprimer » d'une personne déjà effacée (double clic) : on ne recrée pas sa fiche.
+  if (event.content.type === 'button_reply' && (event.content.id.startsWith(IDS.supprimerOui) || event.content.id === IDS.supprimerNon)) {
+    const [known] = await db
+      .select({ id: clients.id })
+      .from(clients)
+      .where(and(eq(clients.whatsappNumberId, number.id), eq(clients.waId, event.from)));
+    if (!known) return;
+  }
+
   // Client : créé au premier message, rattaché au numéro WhatsApp du barber.
   const [client] = await db
     .insert(clients)
@@ -222,7 +250,7 @@ async function handleMessage(
   }
 
   const content = event.content;
-  if (content.type === 'unsupported') {
+  if (content.type === 'unsupported' && content.rawType !== 'audio' && content.rawType !== 'image') {
     log.info({ type: content.rawType }, 'Type de message non géré : enregistré, pas de réponse');
     return;
   }
@@ -255,7 +283,7 @@ async function handleMessage(
       maxBotMessages: deps.maxBotMessagesPerBooking ?? DEFAULT_MAX_BOT_MESSAGES_PER_BOOKING,
       ...(deps.policy ? { policy: deps.policy } : {}),
       publicBaseUrl: deps.publicBaseUrl,
-      number: { id: number.id, phoneNumberId: number.phoneNumberId, barberId: numberBarberId },
+      number: { id: number.id, phoneNumberId: number.phoneNumberId, barberId: numberBarberId, dedicated: isDedicatedNumber(number.kind) },
       team,
       sendKeyPrefix: `reply:${event.wamid}`,
       salon: { id: number.salonId, ...number.salon },
