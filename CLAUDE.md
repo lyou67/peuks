@@ -270,7 +270,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
-| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026) — migration `0013` **pas encore appliquée** sur Supabase, **pas en ligne** |
+| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026) — migration `0013` appliquée sur Supabase le 24/12/2026, **pas en ligne** |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -363,8 +363,8 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 **Prochaine étape : l'étape 6. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
 
 ### Étape 5quinquies : mesure avant l'IA et SUPPRIMER (24/12/2026)
-- Code : `src/incompris/`, `src/privacy/` ; règles §4.8bis et §7. Migration `0013_messages_incompris_et_effacement` (table `misunderstood_messages` avec RLS, `appointments.client_erased_at`, `conversations.vocal_noticed` / `photo_noticed`).
-- **Mise en ligne, dans l'ordre** : migration sur Supabase, puis push du bot **et** publication du site en même temps.
+- Code : `src/incompris/`, `src/privacy/` ; règles §4.8bis et §7. Migration `0013_messages_incompris_et_effacement` (table `misunderstood_messages` avec RLS, `appointments.client_erased_at`, `conversations.vocal_noticed` / `photo_noticed`) : **appliquée sur Supabase le 24/12/2026** (table, contraintes, colonnes et RLS vérifiés).
+- **Mise en ligne** : push du bot **et** publication du site en même temps (accord du porteur du projet avant).
 - Modèle utility **`peuks_rdv_annule`** à soumettre (`npm run meta:templates -- soumettre`) ; en attendant son approbation, le barber le voit sur son écran.
 - Limites : un contact exclu par le barber n'a pas de réponse à SUPPRIMER (passer par `client:supprimer`) ; sur Instagram, à faire à l'étape 6.
 
