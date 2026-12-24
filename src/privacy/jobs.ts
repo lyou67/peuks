@@ -1,8 +1,8 @@
 /** Tâches liées à l'effacement et à la conservation des données. */
-import { and, eq, lt } from 'drizzle-orm';
+import { and, eq, inArray, like, lt, notLike, sql } from 'drizzle-orm';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
-import { appointments, barbers, inboundEvents, jobs } from '../db/schema.js';
+import { appointments, barbers, inboundEvents, jobs, outboundMessages } from '../db/schema.js';
 import { MISUNDERSTOOD_KEEP_DAYS, purgeMisunderstood } from '../incompris/record.js';
 import { enqueue } from '../jobs/queue.js';
 import type { JobHandler } from '../jobs/worker.js';
@@ -18,24 +18,32 @@ export const ERASE_CONFIRM_JOB = 'suppression_confirmation';
 export const PURGE_JOB = 'purge_quotidienne';
 
 /**
- * Durée de conservation des messages reçus (type, client, date) : CELLE QUE LA PAGE DE
- * CONFIDENTIALITÉ ANNONCE. Elle n'en annonce pas encore : rien n'est effacé tant que ce n'est pas
- * décidé.
+ * Messages reçus : les durées annoncées par la page de confidentialité (décidées le 25/12/2026).
+ * Au bout de 60 jours, plus de texte ni de lien avec la personne : il reste la date, le type et le
+ * numéro du salon, pour les coûts. Au bout de 12 mois, plus rien.
  */
-export const EVENTS_KEEP_DAYS: number | null = null;
+export const MESSAGE_TEXT_DAYS = MISUNDERSTOOD_KEEP_DAYS;
+export const MESSAGE_TRACE_DAYS = 365;
 
 const DAY_MS = 24 * 60 * 60_000;
 
-export async function purge(db: Db, now: Date, eventsKeepDays: number | null = EVENTS_KEEP_DAYS): Promise<void> {
+export async function purge(db: Db, now: Date): Promise<void> {
+  const textLimit = new Date(now.getTime() - MESSAGE_TEXT_DAYS * DAY_MS);
   await purgeMisunderstood(db, now);
-  // Un message dont le traitement a échoué garde son texte dans la tâche : même durée.
+  // Les traitements terminés : un échec garde le texte, les anciennes clés l'identifiant Meta.
   await db
-    .update(jobs)
-    .set({ payload: {} })
-    .where(and(eq(jobs.type, 'webhook_event'), eq(jobs.status, 'echec'), lt(jobs.createdAt, new Date(now.getTime() - MISUNDERSTOOD_KEEP_DAYS * DAY_MS))));
-  if (eventsKeepDays !== null) {
-    await db.delete(inboundEvents).where(lt(inboundEvents.receivedAt, new Date(now.getTime() - eventsKeepDays * DAY_MS)));
-  }
+    .delete(jobs)
+    .where(and(eq(jobs.type, 'webhook_event'), inArray(jobs.status, ['fait', 'echec', 'ignore']), lt(jobs.createdAt, textLimit)));
+  // La clé d'une réponse contient l'identifiant du message reçu, donc le numéro.
+  await db
+    .update(outboundMessages)
+    .set({ sendKey: null })
+    .where(and(like(outboundMessages.sendKey, 'reply:%'), lt(outboundMessages.createdAt, textLimit)));
+  await db.delete(inboundEvents).where(lt(inboundEvents.receivedAt, new Date(now.getTime() - MESSAGE_TRACE_DAYS * DAY_MS)));
+  await db
+    .update(inboundEvents)
+    .set({ clientId: null, wamid: sql`'purge:' || ${inboundEvents.id}`, eventKey: sql`'purge:' || ${inboundEvents.id}`, error: null })
+    .where(and(notLike(inboundEvents.wamid, 'purge:%'), lt(inboundEvents.receivedAt, textLimit)));
 }
 
 const dayNumber = (instant: Date) => Math.floor(instant.getTime() / DAY_MS);

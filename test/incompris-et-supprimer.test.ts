@@ -149,18 +149,39 @@ describe('masquage et durée', () => {
       createdAt: new Date('2026-10-01T10:00:00Z'),
     });
     await purge(h.db, h.now);
-    expect((await h.db.select().from(jobs))[0]!.payload).toEqual({});
+    expect(await h.db.select().from(jobs)).toEqual([]);
   });
 
-  it('effacés après 60 jours ; messages reçus gardés tant que la durée n’est pas décidée', async () => {
+  it('après 60 jours : plus de texte ni de lien avec la personne ; date, type et numéro gardés 12 mois', async () => {
     await h.client(SAMI).texte('une coupe demain ?');
-    await h.db.update(misunderstoodMessages).set({ createdAt: new Date('2026-10-01T10:00:00Z') });
-    await h.db.update(inboundEvents).set({ receivedAt: new Date('2026-10-01T10:00:00Z') });
-    await purge(h.db, h.now);
+    const at = (days: number) => new Date(h.now.getTime() - days * 24 * 60 * 60_000);
+    const age = async (days: number) => {
+      await h.db.update(misunderstoodMessages).set({ createdAt: at(days) });
+      await h.db.update(inboundEvents).set({ receivedAt: at(days) });
+      await h.db.update(outboundMessages).set({ createdAt: at(days) });
+      await h.db.update(jobs).set({ createdAt: at(days) });
+      await purge(h.db, h.now);
+    };
+
+    await age(59);
+    expect(await recorded()).toHaveLength(1);
+    expect((await h.db.select().from(inboundEvents))[0]!.clientId).not.toBeNull();
+
+    const [before] = await h.db.select().from(inboundEvents);
+    await age(61);
     expect(await recorded()).toEqual([]);
+    const [kept] = await h.db.select().from(inboundEvents);
+    expect(kept).toMatchObject({ clientId: null, wamid: `purge:${before!.id}`, eventKey: `purge:${before!.id}`, detail: 'text', error: null });
+    expect(kept).toMatchObject({ phoneNumberId: before!.phoneNumberId, whatsappNumberId: before!.whatsappNumberId, receivedAt: at(61) });
+    expect((await h.db.select().from(outboundMessages)).map((m) => m.sendKey)).toEqual([null]);
+    expect(await h.db.select().from(jobs).where(eq(jobs.type, 'webhook_event'))).toEqual([]);
+    // Le coût des messages envoyés n'est pas touché, et repasser ne change rien.
+    expect(await h.db.select().from(outboundMessages)).toHaveLength(1);
+    await purge(h.db, h.now);
     expect(await h.db.select().from(inboundEvents)).toHaveLength(1);
-    await purge(h.db, h.now, 30);
-    expect(await h.db.select().from(inboundEvents)).toHaveLength(0);
+
+    await age(366);
+    expect(await h.db.select().from(inboundEvents)).toEqual([]);
   });
 });
 

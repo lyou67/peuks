@@ -235,18 +235,21 @@ Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gér
 
 ## 7. Données personnelles (RGPD)
 
+- **Aucun vrai client avant que la page de confidentialité soit publiée** (décidé le 25/12/2026). D'ici là, seuls le porteur du projet et son associé utilisent le bot.
 - Les numéros et prénoms des clients sont des données personnelles.
 - Premier message à un nouveau client : « On garde ton numéro et ton prénom pour tes RDV, et 60 jours les messages que je ne comprends pas. Pour tout effacer, écris SUPPRIMER. »
 - **SUPPRIMER** (le mot seul, sans tenir compte des majuscules ni des espaces) : confirmation [Oui, supprimer] [Non], puis RDV à venir annulés, places proposées à la liste d'attente, barber prévenu (sans aucune donnée du client), données effacées, confirmation. Un client n'efface que les siennes. **`npm run client:supprimer`** (à blanc par défaut) fait la même chose.
 - Effacé : sa fiche sur tous les numéros Peuks, ses messages non compris, le **prénom et le numéro saisis à la main**. Les RDV et les messages comptés restent, sans lien avec lui ; les identifiants de message Meta (ils contiennent le numéro) sont remplacés par une empreinte. Toute nouvelle donnée personnelle passe par `src/privacy/erase.ts`.
 - Messages non compris : 60 jours, base légale **intérêt légitime** (améliorer le service). Le site (`peuks-site`, page Confidentialité) et le bot doivent dire la même chose.
 - Le barber qui saisit un numéro à la main est invité à prévenir son client, qui reçoit la phrase d'information à son premier message au bot.
-- **Durée de conservation des autres données : pas encore définie** (à décider). La tâche quotidienne `purge_quotidienne` est prête : `EVENTS_KEEP_DAYS` (`src/privacy/jobs.ts`) vaut `null` tant que la page n'annonce pas de durée pour les messages reçus (type, client, date). Elle devra couvrir aussi les champs saisis à la main.
+- **Messages reçus** (décidé le 25/12/2026) : le texte est effacé au bout de **60 jours** ; au-delà on garde seulement la date, le type et le numéro du salon, **12 mois**, pour les coûts, sans lien avec la personne. Tâche quotidienne `purge_quotidienne` (`src/privacy/jobs.ts`), mêmes durées sur la page de confidentialité.
+- **Durée de conservation des autres données** (fiche client, RDV, messages envoyés, champs saisis à la main) : **pas encore définie** (à décider). Une purge future devra les couvrir.
+- Ne jamais logguer le contenu complet des messages en production au-delà du nécessaire. Pas de données perso dans les logs d'erreur.
+- Ne jamais envoyer de données clients à un service tiers non prévu.
 
 **À faire valider par l'avocat**
 - Base légale « intérêt légitime » pour l'enregistrement des messages non compris (60 jours).
-- Ne jamais logguer le contenu complet des messages en production au-delà du nécessaire. Pas de données perso dans les logs d'erreur.
-- Ne jamais envoyer de données clients à un service tiers non prévu.
+- Les durées : texte des messages 60 jours ; date, type et numéro du salon 12 mois.
 
 ---
 
@@ -364,8 +367,8 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 
 ### Étape 5quinquies : mesure avant l'IA et SUPPRIMER (24/12/2026)
 - Code : `src/incompris/`, `src/privacy/` ; règles §4.8bis et §7. Migration `0013_messages_incompris_et_effacement` (table `misunderstood_messages` avec RLS, `appointments.client_erased_at`, `conversations.vocal_noticed` / `photo_noticed`) : **appliquée sur Supabase le 24/12/2026** (table, contraintes, colonnes et RLS vérifiés).
-- **Mise en ligne** : push du bot **et** publication du site en même temps (accord du porteur du projet avant).
-- Modèle utility **`peuks_rdv_annule`** à soumettre (`npm run meta:templates -- soumettre`) ; en attendant son approbation, le barber le voit sur son écran.
+- **Mise en ligne** (décidé le 25/12/2026) : le bot maintenant, le site suivra. **Aucun vrai client avant que la page de confidentialité soit publiée** (§7). Chaque étape avec l'accord du porteur du projet.
+- Modèle utility **`peuks_rdv_annule`** : dans `meta:templates`, **pas soumis** ; le porteur du projet l'enverra avec les autres sur le vrai compte WhatsApp. En attendant, le barber voit l'annulation sur son écran.
 - Limites : un contact exclu par le barber n'a pas de réponse à SUPPRIMER (passer par `client:supprimer`) ; sur Instagram, à faire à l'étape 6.
 
 ### Étape 2 : ce qui est fait (12/12/2026)
