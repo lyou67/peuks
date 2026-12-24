@@ -438,6 +438,8 @@ export const appointments = pgTable(
     barberChangeFrom: tstz('barber_change_from'),
     /** Le client a été prévenu (message parti, ou case « J'ai prévenu »). */
     barberChangeNotifiedAt: tstz('barber_change_notified_at'),
+    /** RDV annulé parce que le client a fait effacer ses données : le barber le voit sur son écran. */
+    clientErasedAt: tstz('client_erased_at'),
     createdAt: createdAt(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },
@@ -759,11 +761,42 @@ export const conversations = pgTable('conversations', {
   doneToken: text('done_token'),
   /** Le client a déjà été ramené aux boutons à cette étape (on ne le fait qu'une fois). */
   nudged: boolean('nudged').notNull().default(false),
+  /** « Je ne lis pas encore les vocaux » / « Je ne vois pas les photos » : dit une fois, jusqu'au prochain clic. */
+  vocalNoticed: boolean('vocal_noticed').notNull().default(false),
+  photoNoticed: boolean('photo_noticed').notNull().default(false),
   botMessages: integer('bot_messages').notNull().default(0),
   flowStartedAt: tstz('flow_started_at').notNull().defaultNow(),
   lastInboundAt: tstz('last_inbound_at').notNull().defaultNow(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Messages que le bot ne comprend pas (mesure pour la future IA, CLAUDE.md §7)
+// ---------------------------------------------------------------------------
+
+/**
+ * Texte libre que le bot ne lit pas, vocal ou photo, avec l'étape du parcours. Numéros de téléphone
+ * et adresses e-mail masqués. JAMAIS l'audio ni la photo. Effacé après 60 jours, ou avec le client.
+ */
+export const misunderstoodMessages = pgTable(
+  'misunderstood_messages',
+  {
+    id: id(),
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    type: text('type').$type<'texte' | 'vocal' | 'photo'>().notNull(),
+    body: text('body'),
+    step: text('step').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('misunderstood_type_ck', sql`${t.type} in ('texte','vocal','photo')`),
+    check('misunderstood_body_ck', sql`${t.type} = 'texte' or ${t.body} is null`),
+    check('misunderstood_len_ck', sql`char_length(${t.body}) <= 500`),
+    index('misunderstood_created_idx').on(t.createdAt),
+  ],
+);
 
 // ---------------------------------------------------------------------------
 // Report vers un collègue qui a son propre numéro

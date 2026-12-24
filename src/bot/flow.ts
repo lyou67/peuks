@@ -73,7 +73,9 @@ import {
   type Conversation,
   type ConversationPatch,
 } from './conversation.js';
-import { detectGreeting } from './greeting.js';
+import { detectGreeting, isOnlyGreeting } from './greeting.js';
+import { recordMisunderstood, type MisunderstoodType } from '../incompris/record.js';
+import { eraseClient, hideSentMessage, isEraseWord } from '../privacy/erase.js';
 import * as S from './screens.js';
 
 export interface FlowContext {
@@ -83,7 +85,7 @@ export interface FlowContext {
   now: Date;
   maxBotMessages: number;
   /** `barberId` null = numéro du salon : le bot demande « Avec qui ? ». */
-  number: { id: string; phoneNumberId: string; barberId: string | null };
+  number: { id: string; phoneNumberId: string; barberId: string | null; dedicated: boolean };
   /**
    * Préfixe des clés d'envoi (« reply:<wamid reçu> ») : si le traitement d'un message est rejoué
    * par la file de tâches, les réponses déjà parties ne repartent pas.
@@ -137,6 +139,8 @@ class BookingFlow {
   private restartFlow = false;
   /** Nombre de messages envoyés pendant ce traitement (sert aux clés d'envoi). */
   private sentCount = 0;
+  /** Un parcours était commencé quand ce message est arrivé. */
+  private inFlow = false;
 
   constructor(
     private readonly ctx: FlowContext,
@@ -376,10 +380,75 @@ class BookingFlow {
     if (gone(this.state.barberId) || gone(this.state.referredFromBarberId)) this.go('aucune', { ...EMPTY_FLOW });
     this.set({ lastInboundAt: this.ctx.now });
     await this.save();
+    this.inFlow = this.state.step !== 'aucune' && this.state.step !== 'validation';
     if (content.type === 'text') await this.rememberGreeting(content.text);
 
     if (content.type === 'text') return this.onText(content.text);
     if (content.type === 'button_reply' || content.type === 'list_reply') return this.onClick(content.id);
+    return this.onMedia(content.rawType);
+  }
+
+  /** Vocal ou photo (les autres types n'arrivent pas jusqu'ici). */
+  private async onMedia(rawType: string): Promise<void> {
+    // Sur le numéro habituel d'un barber, hors parcours, c'est peut-être un message perso : silence.
+    if (!this.listens) {
+      this.ctx.log.info({ type: rawType }, 'Vocal ou photo hors parcours sur un numéro habituel : pas de réponse');
+      return;
+    }
+    const type = rawType === 'audio' ? 'vocal' : 'photo';
+    await this.record(type);
+    const said = { vocal: this.state.vocalNoticed, photo: this.state.photoNoticed };
+    if (said[type]) return;
+    const text = type === 'vocal' ? fr.vocalNonLu : fr.photoNonVue(this.current?.firstName ?? fr.equipe.tonBarber);
+    await this.resendCurrent({ tag: type, text });
+    // Après le renvoi : repartir sur le menu remet le parcours à zéro.
+    this.set({ vocalNoticed: said.vocal || type === 'vocal', photoNoticed: said.photo || type === 'photo' });
+  }
+
+  private get listens(): boolean {
+    return this.ctx.number.dedicated || this.inFlow;
+  }
+
+  /** Ce que le bot ne comprend pas, avec l'étape en cours (CLAUDE.md §7). */
+  private async record(type: MisunderstoodType, text?: string): Promise<void> {
+    if (!this.listens) return;
+    await recordMisunderstood(this.ctx.db, {
+      clientId: this.ctx.client.id,
+      type,
+      ...(text ? { text } : {}),
+      step: this.state.step,
+      now: this.ctx.now,
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // « SUPPRIMER » : le client efface ses données (les siennes seulement)
+  // -------------------------------------------------------------------------
+
+  private async askErase(): Promise<void> {
+    const token = newToken();
+    this.set({ pendingToken: token });
+    await this.send(S.eraseConfirmScreen(token), { always: true });
+  }
+
+  private async refuseErase(): Promise<void> {
+    this.go('aucune', { ...EMPTY_FLOW });
+    await this.send({ key: 'suppression_refusee', content: { type: 'text', body: fr.suppression.refus } }, { always: true });
+  }
+
+  private async confirmErase(token: string): Promise<void> {
+    // Question remplacée depuis (SUPPRIMER écrit deux fois) : on la repose.
+    if (!(await claimToken(this.ctx.db, this.state.id, token))) return this.askErase();
+    const report = await eraseClient(this.ctx.db, { waId: this.ctx.client.waId, now: this.ctx.now, apply: true });
+    // Sa fiche n'existe plus : envoi direct, puis l'identifiant du message est rendu illisible.
+    const result = await this.ctx.sender.send({
+      from: this.ctx.number,
+      to: this.ctx.client.waId,
+      category: 'service',
+      messageKey: 'suppression_faite',
+      content: { type: 'text', body: fr.suppression.faite(report.cancelled.length > 0) },
+    });
+    await hideSentMessage(this.ctx.db, result.outboundId);
   }
 
   /** Le bot reprendra cette salutation dans ses messages libres. */
@@ -391,12 +460,14 @@ class BookingFlow {
   }
 
   private async onText(text: string): Promise<void> {
+    if (isEraseWord(text)) return this.askErase();
     const code = parseReferralCode(text);
     if (code) return this.redeemCode(code);
     if (mentionsLateness(text)) {
       const late = await this.lateCandidate();
       if (late) return this.askLateMinutes(late);
     }
+    if (!isOnlyGreeting(text, this.ctx.team.map((b) => b.firstName))) await this.record('texte', text);
     const step = this.state.step;
     if (step === 'aucune' || step === 'validation') return this.showWelcome();
     if (this.state.nudged) {
@@ -416,6 +487,9 @@ class BookingFlow {
     const I = S.IDS;
     const arg = (prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : null);
     let v: string | null;
+    this.set({ vocalNoticed: false, photoNoticed: false });
+    if ((v = arg(I.supprimerOui)) !== null) return this.confirmErase(v);
+    if (id === I.supprimerNon) return this.refuseErase();
 
     // « Avec qui ? »
     if ((v = arg(I.memeBarber)) !== null || (v = arg(I.barber)) !== null) return this.chooseBarber(v);
@@ -1020,7 +1094,7 @@ class BookingFlow {
       // C'est le premier message qu'il reçoit de ce numéro : salutation et information RGPD.
       prefix: {
         tag: withRgpd ? 'code+info_rgpd' : 'code',
-        text: [fr.bonjour(barber.firstName, this.ctx.client.greeting ?? undefined), withRgpd ? fr.infoRgpd(barber.firstName) : null]
+        text: [fr.bonjour(barber.firstName, this.ctx.client.greeting ?? undefined), withRgpd ? fr.infoRgpd() : null]
           .filter(Boolean)
           .join('\n'),
       },
@@ -1172,7 +1246,7 @@ class BookingFlow {
     }
     // Son tout premier message peut être « j'ai du retard » (RDV saisi à la main par le barber).
     const withRgpd = this.ctx.client.rgpdNoticeSentAt === null;
-    const notice = withRgpd ? fr.infoRgpd(this.current?.firstName ?? fr.equipe.tonBarber) : null;
+    const notice = withRgpd ? fr.infoRgpd() : null;
     await this.sendWithRgpd(S.lateMinutesScreen(late, notice), withRgpd, { appointmentId: late.id });
   }
 

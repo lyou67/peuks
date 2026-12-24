@@ -45,6 +45,7 @@ export const TEMPLATES = {
   imprevu: def('imprevu', 'peuks_imprevu'),
   verifRetard: def('verifRetard', 'peuks_verif_retard'),
   retardClient: def('retardClient', 'peuks_retard_client'),
+  rdvAnnuleBarber: def('rdvAnnuleBarber', 'peuks_rdv_annule'),
   bilanSemaine: def('bilanSemaine', 'peuks_bilan_semaine'),
   bilanGerant: def('bilanGerant', 'peuks_bilan_gerant'),
   bilanFauteuils: def('bilanFauteuils', 'peuks_bilan_fauteuils'),

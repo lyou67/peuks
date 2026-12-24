@@ -14,6 +14,7 @@ import { clientLateHandlers } from './delays/client-late.js';
 import { appFileRoutes } from './web/app-files.js';
 import { publicRoutes } from './web/public.js';
 import { IMPREVU_JOB, imprevuHandler } from './imprevu/imprevu.js';
+import { privacyHandlers } from './privacy/jobs.js';
 import { findAlerts } from './monitoring/surveillance.js';
 import { enqueueWebhookEvent, WEBHOOK_JOB, webhookJobHandler } from './jobs/webhook-job.js';
 import { createWorker, type JobHandler } from './jobs/worker.js';
@@ -109,6 +110,7 @@ export function buildApp(deps: AppDeps) {
       [IMPREVU_JOB]: imprevuHandler({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       [BARBER_CHANGE_JOB]: barberChangeHandler({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       [CHECKIN_JOB]: checkinHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
+      ...privacyHandlers({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       ...summaryHandlers({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       ...deps.jobHandlers,
       [WEBHOOK_JOB]: webhookJobHandler(handlerDeps),

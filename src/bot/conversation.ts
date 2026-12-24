@@ -31,6 +31,8 @@ export const EMPTY_FLOW = {
   appointmentId: null,
   pendingToken: null,
   nudged: false,
+  vocalNoticed: false,
+  photoNoticed: false,
 } satisfies Required<Omit<ConversationPatch, Kept>>;
 
 export async function loadConversation(db: Db, clientId: string, now: Date): Promise<Conversation> {
