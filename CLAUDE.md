@@ -258,7 +258,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
-| 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` **pas encore appliquée** sur Supabase, pas en ligne |
+| 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026, pas en ligne |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -345,7 +345,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Installation** : `npm run salon:installer -- salons/<nom>.json` (voir README) : à blanc par défaut, n'ajoute que ce qui manque, `--remplacer horaires|prix` avec confirmation. Les fichiers `salons/*.json` ne sont pas versionnés.
 - **Surveillance** : `/surveillance` répond « ok » (200) ou « erreur » (503), à faire surveiller par UptimeRobot ; détail avec `npm run alertes`. Base, file bloquée, token, paiement ou compte Meta : tout de suite ; autres refus : 3 destinataires différents en 1 h ; tâche abandonnée : pendant 1 h (sauf si la cause est un refus de Meta, déjà compté).
 - Un barber garde toujours au moins une prestation active (sinon « RDV pas encore ouverts »).
-- Migration `0012_rdv_a_la_main` (5 colonnes sur `appointments`).
+- Migration `0012_rdv_a_la_main` (5 colonnes sur `appointments`) : **appliquée sur Supabase le 24/12/2026** (colonnes et RLS vérifiés).
 - Limites connues : un RDV déplacé dont le rappel payant est déjà parti n'en reçoit pas de second en modèle ; pas de vérification sur un vrai iPhone.
 
 **Prochaine étape : l'étape 6. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
