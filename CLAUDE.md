@@ -137,6 +137,12 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - Le barber peut exclure des contacts (famille, potes) : le bot ne leur répond jamais.
 - **Dans le doute, le bot ne répond pas** et laisse le barber répondre lui-même.
 
+### 4.8bis Ce que le bot ne comprend pas (mesure avant l'IA)
+- **Vocal** : « Je ne lis pas encore les vocaux, choisis ici 👇 ». **Photo** : « Je ne vois pas les photos, montre-la à [barber] au salon 👇 ». Puis le menu ou l'étape en cours. Une fois chacun, jusqu'au prochain clic.
+- **Numéro dédié à Peuks** (`whatsapp_numbers.kind` = `sim_dediee` ou `test`) : toujours. **Numéro habituel d'un barber** (`coexistence`) : seulement si un parcours est en cours ; sinon ni réponse ni enregistrement.
+- On enregistre (`misunderstood_messages`) : type, texte (jamais l'audio ni la photo), étape, date. Numéros et adresses e-mail masqués, 500 caractères au plus, effacé après 60 jours. Un simple bonjour et une phrase de retard reconnue ne sont pas enregistrés.
+- `npm run incompris` : par semaine, nombre, % des conversations, abandon comparé aux autres, 50 derniers messages sans nom ni numéro. « A réservé » est calculé à la lecture.
+
 ### 4.9 Bilan du dimanche
 - Envoyé sur le **WhatsApp perso**, le dimanche à 20h (réglable par salon, de 20h à 23h30). Message libre si la fenêtre de 24 h est ouverte, sinon modèle utility. **Un modèle que Meta classe en marketing n'est pas utilisé.** Semaine sans activité : pas d'envoi.
 - **Période : du dimanche 20h au dimanche 20h, heure de Paris.** Elle ne dépend pas de l'heure d'envoi : les semaines se touchent, rien ne se perd.
@@ -230,10 +236,15 @@ Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gér
 ## 7. Données personnelles (RGPD)
 
 - Les numéros et prénoms des clients sont des données personnelles.
-- Premier message à un nouveau client : une phrase courte d'information (ce qu'on garde, pourquoi, comment demander la suppression).
-- Suppression des données d'un client sur demande : `npm run client:supprimer` (à blanc par défaut). Elle efface sa fiche et le **prénom et le numéro saisis à la main** par un barber ; les RDV restent, sans nom. Toute nouvelle donnée personnelle passe par `src/privacy/erase.ts`.
+- Premier message à un nouveau client : « On garde ton numéro et ton prénom pour tes RDV, et 60 jours les messages que je ne comprends pas. Pour tout effacer, écris SUPPRIMER. »
+- **SUPPRIMER** (le mot seul, sans tenir compte des majuscules ni des espaces) : confirmation [Oui, supprimer] [Non], puis RDV à venir annulés, places proposées à la liste d'attente, barber prévenu (sans aucune donnée du client), données effacées, confirmation. Un client n'efface que les siennes. **`npm run client:supprimer`** (à blanc par défaut) fait la même chose.
+- Effacé : sa fiche sur tous les numéros Peuks, ses messages non compris, le **prénom et le numéro saisis à la main**. Les RDV et les messages comptés restent, sans lien avec lui ; les identifiants de message Meta (ils contiennent le numéro) sont remplacés par une empreinte. Toute nouvelle donnée personnelle passe par `src/privacy/erase.ts`.
+- Messages non compris : 60 jours, base légale **intérêt légitime** (améliorer le service). Le site (`peuks-site`, page Confidentialité) et le bot doivent dire la même chose.
 - Le barber qui saisit un numéro à la main est invité à prévenir son client, qui reçoit la phrase d'information à son premier message au bot.
-- **Aucune durée de conservation n'est encore définie** (à décider). Une future purge devra couvrir aussi les champs saisis à la main.
+- **Durée de conservation des autres données : pas encore définie** (à décider). La tâche quotidienne `purge_quotidienne` est prête : `EVENTS_KEEP_DAYS` (`src/privacy/jobs.ts`) vaut `null` tant que la page n'annonce pas de durée pour les messages reçus (type, client, date). Elle devra couvrir aussi les champs saisis à la main.
+
+**À faire valider par l'avocat**
+- Base légale « intérêt légitime » pour l'enregistrement des messages non compris (60 jours).
 - Ne jamais logguer le contenu complet des messages en production au-delà du nécessaire. Pas de données perso dans les logs d'erreur.
 - Ne jamais envoyer de données clients à un service tiers non prévu.
 
@@ -259,6 +270,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
+| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026) — migration `0013` **pas encore appliquée** sur Supabase, **pas en ligne** |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -349,6 +361,12 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Limites connues : un RDV déplacé dont le rappel payant est déjà parti n'en reçoit pas de second en modèle ; pas de vérification sur un vrai iPhone.
 
 **Prochaine étape : l'étape 6. Restent aussi : finir 4C (test sur un vrai téléphone), vérifier le 1er bilan réel, puis l'étape 6.**
+
+### Étape 5quinquies : mesure avant l'IA et SUPPRIMER (24/12/2026)
+- Code : `src/incompris/`, `src/privacy/` ; règles §4.8bis et §7. Migration `0013_messages_incompris_et_effacement` (table `misunderstood_messages` avec RLS, `appointments.client_erased_at`, `conversations.vocal_noticed` / `photo_noticed`).
+- **Mise en ligne, dans l'ordre** : migration sur Supabase, puis push du bot **et** publication du site en même temps.
+- Modèle utility **`peuks_rdv_annule`** à soumettre (`npm run meta:templates -- soumettre`) ; en attendant son approbation, le barber le voit sur son écran.
+- Limites : un contact exclu par le barber n'a pas de réponse à SUPPRIMER (passer par `client:supprimer`) ; sur Instagram, à faire à l'étape 6.
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
