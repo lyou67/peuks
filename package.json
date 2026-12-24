@@ -27,7 +27,8 @@
     "client:supprimer": "tsx scripts/client-supprimer.ts",
     "salon:installer": "tsx scripts/salon-installer.ts",
     "alertes": "tsx scripts/alerts.ts",
-    "incompris": "tsx scripts/incompris.ts"
+    "incompris": "tsx scripts/incompris.ts",
+    "essai": "tsx scripts/essai-ecran.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

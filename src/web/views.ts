@@ -103,7 +103,7 @@ function screen(shell: Shell, v: { active: TabId; title: string; body: Raw; left
     `Peuks · ${v.title}`,
     html`${installHint}${v.body}`,
     { title: shell.who, role: shell.role, left: v.left ?? null },
-    { app: true, nav },
+    { app: true, noZoom: true, nav },
   );
 }
 

@@ -44,6 +44,11 @@ export interface Header {
 export interface PageOptions {
   /** Écran barber : installable sur l'écran d'accueil. Jamais sur la page publique des clients. */
   app?: boolean;
+  /**
+   * Écran connecté seulement : ni pincement ni double appui, comme une app. La page de retard des
+   * clients et les pages ouvertes sans être connecté gardent le zoom.
+   */
+  noZoom?: boolean;
   /** Barre d'onglets du bas. */
   nav?: Raw | null;
 }
@@ -66,8 +71,9 @@ const THEME_SWITCH = `<div class="themes" id="theme" role="group" aria-label="Ap
   .join('')}</div>`;
 
 export function page(title: string, body: Raw, header: Header = { title }, options: PageOptions = {}): string {
-  return `<!doctype html><html lang="fr" data-theme="dark"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
+  const zoom = options.noZoom ? ',maximum-scale=1,user-scalable=no' : '';
+  return `<!doctype html><html lang="fr" data-theme="dark"${options.noZoom ? ' data-nozoom' : ''}><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1${zoom},viewport-fit=cover"><meta name="robots" content="noindex">
 <meta name="referrer" content="same-origin">${options.app ? APP_HEAD : ''}
 <title>${escapeHtml(title)}</title><script>${THEME_BOOT}</script>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

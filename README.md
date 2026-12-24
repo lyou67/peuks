@@ -155,6 +155,7 @@ Pour tout enlever : `npm run simulate -- collegue retirer`.
 | `npm run build` | Compile le TypeScript dans `dist/` |
 | `npm start` | Lance la version compilée (Railway) |
 | `npm test` | Tests automatiques (Vitest + Postgres en mémoire, sans Internet ni Supabase) |
+| `npm run essai` | Écran barber sur un téléphone du même Wi-Fi : base en mémoire, salon inventé, rien vers Supabase ni Meta |
 | `npm run typecheck` | Vérifie les types |
 | `npm run db:generate` | Génère une nouvelle migration après une modification de `src/db/schema.ts` |
 | `npm run db:migrate` | Applique les migrations sur la base |

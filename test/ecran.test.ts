@@ -8,6 +8,7 @@ import { parisDateTime } from '../src/agenda/time.js';
 import type { Db } from '../src/db/client.js';
 import { appointments, barbers, clients, jobs, salons, services, workingHours } from '../src/db/schema.js';
 import { createAccessLink } from '../src/web/access.js';
+import { CSS } from '../src/web/theme.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { createTestDb, fakeGraphApi, seedBarber } from './helpers.js';
 
@@ -420,5 +421,48 @@ describe('RDV ajouté à la main', () => {
     expect(page).toContain('Peuks prévient tes clients');
     expect(page).toContain('À prévenir (retard de plus de 10 min)');
     expect(waTexts(page).some((t) => t.includes('Momo') && t.includes('15h20'))).toBe(true);
+  });
+});
+
+describe('zoom et taille du texte', () => {
+  const viewport = (body: string) => /<meta name="viewport" content="([^"]*)">/.exec(body)![1]!;
+  const bloqueLeZoom = (body: string) =>
+    viewport(body).includes('maximum-scale=1,user-scalable=no') && /<html[^>]* data-nozoom>/.test(body);
+  const gardeLeZoom = (body: string) =>
+    viewport(body) === 'width=device-width,initial-scale=1,viewport-fit=cover' && !/<html[^>]* data-nozoom>/.test(body);
+
+  it('écrans connectés : pas de zoom', async () => {
+    const barber = await asBarber(karim.id);
+    const gerant = await asGerant();
+    for (const [url, cookie] of [
+      [`/ecran/barber/${karim.id}`, barber],
+      ['/ecran/reglages', barber],
+      ['/ecran/equipe', gerant],
+      ['/ecran/salon', gerant],
+      ['/ecran/bilan', gerant],
+    ] as const) {
+      const res = await get(url, cookie);
+      expect(res.statusCode, url).toBe(200);
+      expect(bloqueLeZoom(res.body), url).toBe(true);
+    }
+  });
+
+  it('page de retard des clients et pages sans connexion : le zoom reste', async () => {
+    const a = await addAppt(karim.id, 16, 0);
+    const retard = await get(`/r/${a.publicToken}`);
+    expect(retard.statusCode).toBe(200);
+    expect(gardeLeZoom(retard.body)).toBe(true);
+    for (const url of ['/r/00000000-0000-0000-0000-000000000000', '/ecran', '/b/inconnu-inconnu-inconnu-inconnu']) {
+      expect(gardeLeZoom((await get(url)).body), url).toBe(true);
+    }
+  });
+
+  it('aucun texte sous 13 px, et 16 px dans les champs (sinon l’iPhone zoome à la saisie)', () => {
+    const sizes = [...CSS.matchAll(/(?:font-size:|font:\d+ )(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
+    expect(sizes.length).toBeGreaterThan(20);
+    expect(Math.min(...sizes)).toBeGreaterThanOrEqual(13);
+    expect(CSS).toContain('input{font-size:16px;');
+    // Sans l'espace, le navigateur ignore toute la règle de police.
+    expect(CSS).toContain('font:400 16px/1.45 Geist,');
   });
 });
