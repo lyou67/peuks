@@ -243,7 +243,10 @@ Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gér
 - Messages non compris : 60 jours, base légale **intérêt légitime** (améliorer le service). Le site (`peuks-site`, page Confidentialité) et le bot doivent dire la même chose.
 - Le barber qui saisit un numéro à la main est invité à prévenir son client, qui reçoit la phrase d'information à son premier message au bot.
 - **Messages reçus** (décidé le 25/12/2026) : le texte est effacé au bout de **60 jours** ; au-delà on garde seulement la date, le type et le numéro du salon, **12 mois**, pour les coûts, sans lien avec la personne. Tâche quotidienne `purge_quotidienne` (`src/privacy/jobs.ts`), mêmes durées sur la page de confidentialité.
-- **Durée de conservation des autres données** (fiche client, RDV, messages envoyés, champs saisis à la main) : **pas encore définie** (à décider). Une purge future devra les couvrir.
+- **OBLIGATOIRE avant le premier vrai client** (décidé le 25/12/2026, pas encore codé) :
+  1. **Messages envoyés par le bot** : même règle que les reçus. Texte effacé après 60 jours ; date, type, coût et salon gardés 12 mois. Aujourd'hui le texte envoyé n'est pas enregistré, mais `outbound_messages` garde le lien au client et des identifiants Meta qui contiennent son numéro. Au moment de coder : voir ce que devient le coût par RDV (`appointment_id`).
+  2. **Remplir les `[DURÉE DE CONSERVATION]`** de la page de confidentialité pour les autres données (fiche client, RDV, champs saisis à la main) : durées **à décider**, puis purge à coder.
+  3. Publier la page de confidentialité.
 - Ne jamais logguer le contenu complet des messages en production au-delà du nécessaire. Pas de données perso dans les logs d'erreur.
 - Ne jamais envoyer de données clients à un service tiers non prévu.
 
@@ -273,7 +276,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
-| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026) — migration `0013` appliquée sur Supabase le 24/12/2026, **pas en ligne** |
+| 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026, 680 tests) — migration `0013` appliquée sur Supabase le 24/12/2026 — en ligne le 25/12/2026 — à finir : essai sur téléphone ; avant le premier vrai client : §7 |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
