@@ -190,6 +190,8 @@ export const fr = {
   plusTot: '◂ Plus tôt',
   avant: (instant: Date) => `Avant ${heure(instant)}`,
   autreJour: 'Autre jour',
+  toutesLesHeures: 'Toutes les heures',
+  deA: (premier: Date, dernier: Date) => `De ${heure(premier)} à ${heure(dernier)}`,
 
   // Liste d'attente (le barber est complet)
   ligneAttente: 'Me prévenir 🔔',

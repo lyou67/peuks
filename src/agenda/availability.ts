@@ -1,10 +1,21 @@
 /**
  * Lecture de l'agenda d'un barber en base, puis calcul des créneaux libres (slots.ts).
  */
-import { and, eq, gt, inArray, lt, ne } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, min, ne } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { appointments, timeBlocks, workingHours } from '../db/schema.js';
-import { computeDaySlots, HORIZON_DAYS, listBookableDays, worksOn, type BookableDay, type Interval, type SlotRules } from './slots.js';
+import { appointments, services, timeBlocks, workingHours } from '../db/schema.js';
+import {
+  computeDaySlotDetails,
+  computeDaySlots,
+  HORIZON_DAYS,
+  isFree,
+  listBookableDays,
+  worksOn,
+  type BookableDay,
+  type DaySlot,
+  type Interval,
+  type SlotRules,
+} from './slots.js';
 import { addDays, parisDate, parisDateTime } from './time.js';
 
 /** Statuts qui occupent le créneau (les mêmes que la contrainte anti double réservation). */
@@ -29,7 +40,7 @@ async function loadRulesAndBlocks(db: Db, q: Query, fromDate: string, toDate: st
   const from = parisDateTime(fromDate, 0);
   const to = parisDateTime(addDays(toDate, 1), 0);
 
-  const [hours, blocks, appts] = await Promise.all([
+  const [hours, blocks, appts, [shortest]] = await Promise.all([
     db
       .select({ weekday: workingHours.weekday, startTime: workingHours.startTime, endTime: workingHours.endTime })
       .from(workingHours)
@@ -50,6 +61,10 @@ async function loadRulesAndBlocks(db: Db, q: Query, fromDate: string, toDate: st
           q.ignoreAppointmentId ? ne(appointments.id, q.ignoreAppointmentId) : undefined,
         ),
       ),
+    db
+      .select({ minutes: min(services.durationMinutes) })
+      .from(services)
+      .where(and(eq(services.barberId, q.barber.id), eq(services.active, true))),
   ]);
 
   return {
@@ -59,6 +74,7 @@ async function loadRulesAndBlocks(db: Db, q: Query, fromDate: string, toDate: st
       busy: [...blocks, ...appts],
       durationMinutes: q.durationMinutes,
       stepMinutes: q.barber.slotStepMinutes,
+      minServiceMinutes: shortest?.minutes ?? undefined,
       notBefore: new Date(q.now.getTime() + q.barber.minBookingNoticeMinutes * 60_000),
     },
   };
@@ -93,19 +109,27 @@ export async function findBookableDays(db: Db, q: Query): Promise<BookableDay[]>
   return listBookableDays(today, rules);
 }
 
-/** Créneaux libres d'un jour donné (date locale). Vide si le jour est passé ou hors horizon. */
-export async function findDaySlots(db: Db, q: Query, date: string): Promise<Date[]> {
+/** Créneaux à proposer un jour donné (date locale), avec ceux qui collent. Vide hors horizon. */
+export async function findDaySlotDetails(db: Db, q: Query, date: string): Promise<DaySlot[]> {
   const today = parisDate(q.now);
   if (date < today || date > addDays(today, HORIZON_DAYS - 1)) return [];
   const rules = await loadRules(db, q, date, date);
-  return computeDaySlots(date, rules);
+  return computeDaySlotDetails(date, rules);
+}
+
+/** Les mêmes, heures seulement. */
+export async function findDaySlots(db: Db, q: Query, date: string): Promise<Date[]> {
+  return (await findDaySlotDetails(db, q, date)).map((s) => s.start);
 }
 
 /**
- * Ce début de créneau est-il toujours proposable ? (dans les horaires, sur la grille, pas
- * bloqué, pas pris, assez loin dans le futur). Revérifié au moment du « Oui ».
+ * Cette heure est-elle toujours prenable ? Dans les horaires, pas bloquée, pas prise, assez loin
+ * dans le futur. Revérifié au moment du « Oui » et de « Je la prends ». La grille et la règle du
+ * petit trou ne comptent pas ici : elles ne servent qu'à choisir quoi proposer.
  */
 export async function isSlotAvailable(db: Db, q: Query, start: Date): Promise<boolean> {
-  const slots = await findDaySlots(db, q, parisDate(start));
-  return slots.some((s) => s.getTime() === start.getTime());
+  const date = parisDate(start);
+  const today = parisDate(q.now);
+  if (date < today || date > addDays(today, HORIZON_DAYS - 1)) return false;
+  return isFree(start, await loadRules(db, q, date, date));
 }

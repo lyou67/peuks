@@ -100,9 +100,15 @@ describe('la liste des jours', () => {
     await c.choix('Mardi 15 déc.');
     expect(c.body()).toContain('Karim est complet mardi 15 déc.');
     expect(c.body()).toContain('Yanis a de la place au salon');
-    expect(c.titles()).toEqual(expect.arrayContaining(['10h', 'Plus tard ▸', '🔔 Préviens-moi', 'Autre jour']));
+    expect(c.titles()).toEqual(expect.arrayContaining(['10h', 'Toutes les heures', '🔔 Préviens-moi', 'Autre jour']));
     expect(JSON.stringify(c.last())).toContain('Yanis · 22 €');
     expect(await mine()).toHaveLength(0);
+
+    await c.choix('Toutes les heures');
+    expect(c.titles()).toEqual(expect.arrayContaining(['10h30', 'Plus tard ▸', '🔔 Préviens-moi', 'Autre jour']));
+    expect(c.titles()).not.toContain('◂ Plus tôt');
+    await c.choix('Plus tard ▸');
+    expect(c.titles()).toContain('◂ Plus tôt');
   });
 
   it('personne de libre : pas de report', async () => {

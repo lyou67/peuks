@@ -71,9 +71,9 @@ Ensuite, `WHATSAPP_DRY_RUN=true` dans `.env`, `chcp 65001` puis `npm run dev`, e
 | 1 | `npm run simulate -- texte "Salut"` | Liste avec les 3 prestations (durée, prix), « ℹ️ Infos du salon » + phrase RGPD |
 | 1 bis | `npm run simulate -- choix "ℹ️ Infos du salon"` | UN message : la fiche du salon (seulement les champs remplis), puis les 3 prestations |
 | 2 | `npm run simulate -- choix Coupe` | 7 jours avec de la place, sans le jeudi off ni dimanche/lundi, + « Autre prestation » |
-| 3 | `npm run simulate -- choix 1` | 8 créneaux + « Plus tard ▸ » + « Autre jour » |
-| 4 | `npm run simulate -- choix "Plus tard ▸"`, `choix "◂ Plus tôt"`, puis `choix "Autre jour"` | La suite des créneaux (avec « ◂ Plus tôt » en tête), le retour à la 1re page, puis de nouveau les jours |
-| 5 | Choisis le mercredi (son numéro), puis `choix "Plus tard ▸"` | Ni 15h ni 15h30 (créneau bloqué) |
+| 3 | `npm run simulate -- choix 1` | 8 heures au plus + « Toutes les heures » + « Autre jour » |
+| 4 | `npm run simulate -- choix "Toutes les heures"`, `choix "Plus tard ▸"`, `choix "◂ Plus tôt"`, puis `choix "Autre jour"` | Toutes les heures de 15 en 15, la suite (avec « ◂ Plus tôt » en tête), le retour, puis de nouveau les jours |
+| 5 | Choisis le mercredi (son numéro) | 14h30 et 16h (ils touchent le créneau bloqué), ni 15h ni 15h30 |
 | 6 | `npm run simulate -- choix 1` | Récap « Mercredi … à 16h, coupe, c'est bon ? [Oui] [Changer] ». Toujours aucun RDV dans la table `appointments` |
 | 7 | `npm run simulate -- texte "plutôt 15h ?"` puis `texte "?"` | Le récap revient avec « je marche seulement avec les boutons », puis plus rien |
 | 8 | `npm run simulate -- choix Oui` | « C'est calé avec Karim ✅ » : jour, date, heure, prestation, prix, adresse. Le RDV est dans `appointments` |

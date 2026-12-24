@@ -3,7 +3,16 @@
  * Agenda type de Karim : du mardi au samedi, 10h-13h et 14h-19h.
  */
 import { describe, expect, it } from 'vitest';
-import { computeDaySlots, listBookableDays, type Interval, type SlotRules, type WorkingRange } from '../src/agenda/slots.js';
+import {
+  computeDaySlotDetails,
+  computeDaySlots,
+  isFree,
+  listBookableDays,
+  suggestSlots,
+  type Interval,
+  type SlotRules,
+  type WorkingRange,
+} from '../src/agenda/slots.js';
 import { parisDateTime, timeToMinutes } from '../src/agenda/time.js';
 
 const KARIM: WorkingRange[] = [2, 3, 4, 5, 6].flatMap((weekday) => [
@@ -59,7 +68,7 @@ describe('créneaux d’un jour', () => {
     const coupeBarbe = heures(computeDaySlots(VENDREDI, rules({ workingHours: plages, durationMinutes: 45 })));
     expect(coupeBarbe.filter(pendantLaPause)).toEqual([]);
     expect(coupeBarbe).not.toContain('12:00'); // 12h + 45 min = 12h45 : déborderait sur la pause
-    expect(coupeBarbe.slice(0, 5)).toEqual(['10:00', '10:30', '11:00', '11:30', '14:00']); // 11h30 → 12h15 : OK
+    expect(coupeBarbe.slice(0, 6)).toEqual(['10:00', '10:30', '11:00', '11:30', '11:45', '14:00']); // 11h45 finit pile à la pause
   });
 
   it('les instants sont bien en UTC (10h Paris l’hiver = 9h UTC)', () => {
@@ -68,13 +77,15 @@ describe('créneaux d’un jour', () => {
 
   it('durées variées : 45 min ne peut pas commencer à 12h30 ni à 18h30, 20 min si', () => {
     const s45 = heures(computeDaySlots(MARDI, rules({ durationMinutes: 45 })));
-    expect(s45).toHaveLength(14);
+    expect(s45).toHaveLength(15); // 14 sur la grille + 12h15, collé à la pause
+    expect(s45).toContain('12:15');
     expect(s45).toContain('12:00');
     expect(s45).not.toContain('12:30');
     expect(s45.at(-1)).toBe('18:00');
 
     const s20 = heures(computeDaySlots(MARDI, rules({ durationMinutes: 20 })));
-    expect(s20).toHaveLength(16);
+    expect(s20).toHaveLength(17);
+    expect(s20).toContain('12:40');
     expect(s20).toContain('12:30');
     expect(s20.at(-1)).toBe('18:30');
   });
@@ -112,7 +123,7 @@ describe('créneaux d’un jour', () => {
   it('RDV existants de durées différentes', () => {
     const b = [busy(MARDI, '10:00', '10:45'), busy(MARDI, '14:00', '14:20')];
     const s = heures(computeDaySlots(MARDI, rules({ busy: b })));
-    expect(s.slice(0, 2)).toEqual(['11:00', '11:30']); // 10h30 chevauche le RDV jusqu'à 10h45
+    expect(s.slice(0, 2)).toEqual(['10:45', '11:00']); // 10h30 chevauche ; 10h45 colle au RDV
     expect(s).not.toContain('14:00');
     expect(s).toContain('14:30');
   });
@@ -195,5 +206,52 @@ describe('liste des jours', () => {
   it('s’arrête à l’horizon de recherche : barber complet = liste vide', () => {
     const toutBloque: Interval = { start: at('2026-12-01', '00:00'), end: at('2027-03-01', '00:00') };
     expect(listBookableDays('2026-12-14', rules({ busy: [toutBloque] }))).toEqual([]);
+  });
+});
+
+describe('créneaux collés, petits trous et première liste', () => {
+  const touching = (over: Partial<SlotRules>) => heures(computeDaySlotDetails(MARDI, rules(over)).filter((s) => s.touching).map((s) => s.start));
+  /** Comme chez Karim : grille de 15 min, sa plus courte prestation dure 20 min. */
+  const quart = (over: Partial<SlotRules> = {}) => rules({ stepMinutes: 15, minServiceMinutes: 20, ...over });
+
+  it('journée vide : l’ouverture et les deux bords de la pause collent, pas la fermeture', () => {
+    expect(touching({})).toEqual(['10:00', '12:30', '14:00']);
+  });
+
+  it('autour d’un RDV à une heure quelconque : collé avant et après, arrondi à 5 min', () => {
+    const b = [busy(MARDI, '11:07', '11:33')];
+    expect(touching({ busy: b })).toEqual(['10:00', '10:35', '11:35', '12:30', '14:00']);
+  });
+
+  it('on ne propose pas un créneau qui laisse un trou trop court pour toute prestation', () => {
+    const vide = heures(computeDaySlots(MARDI, quart()));
+    expect(vide).not.toContain('10:15'); // 15 min perdues avant
+    expect(vide).not.toContain('12:15'); // 15 min perdues avant la pause
+    expect(vide).toContain('10:30');
+    const apres = heures(computeDaySlots(MARDI, quart({ busy: [busy(MARDI, '10:00', '10:30')] })));
+    expect(apres[0]).toBe('10:30');
+    expect(apres).not.toContain('10:45');
+  });
+
+  it('sauf s’il n’y a rien d’autre : la règle ne rend jamais une journée complète', () => {
+    // Seul reste 10h-10h40, pour 30 min : 10h laisse 10 min derrière, 10h10 10 min devant.
+    const b = [busy(MARDI, '10:40', '19:00')];
+    expect(heures(computeDaySlots(MARDI, quart({ busy: b })))).toEqual(['10:00', '10:10']);
+  });
+
+  it('isFree : libre ou pas, sans grille ni préférence', () => {
+    const r = quart({ busy: [busy(MARDI, '11:00', '11:30')], notBefore: at(MARDI, '10:05') });
+    expect(isFree(at(MARDI, '10:20'), r)).toBe(true); // hors grille, et laisse 10 min derrière : libre quand même
+    expect(isFree(at(MARDI, '10:45'), r)).toBe(false); // chevauche
+    expect(isFree(at(MARDI, '12:45'), r)).toBe(false); // déborde sur la pause
+    expect(isFree(at(MARDI, '10:00'), r)).toBe(false); // trop tôt
+  });
+
+  it('première liste : 8 heures au plus, les collées et des heures rondes réparties', () => {
+    expect(heures(suggestSlots(computeDaySlotDetails(MARDI, quart()), 8))).toEqual([
+      '10:00', '11:00', '12:30', '14:00', '15:00', '16:00', '17:00', '18:00',
+    ]);
+    const peu = computeDaySlotDetails(MARDI, rules({ busy: [busy(MARDI, '10:00', '17:00')] }));
+    expect(heures(suggestSlots(peu, 8))).toEqual(['17:00', '17:30', '18:00', '18:30']);
   });
 });

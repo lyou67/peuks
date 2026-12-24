@@ -35,7 +35,8 @@ import {
   type UpcomingAppointment,
   type WriteResult,
 } from '../agenda/appointments.js';
-import { findBookableDays, findDaySlots, findFullDays, isSlotAvailable } from '../agenda/availability.js';
+import { findBookableDays, findDaySlotDetails, findDaySlots, findFullDays, isSlotAvailable } from '../agenda/availability.js';
+import { suggestSlots } from '../agenda/slots.js';
 import { publicUrlFor } from '../agenda/public-link.js';
 import {
   candidatesFor,
@@ -795,7 +796,8 @@ class BookingFlow {
   private async showSlots(service: S.ServiceInfo, date: string, page: number, prefix?: S.Prefix): Promise<void> {
     if (this.state.anyBarber) this.set({ barberId: null });
     const team = this.state.anyBarber ? await this.teamSlots(service, date) : null;
-    const slots = team ? team.map((s) => s.start) : await findDaySlots(this.ctx.db, this.query(service.durationMinutes), date);
+    const details = team ?? (await findDaySlotDetails(this.ctx.db, this.query(service.durationMinutes), date));
+    const slots = details.map((s) => s.start);
     if (slots.length === 0) {
       // Devenu complet : un collègue a peut-être de la place.
       if (!team && (await this.referralDays(service, [date])).length > 0) return this.showReferral(date, 0, prefix);
@@ -807,7 +809,8 @@ class BookingFlow {
           return fr.report.avecPrix(s.barber.firstName, s.service.priceCents);
         }
       : undefined;
-    const screen = S.slotsScreen({ service, date, slots, page, describe, prefix });
+    const suggested = suggestSlots(details, S.SLOTS_FIRST_PAGE);
+    const screen = S.slotsScreen({ service, date, slots, suggested, page, describe, prefix });
     this.go('creneau', { day: date, page: screen.page, slotStartsAt: null, pendingToken: null });
     await this.send(screen);
   }
@@ -1005,7 +1008,10 @@ class BookingFlow {
     const screen = S.referralScreen({
       date,
       fullBarberName: origin.firstName,
-      colleagues: options.map((o) => ({ id: o.barber.id, name: o.barber.firstName, priceCents: o.service.priceCents, slots: o.slots })),
+      colleagues: options.map((o) => {
+        const suggested = suggestSlots(o.details, S.referralPageSize(options.length));
+        return { id: o.barber.id, name: o.barber.firstName, priceCents: o.service.priceCents, slots: o.slots, suggested };
+      }),
       page,
       prefix,
     });

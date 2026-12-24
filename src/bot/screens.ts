@@ -426,35 +426,48 @@ export function waitlistDoneScreen(text: string): Screen {
 export const offerLostScreen = (): Screen => ({ key: 'offre_deja_prise', content: { type: 'text', body: fr.offreDejaPrise } });
 export const offerExpiredScreen = (): Screen => ({ key: 'offre_expiree', content: { type: 'text', body: fr.offreExpiree } });
 
-/** Créneaux d'un jour par pages : « ◂ Plus tôt » (pages suivantes), heures, « Plus tard ▸ », « Autre jour ». */
+/**
+ * Créneaux d'un jour. D'abord la sélection (`suggested`) puis « Toutes les heures » ; ensuite toutes les
+ * heures par pages : « ◂ Plus tôt » (pages suivantes), heures, « Plus tard ▸ », « Autre jour ».
+ */
 export function slotsScreen(opts: {
   service: ServiceInfo;
   date: string;
   slots: Date[];
+  /** La première liste (suggestSlots). Absente, ou aussi longue que `slots` : pas de sélection. */
+  suggested?: Date[];
   page: number;
   /** « Peu importe » : « avec Yanis · 20 € » sous chaque heure. */
   describe?: (start: Date) => string;
   prefix?: Prefix;
 }): Screen & { page: number } {
   const { service, date, slots, describe, prefix } = opts;
-  const lastPage = slotsLastPage(slots.length);
+  const short = opts.suggested && opts.suggested.length < slots.length ? opts.suggested : null;
+  // Avec une sélection, elle est la page 0 et les pages de toutes les heures commencent à 1.
+  const offset = short ? 1 : 0;
+  const lastPage = offset + slotsLastPage(slots.length);
   const page = Math.min(Math.max(opts.page, 0), lastPage);
-  const start = slotsPageStart(page);
-  const shown = slots.slice(start, start + (page === 0 ? SLOTS_FIRST_PAGE : SLOTS_NEXT_PAGES));
+  const slotRow = (s: Date) => ({
+    id: `${IDS.creneau}${s.toISOString()}`,
+    title: heure(s),
+    ...(describe ? { description: cut(describe(s), LIMITS.list.rowDescription) } : {}),
+  });
 
   const rows: ListRow[] = [];
-  if (page > 0) {
-    rows.push({ id: `${IDS.pageCreneaux}${page - 1}`, title: fr.plusTot, description: fr.avant(shown[0]!) });
-  }
-  rows.push(
-    ...shown.map((s) => ({
-      id: `${IDS.creneau}${s.toISOString()}`,
-      title: heure(s),
-      ...(describe ? { description: cut(describe(s), LIMITS.list.rowDescription) } : {}),
-    })),
-  );
-  if (page < lastPage) {
-    rows.push({ id: `${IDS.pageCreneaux}${page + 1}`, title: fr.plusTard, description: fr.apres(shown.at(-1)!) });
+  if (short && page === 0) {
+    rows.push(...short.map(slotRow));
+    rows.push({ id: `${IDS.pageCreneaux}1`, title: fr.toutesLesHeures, description: fr.deA(slots[0]!, slots.at(-1)!) });
+  } else {
+    const index = page - offset;
+    const start = slotsPageStart(index);
+    const shown = slots.slice(start, start + (index === 0 ? SLOTS_FIRST_PAGE : SLOTS_NEXT_PAGES));
+    if (index > 0) {
+      rows.push({ id: `${IDS.pageCreneaux}${page - 1}`, title: fr.plusTot, description: fr.avant(shown[0]!) });
+    }
+    rows.push(...shown.map(slotRow));
+    if (page < lastPage) {
+      rows.push({ id: `${IDS.pageCreneaux}${page + 1}`, title: fr.plusTard, description: fr.apres(shown.at(-1)!) });
+    }
   }
   rows.push({ id: IDS.autreJour, title: fr.autreJour });
 
@@ -717,25 +730,28 @@ export function myAppointmentScreen(opts: { upcoming: UpcomingAppointment[]; lat
 // ---------------------------------------------------------------------------
 
 /** Heures par collègue et par page : 6 s'il est seul, 3 chacun s'ils sont deux. */
-const referralPageSize = (colleagues: number) => (colleagues === 1 ? 6 : 3);
+export const referralPageSize = (colleagues: number) => (colleagues === 1 ? 6 : 3);
 
 /** Les créneaux des collègues ce jour-là, puis « Préviens-moi » et « Autre jour ». */
 export function referralScreen(opts: {
   date: string;
   fullBarberName: string;
-  colleagues: { id: string; name: string; priceCents: number; slots: Date[] }[];
+  /** `suggested` : la sélection de chacun, montrée en premier (voir slotsScreen). */
+  colleagues: { id: string; name: string; priceCents: number; slots: Date[]; suggested?: Date[] }[];
   page: number;
   prefix?: Prefix;
 }): Screen & { page: number } {
   const { date, fullBarberName, colleagues, prefix } = opts;
   const size = referralPageSize(colleagues.length);
-  const lastPage = Math.max(0, ...colleagues.map((c) => Math.ceil(c.slots.length / size) - 1));
+  const short = colleagues.some((c) => c.suggested && c.suggested.length < c.slots.length);
+  const offset = short ? 1 : 0;
+  const lastPage = offset + Math.max(0, ...colleagues.map((c) => Math.ceil(c.slots.length / size) - 1));
   const page = Math.min(Math.max(opts.page, 0), lastPage);
 
   const sections: ListSection[] = colleagues
     .map((c) => ({
       title: cut(fr.report.section(c.name, c.priceCents), LIMITS.list.sectionTitle),
-      rows: c.slots.slice(page * size, (page + 1) * size).map((s) => ({
+      rows: (short && page === 0 ? (c.suggested ?? c.slots.slice(0, size)) : c.slots.slice((page - offset) * size, (page - offset + 1) * size)).map((s) => ({
         id: `${IDS.creneauReport}${c.id}:${s.toISOString()}`,
         title: heure(s),
         description: cut(fr.report.avecPrix(c.name, c.priceCents), LIMITS.list.rowDescription),
@@ -746,8 +762,8 @@ export function referralScreen(opts: {
   sections.push({
     title: fr.report.sinon,
     rows: [
-      ...(page > 0 ? [{ id: `${IDS.pageReport}${date}:${page - 1}`, title: fr.plusTot }] : []),
-      ...(page < lastPage ? [{ id: `${IDS.pageReport}${date}:${page + 1}`, title: fr.plusTard }] : []),
+      ...(page > offset ? [{ id: `${IDS.pageReport}${date}:${page - 1}`, title: fr.plusTot }] : []),
+      ...(page < lastPage ? [{ id: `${IDS.pageReport}${date}:${page + 1}`, title: short && page === 0 ? fr.toutesLesHeures : fr.plusTard }] : []),
       { id: `${IDS.attenteSeul}${date}`, title: fr.report.prevenir, description: cut(fr.report.prevenirDescription(fullBarberName, date), LIMITS.list.rowDescription) },
       { id: IDS.autreJour, title: fr.autreJour },
     ],

@@ -3,7 +3,8 @@
  * côtés, ni imprévu ni congé ce jour-là, et au moins un créneau libre. Au plus 2, classés par leur
  * premier créneau libre.
  */
-import { findDaySlots } from '../agenda/availability.js';
+import { findDaySlotDetails } from '../agenda/availability.js';
+import type { DaySlot } from '../agenda/slots.js';
 import { candidatesFor, findAbsences, type TeamBarber, type TeamService } from '../agenda/team.js';
 import type { Db } from '../db/client.js';
 import { canRefer } from './rules.js';
@@ -14,6 +15,7 @@ export interface ColleagueOption {
   barber: TeamBarber;
   service: TeamService;
   slots: Date[];
+  details: DaySlot[];
 }
 
 export async function findColleagueOptions(
@@ -27,8 +29,8 @@ export async function findColleagueOptions(
   const candidates = await candidatesFor(db, allowed.filter((b) => !absent.any.has(b.id)), opts.serviceName);
   const options: ColleagueOption[] = [];
   for (const c of candidates) {
-    const slots = await findDaySlots(db, { barber: c.barber, durationMinutes: c.service.durationMinutes, now: opts.now }, opts.date);
-    if (slots.length > 0) options.push({ ...c, slots });
+    const details = await findDaySlotDetails(db, { barber: c.barber, durationMinutes: c.service.durationMinutes, now: opts.now }, opts.date);
+    if (details.length > 0) options.push({ ...c, slots: details.map((s) => s.start), details });
   }
   return options
     .sort((a, b) => a.slots[0]!.getTime() - b.slots[0]!.getTime() || a.barber.firstName.localeCompare(b.barber.firstName, 'fr'))

@@ -82,7 +82,8 @@ export const MAX_SLOTS_PER_REMOVED_BLOCK = 5;
 /**
  * Un blocage (créneau bloqué, jour off, imprévu) est retiré : du temps se libère. Les 5 premiers
  * créneaux libres de la plage (pour la plus courte prestation du barber) sont proposés à la liste
- * d'attente, chacun avec ses propres offres.
+ * d'attente, chacun avec ses propres offres. Ils ne se chevauchent pas : sinon on paierait des
+ * messages pour une place qui disparaît dès que la voisine est prise.
  */
 export async function enqueueFreedRange(
   db: Db,
@@ -97,9 +98,13 @@ export async function enqueueFreedRange(
   const query = { barber, durationMinutes: shortest?.minutes ?? DEFAULT_DURATION_MINUTES, now: opts.now };
   const from = opts.start.getTime() > opts.now.getTime() ? opts.start : opts.now;
   const slots: Date[] = [];
+  const length = query.durationMinutes * MIN;
+  let takenUntil = 0;
   for (let date = parisDate(from), i = 0; date <= parisDate(opts.end) && i < 31 && slots.length < MAX_SLOTS_PER_REMOVED_BLOCK; date = addDays(date, 1), i++) {
     for (const slot of await findDaySlots(db, query, date)) {
-      if (slot >= opts.start && slot < opts.end && slots.length < MAX_SLOTS_PER_REMOVED_BLOCK) slots.push(slot);
+      if (slot < opts.start || slot >= opts.end || slot.getTime() < takenUntil || slots.length >= MAX_SLOTS_PER_REMOVED_BLOCK) continue;
+      slots.push(slot);
+      takenUntil = slot.getTime() + length;
     }
   }
   for (const slot of slots) await enqueueFreedSlot(db, { barberId: opts.barberId, startsAt: slot, eventId: `blk${opts.blockId}` }, opts.now);

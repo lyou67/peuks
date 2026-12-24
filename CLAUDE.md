@@ -91,6 +91,11 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 ### 4.2 Calcul des créneaux
 - Dépend : des horaires du barber, de ses jours off, des créneaux bloqués, de la durée de chaque prestation, des RDV existants.
 - **Aucune double réservation possible**, même si deux clients cliquent en même temps : contrainte d'exclusion Postgres (`btree_gist`, `tstzrange`) sur (barber, période) pour les RDV actifs. Ne pas compter uniquement sur une vérification applicative.
+- **Grille de 15 min** (réglable par barber), plus les heures **collées** à un RDV, un blocage, une pause ou l'ouverture (arrondies à 5 min, ex. 10h20). La fermeture ne compte pas.
+- **Pas de petit trou** : une heure qui laisserait moins que la plus courte prestation du barber n'est pas proposée, **sauf s'il n'y a rien d'autre ce jour-là** (la règle ne rend jamais une journée « complète »).
+- **1re liste** : 8 heures au plus (le premier créneau, les collées, des heures rondes réparties), puis « Toutes les heures ».
+- **Au « Oui » et à « Je la prends », seule la place libre compte** (horaires, blocages, RDV) : ni grille ni règle du trou, sinon faux « déjà pris ».
+- Calcul dans `src/agenda/slots.ts`, sans rien de l'affichage (le futur formulaire le réutilisera).
 
 ### 4.3 Rappels
 - **Toujours** un rappel la veille pour : les nouveaux clients, les RDV du vendredi et du samedi, les créneaux très demandés.
@@ -277,10 +282,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
 | 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026, 680 tests) — migration `0013` appliquée sur Supabase le 24/12/2026 — en ligne le 25/12/2026, testée sur un vrai téléphone le 25/12/2026 — avant le premier vrai client : §7 |
+| 5sexies | **Zoom de l'écran, créneaux, durées** (demandé le 24/12/2026). | lot 1 (zoom) et lot 2 (créneaux) **codés** (25/12/2026), pas en ligne — lot 3 (durées) à faire |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
-**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 5quater (pilote) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
+**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 5quater (pilote) → 5sexies (zoom, créneaux, durées) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
@@ -375,6 +381,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Limites : un contact exclu par le barber n'a pas de réponse à SUPPRIMER (passer par `client:supprimer`) ; sur Instagram, à faire à l'étape 6.
 
 **Testé sur un vrai téléphone le 25/12/2026** (numéro de test) : vocal (une seule réponse), photo, texte libre avec numéro masqué, réservation, SUPPRIMER « Non » puis « Oui », carte « Annulé par le client » chez le barber, nouvelle phrase d'information ; effacement vérifié en base. Pas testé : vocal ou photo sur un numéro habituel, message au numéro perso du barber.
+
+### Étape 5sexies : zoom, créneaux, durées (branche `durees-creneaux`, pas en ligne)
+- **Lot 1, zoom** : plus de pincement ni de double appui sur les écrans connectés ; la page de retard et les pages publiques gardent le zoom ; texte 13 px minimum. `npm run essai` pour voir l'écran sur un téléphone, sans toucher à la production. Essayé par le porteur du projet le 25/12/2026.
+- **Lot 2, créneaux** : règles en §4.2. Une liste complète fait plus de pages qu'avant (journée vide : 4 au lieu de 2). Créneaux proposés après un blocage retiré : sans chevauchement. Cascade des retards inchangée : un planning plus serré absorbe moins, donc un peu plus d'alertes payantes. Migration `0014_pas_de_15_minutes` (défaut 15 min, et les barbers restés à 30 passent à 15) : **pas encore appliquée sur Supabase**.
+- **Lot 3, durées (à faire)** : suppléments (données, réglages, RDV à la main, fichier d'installation ; **aucune question dans WhatsApp**), durée par client (−5 / +5), « Fini » et propositions à partir de la médiane.
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).

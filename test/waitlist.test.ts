@@ -329,7 +329,11 @@ describe('plafond des offres et blocage retiré', () => {
     await h.db.delete(timeBlocks).where(eq(timeBlocks.id, block!.id));
     const n = await enqueueFreedRange(h.db, { barberId: h.karim.barber.id, blockId: block!.id, start: block!.startsAt, end: block!.endsAt, now: h.now });
     expect(n).toBe(MAX_SLOTS_PER_REMOVED_BLOCK);
-    expect(await h.jobsOf('place_liberee')).toHaveLength(MAX_SLOTS_PER_REMOVED_BLOCK);
+    const jobs = await h.jobsOf('place_liberee');
+    expect(jobs).toHaveLength(MAX_SLOTS_PER_REMOVED_BLOCK);
+    // Les places proposées ne se chevauchent pas (la plus courte prestation dure 20 min).
+    const starts = jobs.map((j) => Date.parse((j.payload as { startsAt: string }).startsAt)).sort((a, b) => a - b);
+    for (let i = 1; i < starts.length; i++) expect(starts[i]! - starts[i - 1]!).toBeGreaterThanOrEqual(20 * MIN);
   });
 });
 

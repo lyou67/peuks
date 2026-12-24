@@ -213,12 +213,12 @@ describe('réserver', () => {
       'Mardi 22 déc.', 'Mercredi 23 déc.', 'Jeudi 24 déc.', 'Autre prestation',
     ]);
     const jours = (sami.last().interactive as { action: { sections: { rows: { description?: string }[] }[] } }).action.sections[0]!.rows;
-    expect(jours[0]!.description).toBe('Demain · 16 créneaux dès 10h');
-    expect(jours[1]!.description).toBe('14 créneaux dès 10h'); // mercredi : 15h-16h bloqué
+    expect(jours[0]!.description).toBe('Demain · 26 créneaux dès 10h');
+    expect(jours[1]!.description).toBe('20 créneaux dès 10h'); // mercredi : 15h-16h bloqué
 
     await sami.choix('Mardi 15 déc.');
     expect(sami.body()).toBe('Mardi 15 déc. · Coupe\nChoisis ton heure 👇');
-    expect(sami.titles()).toEqual(['10h', '10h30', '11h', '11h30', '12h', '12h30', '14h', '14h30', 'Plus tard ▸', 'Autre jour']);
+    expect(sami.titles()).toEqual(['10h', '11h', '12h30', '14h', '15h', '16h', '17h', '18h', 'Toutes les heures', 'Autre jour']);
 
     await sami.choix('14h');
     expect(sami.body()).toBe("Mardi 15 déc. à 14h, coupe, c'est bon ?");
@@ -252,24 +252,33 @@ describe('réserver', () => {
     expect(conv).toMatchObject({ step: 'aucune', botMessages: 0, pendingToken: null });
   });
 
-  it('« Changer » ramène aux jours ; « Plus tard ▸ », « ◂ Plus tôt » et « Autre jour » naviguent', async () => {
+  it('« Changer » ramène aux jours ; « Toutes les heures », « Plus tard ▸ », « ◂ Plus tôt » et « Autre jour » naviguent', async () => {
+    // On feuillette tout : au-delà du plafond de messages d'un vrai client, qui n'est pas testé ici.
+    maxMessages = 30;
+    await app.close();
+    app = makeApp();
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('Coupe');
     await sami.choix('Mardi 15 déc.');
+    await sami.choix('Toutes les heures');
+    // 10h15 et 12h15 manquent : ils laisseraient 15 min, trop court pour toute prestation.
+    const page1 = ['10h', '10h30', '10h45', '11h', '11h15', '11h30', '11h45', '12h', 'Plus tard ▸', 'Autre jour'];
+    expect(sami.titles()).toEqual(page1);
     await sami.choix('Plus tard ▸');
-    expect(sami.titles()).toEqual(['◂ Plus tôt', '15h', '15h30', '16h', '16h30', '17h', '17h30', '18h', 'Plus tard ▸', 'Autre jour']);
+    expect(sami.titles()).toEqual(['◂ Plus tôt', '12h30', '14h', '14h30', '14h45', '15h', '15h15', '15h30', 'Plus tard ▸', 'Autre jour']);
     const rows = (sami.last().interactive as { action: { sections: { rows: { description?: string }[] }[] } }).action.sections[0]!.rows;
-    expect(rows[0]!.description).toBe('Avant 15h');
-    expect(rows[8]!.description).toBe('Après 18h');
+    expect(rows[0]!.description).toBe('Avant 12h30');
+    expect(rows[8]!.description).toBe('Après 15h30');
 
     await sami.choix('Plus tard ▸');
-    expect(sami.titles()).toEqual(['◂ Plus tôt', '18h30', 'Autre jour']);
-    await sami.choix('◂ Plus tôt');
-    expect(sami.titles()[1]).toBe('15h');
-    await sami.choix('◂ Plus tôt');
-    expect(sami.titles()).toEqual(['10h', '10h30', '11h', '11h30', '12h', '12h30', '14h', '14h30', 'Plus tard ▸', 'Autre jour']);
     await sami.choix('Plus tard ▸');
+    expect(sami.titles()).toEqual(['◂ Plus tôt', '17h30', '17h45', '18h', '18h30', 'Autre jour']);
+    await sami.choix('◂ Plus tôt');
+    expect(sami.titles()[1]).toBe('15h45');
+    await sami.choix('◂ Plus tôt');
+    await sami.choix('◂ Plus tôt');
+    expect(sami.titles()).toEqual(page1);
 
     await sami.choix('Autre jour');
     expect(sami.body()).toBe('Coupe : choisis ton jour 👇');
@@ -295,35 +304,40 @@ describe('réserver', () => {
     await sami.texte('Salut');
     await sami.choix('Coupe + barbe');
     await sami.choix('Vendredi 18 déc.');
-    expect(sami.titles()).toEqual(['10h', '10h30', '11h', '11h30', '14h', '14h30', '15h', '15h30', 'Plus tard ▸', 'Autre jour']);
+    // 11h45 finit pile au début de la pause ; 12h (45 min) déborderait.
+    const coupeBarbe = sami.titles();
+    expect(coupeBarbe).toEqual(expect.arrayContaining(['10h', '11h45', '14h']));
+    expect(coupeBarbe.filter((h) => /^(12h|13h)/.test(h))).toEqual([]);
 
     await sami.choix('Autre jour');
     await sami.choix('Autre prestation');
     await sami.choix('Coupe');
     await sami.choix('Vendredi 18 déc.');
-    expect(sami.titles().slice(0, 6)).toEqual(['10h', '10h30', '11h', '11h30', '12h', '14h']); // 30 min à 12h : tient
+    expect(sami.titles()).toContain('12h'); // 30 min à 12h : tient
+    expect(sami.titles().filter((h) => /^(12h30|13h)/.test(h))).toEqual([]);
   });
 
-  it('le créneau bloqué (mercredi 15h-16h) n’est pas proposé', async () => {
+  it('le créneau bloqué (mercredi 15h-16h) n’est pas proposé ; ceux qui le touchent sont dans la première liste', async () => {
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('Coupe');
     await sami.choix('Mercredi 16 déc.');
-    await sami.choix('Plus tard ▸');
-    expect(sami.titles()).toEqual(['◂ Plus tôt', '16h', '16h30', '17h', '17h30', '18h', '18h30', 'Autre jour']);
+    expect(sami.titles()).toEqual(expect.arrayContaining(['14h30', '16h']));
+    expect(sami.titles()).not.toContain('15h');
+    expect(sami.titles()).not.toContain('15h30');
   });
 
   it('délai minimum et écart des créneaux réglables par barber', async () => {
-    await db.update(barbers).set({ minBookingNoticeMinutes: 180, slotStepMinutes: 15 }).where(eq(barbers.id, karim.barber.id));
+    await db.update(barbers).set({ minBookingNoticeMinutes: 180, slotStepMinutes: 60 }).where(eq(barbers.id, karim.barber.id));
     now = new Date('2026-12-15T09:30:00Z'); // mardi 10h30 → rien avant 13h30
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('Coupe');
     const jours = (sami.last().interactive as { action: { sections: { rows: { title: string; description?: string }[] }[] } }).action.sections[0]!.rows;
-    expect(jours[0]).toMatchObject({ title: 'Mardi 15 déc.', description: "Aujourd'hui · 19 créneaux dès 14h" });
+    expect(jours[0]).toMatchObject({ title: 'Mardi 15 déc.', description: "Aujourd'hui · 5 créneaux dès 14h" });
 
     await sami.choix('Mardi 15 déc.');
-    expect(sami.titles().slice(0, 8)).toEqual(['14h', '14h15', '14h30', '14h45', '15h', '15h15', '15h30', '15h45']);
+    expect(sami.titles()).toEqual(['14h', '15h', '16h', '17h', '18h', 'Autre jour']);
   });
 
   it('créneau pris entre le récap et le « Oui » : « vient d’être pris » et on repropose les créneaux', async () => {
@@ -389,21 +403,21 @@ describe('réserver', () => {
     const recap14h = sami.last();
     await sami.choix('Changer');
     await sami.choix('Mardi 15 déc.');
-    await sami.choix('14h30');
-    const recap14h30 = sami.last();
+    await sami.choix('15h');
+    const recap15h = sami.last();
 
     await sami.choix('Oui', recap14h);
-    expect(sami.body()).toBe("Ce message n'est plus à jour 🙂\nMardi 15 déc. à 14h30, coupe, c'est bon ?");
+    expect(sami.body()).toBe("Ce message n'est plus à jour 🙂\nMardi 15 déc. à 15h, coupe, c'est bon ?");
     expect(await allAppointments()).toHaveLength(0);
 
-    await sami.choix('Oui', recap14h30);
+    await sami.choix('Oui', recap15h);
     await sami.choix('Oui', recap14h);
     expect(sami.body()).toBe(
-      "Ce message n'est plus à jour 🙂\nSalut ! Ici le WhatsApp de Karim ✂️\n📅 Tu as déjà un RDV mardi 15 déc. à 14h30.\nTu veux faire quoi ?",
+      "Ce message n'est plus à jour 🙂\nSalut ! Ici le WhatsApp de Karim ✂️\n📅 Tu as déjà un RDV mardi 15 déc. à 15h.\nTu veux faire quoi ?",
     );
     const rdvs = await allAppointments();
     expect(rdvs).toHaveLength(1);
-    expect(rdvs[0]!.startsAt.toISOString()).toBe('2026-12-15T13:30:00.000Z');
+    expect(rdvs[0]!.startsAt.toISOString()).toBe('2026-12-15T14:00:00.000Z');
   });
 });
 
@@ -533,6 +547,8 @@ describe('modifier', () => {
 
     await sami.choix('Mardi 15 déc.');
     expect(sami.titles()).toContain('14h'); // son propre créneau compte comme libre
+    await sami.choix('Toutes les heures');
+    await sami.choix('Plus tard ▸');
     await sami.choix('14h30');
     expect(sami.body()).toBe("Mardi 15 déc. à 14h30 au lieu de mardi 15 déc. à 14h, coupe + barbe, c'est bon ?");
     expect((await allAppointments())[0]!.startsAt.toISOString()).toBe('2026-12-15T13:00:00.000Z'); // pas encore changé
@@ -820,7 +836,7 @@ describe('PS avis Google dans « C’est calé »', () => {
     await reserverHabitue(sami, '33600000001', 3);
     expect(sami.body()).toContain(PS);
 
-    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '15h');
+    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '16h');
     expect(sami.body()).toMatch(/^C'est calé/);
     expect(sami.body()).not.toContain('avis Google');
 
@@ -843,7 +859,7 @@ describe('PS avis Google dans « C’est calé »', () => {
     expect(sami.body()).not.toContain('avis Google');
 
     await setSalon({ reviewPsEnabled: false });
-    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '15h');
+    await reserverHabitue(sami, '33600000001', 3, 'Mardi 15 déc.', '16h');
     expect(sami.body()).not.toContain('avis Google');
 
     await setSalon({ reviewPsEnabled: true, googleReviewUrl: null });

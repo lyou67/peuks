@@ -226,8 +226,8 @@ export const barbers = pgTable(
     colleagueReferralEnabled: boolean('colleague_referral_enabled').notNull().default(false),
     /** Loueur seulement, réglé par lui seul : « recevoir les clients d'un collègue ». */
     colleagueReceiveEnabled: boolean('colleague_receive_enabled').notNull().default(false),
-    /** Écart entre deux créneaux proposés (30 = 10h, 10h30, 11h…), compté depuis le début de chaque plage. */
-    slotStepMinutes: integer('slot_step_minutes').notNull().default(30),
+    /** Écart entre deux créneaux de la grille (15 = 10h, 10h15…), compté depuis le début de chaque plage. */
+    slotStepMinutes: integer('slot_step_minutes').notNull().default(15),
     /** Délai minimum avant un RDV : pas de créneau proposé dans les N minutes qui viennent. */
     minBookingNoticeMinutes: integer('min_booking_notice_minutes').notNull().default(60),
     // Fiche propre d'un barber LOUEUR (réglée par lui seul, CLAUDE.md §5). Ignorée pour un salarié :

@@ -84,7 +84,7 @@ describe('npm run simulate, report vers un collègue', () => {
   it('collegue retirer : Rayan part, les faux RDV sont effacés ; « collegue » le fait revenir', async () => {
     await simulateColleague(h.db, { phoneNumberId, ownNumber: false, now: h.now });
     await simulateFullDay(h.db, { phoneNumberId, now: h.now });
-    expect(await removeSimulatedColleague(h.db, { phoneNumberId, now: h.now })).toMatch(/1[0-9] faux RDV effacé/);
+    expect(await removeSimulatedColleague(h.db, { phoneNumberId, now: h.now })).toMatch(/[1-9]\d+ faux RDV effacé/);
     await sami().texte('Salut');
     await sami().choix('Coupe');
     expect(sami().titles()).toContain('Mardi 15 déc.');

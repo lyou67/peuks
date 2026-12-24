@@ -7,7 +7,7 @@ import { and, asc, eq, gt, inArray, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { appointments, barbers, salons, services, timeBlocks, whatsappNumbers, workingHours } from '../db/schema.js';
 import type { ReferralSettings } from '../referral/rules.js';
-import { BUSY_STATUSES, findBookableDays, findDaySlots, findFullDays, type BarberSettings } from './availability.js';
+import { BUSY_STATUSES, findBookableDays, findDaySlotDetails, findFullDays, type BarberSettings } from './availability.js';
 import { DAYS_SHOWN, type BookableDay } from './slots.js';
 import { addDays, isoWeekday, parisDateTime, timeToMinutes } from './time.js';
 
@@ -97,11 +97,13 @@ const query = (c: Candidate, now: Date) => ({ barber: c.barber, durationMinutes:
 
 export interface TeamSlot extends Candidate {
   start: Date;
+  touching: boolean;
 }
 
 /**
  * Les créneaux d'un jour, tous candidats réunis : un seul par heure. Si plusieurs sont libres, on
- * prend celui qui a le moins de RDV ce jour-là (puis l'ordre des prénoms).
+ * prend celui chez qui cette heure colle à un RDV, sinon celui qui a le moins de RDV ce jour-là
+ * (puis l'ordre des prénoms).
  */
 export async function findTeamSlots(db: Db, candidates: Candidate[], date: string, now: Date): Promise<TeamSlot[]> {
   if (candidates.length === 0) return [];
@@ -121,8 +123,9 @@ export async function findTeamSlots(db: Db, candidates: Candidate[], date: strin
   const byStart = new Map<number, TeamSlot>();
   // L'un après l'autre : le pooler Supabase n'aime pas les rafales de requêtes.
   for (const c of ordered) {
-    for (const start of await findDaySlots(db, query(c, now), date)) {
-      if (!byStart.has(start.getTime())) byStart.set(start.getTime(), { ...c, start });
+    for (const slot of await findDaySlotDetails(db, query(c, now), date)) {
+      const taken = byStart.get(slot.start.getTime());
+      if (!taken || (slot.touching && !taken.touching)) byStart.set(slot.start.getTime(), { ...c, ...slot });
     }
   }
   return [...byStart.values()].sort((a, b) => a.start.getTime() - b.start.getTime());
