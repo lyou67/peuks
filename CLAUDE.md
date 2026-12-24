@@ -258,7 +258,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5 | Bilan du dimanche. | **codée** (16/12/2026) — migration `0009` appliquée sur Supabase le 16/12/2026 — en ligne le 16/12/2026 — à finir : validation des 3 modèles par Meta, 1er bilan réel |
 | 5bis | **Report vers un collègue** quand le barber est complet (§4.1), « Avec qui ? » sur un numéro de salon, salutation miroir. | **codée** (23/12/2026, 577 tests) — migration `0010` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026, report testé sur un vrai téléphone (même numéro) — à finir : test du lien `wa.me` et de « Avec qui ? » (2e numéro nécessaire) |
 | 5ter | **Les accès de l'app** (§5.1) : une personne, un lien, des onglets par rôle ; app installable sur l'iPhone. | **codée** (23/12/2026, 611 tests) — migration `0011` appliquée sur Supabase le 23/12/2026 — en ligne le 23/12/2026 — Salon de test à jour — à finir : essai sur iPhone |
-| 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026, pas en ligne |
+| 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -339,7 +339,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **App iPhone** : manifest + icône, nom « Peuks », plein écran, aide « Sur l'écran d'accueil » une fois connecté. Depuis iOS 17.2, Safari recopie le cookie de connexion dans l'app au moment de l'ajout ; ensuite les deux sont séparés. Sinon (iOS plus ancien, session expirée) on **colle son lien** sur l'écran de connexion, sans réinstaller. L'adresse de l'icône ne contient aucun secret. Session de 30 jours, renouvelée à chaque ouverture, revérifiée en base à chaque page. **À vérifier sur un vrai iPhone.**
 - Limites connues : passer un loueur en salarié donne au gérant accès à son historique ; un « Oui » client validé pendant le clic « Il ne travaille plus ici » peut passer ; un salon pas encore relié n'a pas « Mon planning » pour le gérant.
 
-### Étape 5quater : prêt pour le pilote (24/12/2026, pas encore en ligne)
+### Étape 5quater : prêt pour le pilote (24/12/2026, en ligne)
 - **RDV à la main** (§4.1) : `src/agenda/manual.ts`, écrans « Nouveau RDV » et « Déplacer ou annuler » (réservés aux RDV saisis à la main). Un client qui écrit ensuite avec le numéro saisi est relié à son RDV.
 - **Déplacé ou annulé par le barber** : message 2 min après (`src/agenda/barber-change.ts`). Fenêtre ouverte : message libre ; fermée : annulation = modèle `peuks_imprevu`, déplacement = « À prévenir toi-même ». L'annulation libère le créneau pour la liste d'attente, le déplacement reprogramme le rappel. **À soumettre si voulu** : modèle utility `peuks_rdv_deplace` (« Info RDV : {{barber}} a déplacé ton RDV du {{ancien}} au {{nouveau}}. Si ça ne te va pas, tu peux le changer ici. », boutons [Modifier] [Annuler]).
 - **Installation** : `npm run salon:installer -- salons/<nom>.json` (voir README) : à blanc par défaut, n'ajoute que ce qui manque, `--remplacer horaires|prix` avec confirmation. Les fichiers `salons/*.json` ne sont pas versionnés.
