@@ -148,6 +148,15 @@ npm run simulate -- choix "Oui"
 
 Pour tout enlever : `npm run simulate -- collegue retirer`.
 
+## Essai du formulaire WhatsApp
+
+Le formulaire de réservation sur le numéro de **test** Meta. Salon, prix et horaires inventés, aucun vrai RDV, rien en base ni sur Railway.
+
+1. Chaque téléphone est déclaré comme destinataire du numéro de test (Meta, « Configuration de l'API ») et lui écrit « Salut ».
+2. `npm run formulaire:essai -- 33612345678 33698765432` : ouvre un tunnel, prépare le brouillon chez Meta, l'envoie, affiche le temps de chaque réponse. Un lien d'aperçu web est toujours affiché ; si Meta refuse l'envoi, il y en a un par téléphone.
+3. À essayer : changer de barber, le jour « complet » (liste d'attente), « Plus de jours », « Toutes les heures », et 17h chez Karim (la première fois, « vient d'être pris »).
+4. Ctrl+C : bilan des temps. Le formulaire ne marche plus une fois la commande arrêtée.
+
 ## Scripts
 
 | Commande | Rôle |

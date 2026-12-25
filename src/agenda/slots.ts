@@ -169,6 +169,18 @@ export function suggestSlots(slots: DaySlot[], max: number): Date[] {
   return picked.sort((a, b) => a - b).map((t) => new Date(t));
 }
 
+/** Combien de RDV de cette durée tiennent encore parmi ces créneaux (des heures qui se chevauchent comptent une fois). */
+export function countPlaces(slots: Date[], durationMinutes: number): number {
+  let places = 0;
+  let freeFrom = -Infinity;
+  for (const slot of slots) {
+    if (slot.getTime() < freeFrom) continue;
+    places++;
+    freeFrom = slot.getTime() + durationMinutes * MIN;
+  }
+  return places;
+}
+
 /**
  * Cette heure est-elle libre ? Dans les horaires, sur aucune période occupée, pas avant `notBefore`.
  * Ni grille ni préférence : une place annulée à 10h20 reste prenable.

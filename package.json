@@ -28,11 +28,13 @@
     "salon:installer": "tsx scripts/salon-installer.ts",
     "alertes": "tsx scripts/alerts.ts",
     "incompris": "tsx scripts/incompris.ts",
-    "essai": "tsx scripts/essai-ecran.ts"
+    "essai": "tsx scripts/essai-ecran.ts",
+    "formulaire:essai": "tsx scripts/formulaire-essai.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
   "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
     "postgres": "^4.3.0"
