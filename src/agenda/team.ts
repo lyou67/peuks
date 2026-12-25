@@ -8,6 +8,7 @@ import type { Db } from '../db/client.js';
 import { appointments, barbers, salons, services, timeBlocks, whatsappNumbers, workingHours } from '../db/schema.js';
 import type { ReferralSettings } from '../referral/rules.js';
 import { BUSY_STATUSES, findBookableDays, findDaySlotDetails, findFullDays, type BarberSettings } from './availability.js';
+import { loadClientMinutes } from './durations.js';
 import { DAYS_SHOWN, type BookableDay } from './slots.js';
 import { addDays, isoWeekday, parisDateTime, timeToMinutes } from './time.js';
 
@@ -83,14 +84,17 @@ export interface Candidate {
 }
 
 /** Ces barbers-là font-ils la prestation `name` ? */
-export async function candidatesFor(db: Db, team: TeamBarber[], name: string): Promise<Candidate[]> {
+export async function candidatesFor(db: Db, team: TeamBarber[], name: string, clientId: string | null = null): Promise<Candidate[]> {
   const all = await loadServices(db, team.map((b) => b.id));
   const out: Candidate[] = [];
   for (const barber of team) {
     const service = all.find((s) => s.barberId === barber.id && sameServiceName(s.name, name));
     if (service) out.push({ barber, service });
   }
-  return out;
+  if (!clientId) return out;
+  // La durée propre à ce client passe avant celle de la prestation.
+  const own = await loadClientMinutes(db, clientId, out.map((c) => c.service.id));
+  return out.map((c) => ({ ...c, service: { ...c.service, durationMinutes: own.get(c.service.id) ?? c.service.durationMinutes } }));
 }
 
 const query = (c: Candidate, now: Date) => ({ barber: c.barber, durationMinutes: c.service.durationMinutes, now });

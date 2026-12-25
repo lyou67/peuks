@@ -6,7 +6,7 @@ import { and, asc, eq, gt, inArray, isNotNull, lt, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import type { Db } from '../db/client.js';
 import { isOverlapError } from '../db/errors.js';
-import { appointments, barbers, clients, services, timeBlocks, workingHours } from '../db/schema.js';
+import { appointments, barbers, clientDurations, clients, services, timeBlocks, workingHours } from '../db/schema.js';
 import { BUSY_STATUSES } from './availability.js';
 import { UPCOMING_STATUSES } from './appointments.js';
 import { clientName, clientPhone } from './display.js';
@@ -23,6 +23,15 @@ export interface PlanningAppt {
   endsAt: Date;
   status: (typeof appointments.$inferSelect)['status'];
   serviceName: string | null;
+  /** « Barbe + Contour ». */
+  supplementNames: string | null;
+  /** Durée de la prestation, et celle propre à ce client s'il en a une. */
+  serviceMinutes: number | null;
+  clientMinutes: number | null;
+  /** RDV relié à une fiche client (la durée propre à ce client est alors réglable). */
+  linked: boolean;
+  finishedAt: Date | null;
+  measuredMinutes: number | null;
   priceCents: number;
   clientFirstName: string | null;
   /** « Reporté depuis <barber> ». */
@@ -62,6 +71,12 @@ export async function loadPlanningDays(db: Db, barberId: string, days: string[])
         endsAt: appointments.endsAt,
         status: appointments.status,
         serviceName: services.name,
+        supplementNames: appointments.supplementNames,
+        serviceMinutes: services.durationMinutes,
+        clientMinutes: clientDurations.minutes,
+        linked: sql<boolean>`${appointments.clientId} is not null and ${appointments.serviceId} is not null`,
+        finishedAt: appointments.finishedAt,
+        measuredMinutes: appointments.measuredMinutes,
         priceCents: appointments.priceCents,
         clientFirstName: clientName,
         clientWaId: clientPhone,
@@ -76,6 +91,7 @@ export async function loadPlanningDays(db: Db, barberId: string, days: string[])
       .leftJoin(services, eq(services.id, appointments.serviceId))
       .leftJoin(clients, eq(clients.id, appointments.clientId))
       .leftJoin(referrers, eq(referrers.id, appointments.referredFromBarberId))
+      .leftJoin(clientDurations, and(eq(clientDurations.clientId, appointments.clientId), eq(clientDurations.serviceId, appointments.serviceId)))
       .where(
         and(
           eq(appointments.barberId, barberId),

@@ -7,10 +7,10 @@
  * est donc exactement ce qui serait écrit.
  */
 import { and, asc, eq, ilike, isNull } from 'drizzle-orm';
-import { formatRanges, listServices, loadWeekHours, saveService, setWeekHours } from '../agenda/settings.js';
+import { formatRanges, listServices, listSupplements, loadWeekHours, saveService, saveSupplement, setWeekHours } from '../agenda/settings.js';
 import { linkManagerBarber } from '../agenda/staff.js';
 import type { Db } from '../db/client.js';
-import { accessLinks, barbers, salons, services, whatsappNumbers } from '../db/schema.js';
+import { accessLinks, barbers, salons, services, supplements, whatsappNumbers } from '../db/schema.js';
 import { prix } from '../messages/fr.js';
 import { createAccessLink } from '../web/access.js';
 import { sameName, WEEKDAY_KEYS, type BarberConfig, type InstallConfig, type NumberConfig } from './config.js';
@@ -204,6 +204,28 @@ async function installBarber(
   }
   for (const o of list) {
     if (o.active && !wanted.services.some((s) => sameName(s.name, o.name))) differences.push(`${name}, ${o.name} : en base, pas dans le fichier`);
+  }
+
+  // Suppléments : reconnus à leur nom, comme les prestations.
+  const extras = await listSupplements(db, barberId);
+  for (const s of wanted.supplements) {
+    const known = extras.find((o) => sameName(o.name, s.name));
+    if (!known) {
+      await saveSupplement(db, barberId, { ...s, active: true });
+      added.push(`${name} : supplément ${s.name} (+${s.durationMinutes} min, +${prix(s.priceCents)})`);
+      continue;
+    }
+    if (!known.active) differences.push(`${name}, supplément ${s.name} : désactivé en base`);
+    if (known.durationMinutes !== s.durationMinutes) differ(`${name}, supplément ${s.name}, durée en min`, known.durationMinutes, s.durationMinutes);
+    if (known.priceCents !== s.priceCents) {
+      if (opts.replacePrices) {
+        await db.update(supplements).set({ priceCents: s.priceCents }).where(eq(supplements.id, known.id));
+        replaced.push(`${name}, supplément ${s.name} : ${prix(known.priceCents)} → ${prix(s.priceCents)}`);
+      } else differ(`${name}, supplément ${s.name}, prix`, prix(known.priceCents), prix(s.priceCents));
+    }
+  }
+  for (const o of extras) {
+    if (o.active && !wanted.supplements.some((s) => sameName(s.name, o.name))) differences.push(`${name}, supplément ${o.name} : en base, pas dans le fichier`);
   }
 
   if (wanted.number) await installNumber(db, { barberId }, `numéro de ${name}`, wanted.number, report);

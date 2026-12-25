@@ -20,13 +20,13 @@ export interface ColleagueOption {
 
 export async function findColleagueOptions(
   db: Db,
-  opts: { origin: TeamBarber; team: TeamBarber[]; serviceName: string; date: string; now: Date },
+  opts: { origin: TeamBarber; team: TeamBarber[]; serviceName: string; date: string; now: Date; clientId?: string | null },
 ): Promise<ColleagueOption[]> {
   // Un loueur garde ses clients sur son numéro : sans numéro à lui, il n'est pas proposé.
   const allowed = opts.team.filter((b) => b.id !== opts.origin.id && canRefer(opts.origin, b) && (b.status !== 'loueur' || b.number !== null));
   if (allowed.length === 0) return [];
   const absent = await findAbsences(db, allowed.map((b) => b.id), opts.date);
-  const candidates = await candidatesFor(db, allowed.filter((b) => !absent.any.has(b.id)), opts.serviceName);
+  const candidates = await candidatesFor(db, allowed.filter((b) => !absent.any.has(b.id)), opts.serviceName, opts.clientId);
   const options: ColleagueOption[] = [];
   for (const c of candidates) {
     const details = await findDaySlotDetails(db, { barber: c.barber, durationMinutes: c.service.durationMinutes, now: opts.now }, opts.date);

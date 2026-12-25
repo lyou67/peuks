@@ -6,6 +6,7 @@ import {
   checkRenterProfile,
   checkSalonProfile,
   checkService,
+  checkSupplement,
   parsePersonalPhone,
   parseRanges,
   type Range,
@@ -33,6 +34,7 @@ export interface BarberConfig {
   /** Jour ISO (1 = lundi) → plages. Jour absent = fermé. */
   hours: Map<number, Range[]>;
   services: ServiceInput[];
+  supplements: ServiceInput[];
   /** Fiche propre : loueur seulement. */
   profile: RenterProfile | null;
 }
@@ -123,7 +125,7 @@ export function parseInstallConfig(raw: unknown): ParsedConfig {
   const barbers: BarberConfig[] = [];
   list.forEach((value, i) => {
     const at = `barbers[${i + 1}]`;
-    const b = object(value, at, ['prenom', 'statut', 'telephonePerso', 'numero', 'horaires', 'prestations', ...profileFields]);
+    const b = object(value, at, ['prenom', 'statut', 'telephonePerso', 'numero', 'horaires', 'prestations', 'supplements', ...profileFields]);
     const firstName = text(b.prenom, `${at}.prenom`, 20, true);
     const where = firstName || at;
     if (barbers.some((other) => sameName(other.firstName, firstName))) fail(where, 'deux barbers ont ce prénom');
@@ -151,6 +153,20 @@ export function parseInstallConfig(raw: unknown): ParsedConfig {
       else services.push(checked.value);
     });
 
+    const supplements: ServiceInput[] = [];
+    const extras = b.supplements ?? [];
+    if (!Array.isArray(extras)) fail(`${where}.supplements`, 'doit être une liste');
+    else {
+      extras.forEach((p, j) => {
+        const here = `${where}.supplements[${j + 1}]`;
+        const o = object(p, here, ['nom', 'duree', 'prix']);
+        const checked = checkSupplement(text(o.nom, `${here}.nom`, 40), text(o.duree, `${here}.duree`, 5), text(o.prix, `${here}.prix`, 10));
+        if (!checked.ok) fail(here, checked.error);
+        else if (supplements.some((other) => sameName(other.name, checked.value.name))) fail(here, 'deux suppléments du même nom');
+        else supplements.push(checked.value);
+      });
+    }
+
     let profile: RenterProfile | null = null;
     if (status === 'loueur') {
       const checked = checkRenterProfile(profileForm(b, where));
@@ -167,6 +183,7 @@ export function parseInstallConfig(raw: unknown): ParsedConfig {
       number: number(b.numero, `${where}.numero`),
       hours,
       services,
+      supplements,
       profile,
     });
   });

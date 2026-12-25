@@ -29,7 +29,8 @@
         { "nom": "Coupe", "duree": 30, "prix": "20" },
         { "nom": "Coupe + barbe", "duree": 45, "prix": "25" },
         { "nom": "Barbe", "duree": 20, "prix": "10" }
-      ]
+      ],
+      "supplements": [{ "nom": "Contours", "duree": 10, "prix": "5" }]
     },
     {
       "prenom": "Younes",

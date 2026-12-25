@@ -19,6 +19,7 @@ import type { Db } from '../db/client.js';
 import { isOverlapError } from '../db/errors.js';
 import {
   barbers,
+  clientDurations,
   clients,
   outboundMessages,
   salons,
@@ -42,6 +43,9 @@ export const OFFER_EXPIRE_JOB = 'offre_expire';
 const MIN = 60_000;
 /** Durée supposée d'une inscription sans prestation (prestation supprimée depuis). */
 const DEFAULT_DURATION_MINUTES = 30;
+/** La durée propre au client passe avant celle de la prestation (null : prestation supprimée). */
+const bookingMinutes = sql<number | null>`coalesce(${clientDurations.minutes}, ${services.durationMinutes})`.mapWith(Number);
+const ownDuration = and(eq(clientDurations.clientId, clients.id), eq(clientDurations.serviceId, services.id));
 
 // ---------------------------------------------------------------------------
 // Créneau libéré → tâche
@@ -230,12 +234,13 @@ export function freedSlotHandler(deps: OfferDeps): JobHandler {
           waId: clients.waId,
           numberId: whatsappNumbers.id,
           phoneNumberId: whatsappNumbers.phoneNumberId,
-          durationMinutes: services.durationMinutes,
+          durationMinutes: bookingMinutes,
         })
         .from(waitlistEntries)
         .innerJoin(clients, eq(clients.id, waitlistEntries.clientId))
         .innerJoin(whatsappNumbers, eq(whatsappNumbers.id, clients.whatsappNumberId))
         .leftJoin(services, eq(services.id, waitlistEntries.serviceId))
+        .leftJoin(clientDurations, ownDuration)
         .where(
           and(
             eq(waitlistEntries.salonId, barber.salonId),
@@ -363,7 +368,7 @@ export async function claimOffer(db: Db, opts: { offerId: string; clientId: stri
       freedSlotKey: waitlistOffers.freedSlotKey,
       serviceId: waitlistEntries.serviceId,
       serviceName: services.name,
-      durationMinutes: services.durationMinutes,
+      durationMinutes: bookingMinutes,
       priceCents: services.priceCents,
     })
     .from(waitlistOffers)
@@ -371,6 +376,7 @@ export async function claimOffer(db: Db, opts: { offerId: string; clientId: stri
     .innerJoin(clients, eq(clients.id, waitlistOffers.clientId))
     .innerJoin(whatsappNumbers, eq(whatsappNumbers.id, clients.whatsappNumberId))
     .leftJoin(services, eq(services.id, waitlistEntries.serviceId))
+    .leftJoin(clientDurations, ownDuration)
     .where(and(eq(waitlistOffers.id, opts.offerId), eq(waitlistOffers.clientId, opts.clientId)));
   if (!offer) return { kind: 'introuvable' };
 

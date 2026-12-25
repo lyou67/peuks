@@ -19,6 +19,8 @@ import { enqueueFreedSlot } from '../waitlist/offers.js';
 import { UPCOMING_STATUSES } from './appointments.js';
 import { enqueueBarberChange } from './barber-change.js';
 import { clientName, clientPhone } from './display.js';
+import { loadClientMinutes } from './durations.js';
+import { pickSupplements } from './settings.js';
 import { addDays, parisDate } from './time.js';
 
 export const MANUAL_NAME_MAX = 40;
@@ -80,7 +82,15 @@ export async function findReachableClient(db: Db, opts: { barberId: string; waId
 
 export async function addManualAppointment(
   db: Db,
-  opts: { barberId: string; serviceId: string; startsAt: Date; firstName: string; phone: string | null; now: Date },
+  opts: {
+    barberId: string;
+    serviceId: string;
+    supplementIds?: string[];
+    startsAt: Date;
+    firstName: string;
+    phone: string | null;
+    now: Date;
+  },
 ): Promise<{ ok: true; appointmentId: string; linked: boolean } | { ok: false; reason: ManualError }> {
   const firstName = opts.firstName.trim().replace(/\s+/g, ' ');
   if (!firstName || [...firstName].length > MANUAL_NAME_MAX) return { ok: false, reason: 'prenom' };
@@ -90,10 +100,13 @@ export async function addManualAppointment(
     .from(services)
     .where(and(eq(services.id, opts.serviceId), eq(services.barberId, opts.barberId), eq(services.active, true)));
   if (!service) return { ok: false, reason: 'prestation' };
-  const endsAt = new Date(opts.startsAt.getTime() + service.durationMinutes * 60_000);
+  const extra = await pickSupplements(db, opts.barberId, opts.supplementIds ?? []);
+  if (!extra) return { ok: false, reason: 'prestation' };
+  const clientId = opts.phone ? await findReachableClient(db, { barberId: opts.barberId, waId: opts.phone }) : null;
+  const own = clientId ? (await loadClientMinutes(db, clientId, [opts.serviceId])).get(opts.serviceId) : undefined;
+  const endsAt = new Date(opts.startsAt.getTime() + ((own ?? service.durationMinutes) + extra.minutes) * 60_000);
   if (await isBlocked(db, opts.barberId, opts.startsAt, endsAt)) return { ok: false, reason: 'bloque' };
 
-  const clientId = opts.phone ? await findReachableClient(db, { barberId: opts.barberId, waId: opts.phone }) : null;
   let id: string;
   try {
     const [row] = await db
@@ -104,7 +117,10 @@ export async function addManualAppointment(
         serviceId: opts.serviceId,
         startsAt: opts.startsAt,
         endsAt,
-        priceCents: service.priceCents,
+        priceCents: service.priceCents + extra.cents,
+        supplementNames: extra.names,
+        supplementMinutes: extra.minutes,
+        supplementCents: extra.cents,
         status: 'confirme',
         source: 'barber',
         confirmedAt: opts.now,
@@ -158,6 +174,7 @@ export interface ManualAppointment {
   endsAt: Date;
   status: (typeof appointments.$inferSelect)['status'];
   serviceName: string | null;
+  supplementNames: string | null;
   priceCents: number;
   clientFirstName: string | null;
   clientWaId: string | null;
@@ -174,6 +191,7 @@ export async function findManualAppointment(db: Db, opts: { barberId: string; ap
       endsAt: appointments.endsAt,
       status: appointments.status,
       serviceName: services.name,
+      supplementNames: appointments.supplementNames,
       priceCents: appointments.priceCents,
       clientFirstName: clientName,
       clientWaId: clientPhone,
@@ -243,6 +261,9 @@ export async function moveByBarber(
           startsAt: opts.startsAt,
           endsAt,
           status: 'confirme',
+          movedAt: opts.now,
+          finishedAt: null,
+          measuredMinutes: null,
           notifiedShiftMinutes: 0,
           clientLateMinutes: null,
           clientLateReportedAt: null,

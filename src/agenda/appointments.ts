@@ -22,6 +22,9 @@ export interface UpcomingAppointment {
   priceCents: number;
   barberId: string;
   barberName: string;
+  /** Suppléments déjà compris dans ce RDV (gardés s'il est déplacé avec la même prestation). */
+  supplementMinutes: number;
+  supplementCents: number;
 }
 
 /**
@@ -42,6 +45,8 @@ export async function listUpcomingAppointments(
       priceCents: appointments.priceCents,
       barberId: appointments.barberId,
       barberName: barbers.firstName,
+      supplementMinutes: appointments.supplementMinutes,
+      supplementCents: appointments.supplementCents,
     })
     .from(appointments)
     .innerJoin(barbers, eq(barbers.id, appointments.barberId))
@@ -120,6 +125,13 @@ export async function rescheduleAppointment(
         priceCents: opts.priceCents,
         status: 'confirme',
         confirmedAt: sql`now()`,
+        movedAt: opts.now,
+        // Une autre prestation : les suppléments de l'ancienne ne suivent pas.
+        supplementNames: sql`case when ${appointments.serviceId} = ${opts.serviceId} then ${appointments.supplementNames} end`,
+        supplementMinutes: sql`case when ${appointments.serviceId} = ${opts.serviceId} then ${appointments.supplementMinutes} else 0 end`,
+        supplementCents: sql`case when ${appointments.serviceId} = ${opts.serviceId} then ${appointments.supplementCents} else 0 end`,
+        finishedAt: null,
+        measuredMinutes: null,
         // Nouvelle heure : tout ce qui concernait le retard de l'ancienne ne vaut plus.
         notifiedShiftMinutes: 0,
         clientLateMinutes: null,

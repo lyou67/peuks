@@ -36,6 +36,7 @@ import {
   type WriteResult,
 } from '../agenda/appointments.js';
 import { findBookableDays, findDaySlotDetails, findDaySlots, findFullDays, isSlotAvailable } from '../agenda/availability.js';
+import { loadClientMinutes } from '../agenda/durations.js';
 import { suggestSlots } from '../agenda/slots.js';
 import { publicUrlFor } from '../agenda/public-link.js';
 import {
@@ -273,6 +274,10 @@ class BookingFlow {
     return out;
   }
 
+  /**
+   * La prestation telle que ce client va la réserver : sa durée à lui s'il en a une, et les
+   * suppléments du RDV qu'il modifie. La liste des prestations, elle, montre les durées publiques.
+   */
   private async service(id: string | null): Promise<S.ServiceInfo | null> {
     if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
     const owners = this.current ? [this.current.id] : this.state.anyBarber ? this.chairs.map((b) => b.id) : [];
@@ -281,7 +286,15 @@ class BookingFlow {
       .select({ id: services.id, name: services.name, durationMinutes: services.durationMinutes, priceCents: services.priceCents })
       .from(services)
       .where(and(eq(services.id, id), inArray(services.barberId, owners), eq(services.active, true)));
-    return row ?? null;
+    if (!row) return null;
+    const own = (await loadClientMinutes(this.ctx.db, this.ctx.client.id, [row.id])).get(row.id);
+    const modified = await this.modifying();
+    const extra = modified?.serviceId === row.id ? modified : null;
+    return {
+      ...row,
+      durationMinutes: (own ?? row.durationMinutes) + (extra?.supplementMinutes ?? 0),
+      priceCents: row.priceCents + (extra?.supplementCents ?? 0),
+    };
   }
 
   /** Fiche du salon telle que la voit ce client (null si rien à montrer). */
@@ -749,7 +762,7 @@ class BookingFlow {
     let referralDays: { date: string; complet: string; collegues: string[] }[] = [];
     if (this.state.anyBarber) {
       this.set({ barberId: null });
-      const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name);
+      const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name, this.ctx.client.id);
       days = await findTeamDays(this.ctx.db, candidates, this.ctx.now);
       fullDays = await findTeamFullDays(this.ctx.db, candidates, this.ctx.now);
     } else {
@@ -789,7 +802,7 @@ class BookingFlow {
 
   /** « Peu importe » : les créneaux de tous les barbers qui font cette prestation. */
   private async teamSlots(service: S.ServiceInfo, date: string): Promise<TeamSlot[]> {
-    const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name);
+    const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name, this.ctx.client.id);
     return findTeamSlots(this.ctx.db, candidates, date, this.ctx.now);
   }
 
@@ -966,7 +979,7 @@ class BookingFlow {
   }
 
   private async colleagueOptions(origin: TeamBarber, serviceName: string, date: string): Promise<ColleagueOption[]> {
-    return findColleagueOptions(this.ctx.db, { origin, team: this.ctx.team, serviceName, date, now: this.ctx.now });
+    return findColleagueOptions(this.ctx.db, { origin, team: this.ctx.team, serviceName, date, now: this.ctx.now, clientId: this.ctx.client.id });
   }
 
   /** Parmi les jours complets, ceux où un collègue a de la place. */
@@ -1376,7 +1389,7 @@ class BookingFlow {
     let full: string[];
     if (this.state.anyBarber) {
       this.set({ barberId: null });
-      const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name);
+      const candidates = await candidatesFor(this.ctx.db, this.chairs, service.name, this.ctx.client.id);
       full = await findTeamFullDays(this.ctx.db, candidates, this.ctx.now);
     } else {
       full = await findFullDays(this.ctx.db, this.query(service.durationMinutes));

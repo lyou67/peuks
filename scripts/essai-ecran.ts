@@ -10,11 +10,12 @@
 import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { PGlite } from '@electric-sql/pglite';
+import { eq } from 'drizzle-orm';
 import { btree_gist } from '@electric-sql/pglite/contrib/btree_gist';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { linkManagerBarber } from '../src/agenda/staff.js';
-import { parisDate, parisDateTime } from '../src/agenda/time.js';
+import { addDays, parisDate, parisDateTime } from '../src/agenda/time.js';
 import { buildApp } from '../src/app.js';
 import type { Db } from '../src/db/client.js';
 import { installDemoAgenda } from '../src/db/demo-agenda.js';
@@ -82,6 +83,21 @@ await appointment(yanis.id, 'Lucas', 'Barbe', 11 * 60 + 30, 'non_confirme');
 await appointment(yanis.id, 'Inès', 'Coupe', 14 * 60);
 await appointment(yanis.id, 'Noah', 'Coupe + barbe', 17 * 60);
 await appointment(karim.id, 'Adam', 'Coupe', 15 * 60);
+
+// Des suppléments, et trois « Fini » d'avant : de quoi voir une durée proposée sur le planning de Yanis.
+await db.insert(schema.supplements).values([
+  { barberId: yanis.id, name: 'Contours', durationMinutes: 10, priceCents: 500 },
+  { barberId: yanis.id, name: 'Barbe', durationMinutes: 20, priceCents: 1000, sortOrder: 1 },
+]);
+for (const daysAgo of [1, 2, 3]) {
+  const past = await appointment(yanis.id, 'Hugo', 'Coupe', 12 * 60);
+  const start = parisDateTime(addDays(today, -daysAgo), 12 * 60);
+  const end = new Date(start.getTime() + 30 * 60_000);
+  await db
+    .update(schema.appointments)
+    .set({ startsAt: start, endsAt: end, status: 'honore', finishedAt: new Date(start.getTime() + 40 * 60_000), measuredMinutes: 40 })
+    .where(eq(schema.appointments.id, past.id));
+}
 
 const sessionSecret = randomBytes(32).toString('hex');
 const link = await createAccessLink(db, { role: 'gerant', salonId: salon!.id });

@@ -4,7 +4,8 @@
  *
  * - Ses RDV à venir sont annulés, les places proposées à la liste d'attente, le barber prévenu.
  * - Effacé : sa fiche sur tous les numéros Peuks (liste d'attente, offres, parcours, messages non
- *   compris), le prénom et le numéro saisis à la main par un barber.
+ *   compris, durées propres à lui), le prénom et le numéro saisis à la main par un barber, et les
+ *   durées mesurées par « Fini » sur ses RDV.
  * - Gardé, sans lien avec lui : les RDV (heure, prestation, prix) et les messages, pour les chiffres
  *   et les coûts. Les identifiants de message de Meta contiennent son numéro : il n'en reste qu'une
  *   empreinte.
@@ -102,7 +103,15 @@ export async function eraseClient(db: Db, opts: EraseOptions): Promise<EraseRepo
     if (rows.length > 0) {
       await tx
         .update(appointments)
-        .set({ manualFirstName: null, manualPhone: null, barberChangeAt: null, barberChangeFrom: null, updatedAt: sql`now()` })
+        .set({
+          manualFirstName: null,
+          manualPhone: null,
+          barberChangeAt: null,
+          barberChangeFrom: null,
+          finishedAt: null,
+          measuredMinutes: null,
+          updatedAt: sql`now()`,
+        })
         .where(inArray(appointments.id, rows.map((r) => r.id)));
     }
     await hideTraces(tx, opts.waId, ids);

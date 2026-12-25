@@ -14,6 +14,7 @@
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm';
 import { UPCOMING_STATUSES } from '../agenda/appointments.js';
 import { findDaySlots } from '../agenda/availability.js';
+import { loadClientMinutes } from '../agenda/durations.js';
 import { clientName } from '../agenda/display.js';
 import { parisDate } from '../agenda/time.js';
 import type { Clock } from '../clock.js';
@@ -144,6 +145,7 @@ export async function findColleagueSlot(db: Db, opts: { appointmentId: string; n
   const [origin] = await db
     .select({
       startsAt: appointments.startsAt,
+      clientId: appointments.clientId,
       serviceName: services.name,
       barberId: barbers.id,
       salonId: barbers.salonId,
@@ -184,10 +186,12 @@ export async function findColleagueSlot(db: Db, opts: { appointmentId: string; n
       ),
     )
     .orderBy(asc(barbers.firstName));
+  const own = origin.clientId ? await loadClientMinutes(db, origin.clientId, colleagues.map((c) => c.serviceId)) : new Map<string, number>();
 
   let best: ColleagueSlot | null = null;
   const distance = (d: Date) => Math.abs(d.getTime() - origin.startsAt.getTime());
-  for (const c of colleagues) {
+  for (const listed of colleagues) {
+    const c = { ...listed, durationMinutes: own.get(listed.serviceId) ?? listed.durationMinutes };
     if (!receivesReferral({ ...c, salon: origin.salon })) continue;
     const slots = await findDaySlots(
       db,

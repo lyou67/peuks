@@ -20,6 +20,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   smallint,
   text,
   time,
@@ -295,6 +296,8 @@ export const services = pgTable(
     priceCents: integer('price_cents').notNull(),
     active: boolean('active').notNull().default(true),
     sortOrder: integer('sort_order').notNull().default(0),
+    /** Proposition de durée acceptée ou ignorée : seules les mesures « Fini » d'après comptent. */
+    durationReviewedAt: tstz('duration_reviewed_at'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -303,6 +306,31 @@ export const services = pgTable(
     index('services_barber_idx').on(t.barberId),
   ],
 );
+
+/**
+ * Suppléments cumulables d'un barber (« + barbe ») : ils ajoutent leur durée et leur prix à une
+ * prestation. Jamais proposés dans la conversation WhatsApp.
+ */
+export const supplements = pgTable(
+  'supplements',
+  {
+    id: id(),
+    barberId: uuid('barber_id')
+      .notNull()
+      .references(() => barbers.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    durationMinutes: integer('duration_minutes').notNull(),
+    priceCents: integer('price_cents').notNull(),
+    active: boolean('active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('supplements_duration_ck', sql`${t.durationMinutes} >= 0`),
+    check('supplements_price_ck', sql`${t.priceCents} >= 0`),
+    index('supplements_barber_idx').on(t.barberId),
+  ],
+).enableRLS();
 
 /** Horaires de travail : plusieurs plages possibles par jour (ex. 10h-13h puis 14h-19h). */
 export const workingHours = pgTable(
@@ -378,6 +406,30 @@ export const clients = pgTable(
 );
 
 /**
+ * Durée d'un client chez un barber, pour une prestation. Le client n'en est jamais informé et le
+ * prix ne change pas. Donnée personnelle : effacée avec sa fiche (cascade).
+ */
+export const clientDurations = pgTable(
+  'client_durations',
+  {
+    clientId: uuid('client_id')
+      .notNull()
+      .references(() => clients.id, { onDelete: 'cascade' }),
+    serviceId: uuid('service_id')
+      .notNull()
+      .references(() => services.id, { onDelete: 'cascade' }),
+    /** Null : il suit la durée de la prestation (la ligne ne garde que la date de relecture). */
+    minutes: integer('minutes'),
+    /** Proposition acceptée ou ignorée : seules les mesures « Fini » d'après comptent. */
+    reviewedAt: tstz('reviewed_at'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.clientId, t.serviceId] }),
+    check('client_durations_minutes_ck', sql`${t.minutes} is null or ${t.minutes} between 5 and 480`),
+  ],
+).enableRLS();
+
+/**
  * RDV. La contrainte d'exclusion `appointments_no_overlap` (dans la migration SQL) interdit
  * deux RDV qui se chevauchent pour le même barber quand ils sont confirme / non_confirme / honore.
  *
@@ -440,6 +492,16 @@ export const appointments = pgTable(
     barberChangeNotifiedAt: tstz('barber_change_notified_at'),
     /** RDV annulé parce que le client a fait effacer ses données : le barber le voit sur son écran. */
     clientErasedAt: tstz('client_erased_at'),
+    /** Dernier déplacement de ce RDV (par le client ou le barber). */
+    movedAt: tstz('moved_at'),
+    /** Suppléments compris dans ce RDV : noms, minutes et prix, figés à la réservation. */
+    supplementNames: text('supplement_names'),
+    supplementMinutes: integer('supplement_minutes').notNull().default(0),
+    supplementCents: integer('supplement_cents').notNull().default(0),
+    /** Clic sur « Fini ». */
+    finishedAt: tstz('finished_at'),
+    /** Durée réelle retenue (null : pas de mesure, ou mesure non fiable). Effacée avec le client. */
+    measuredMinutes: integer('measured_minutes'),
     createdAt: createdAt(),
     updatedAt: tstz('updated_at').notNull().defaultNow(),
   },

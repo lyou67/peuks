@@ -110,6 +110,7 @@ Copier `salons/exemple.json` en `salons/<nom>.json` (ces fichiers ne vont pas da
 ```
 npm run salon:installer -- salons/<nom>.json              # à blanc : montre ce qui changerait
 npm run salon:installer -- salons/<nom>.json --appliquer  # écrit dans la base du .env, affiche les liens
+# Par barber, "supplements": [{ "nom": "Contours", "duree": 10, "prix": "5" }] est facultatif.
 ```
 
 Relançable sans doublon : seul ce qui manque est ajouté, les différences avec la base sont listées. Pour écraser : `--remplacer horaires` et / ou `--remplacer prix` (liste, puis « oui » à taper). Les liens ne s'affichent qu'une fois ; `PUBLIC_BASE_URL` (ou `--url`) doit être l'adresse en ligne.

@@ -3,9 +3,9 @@
  * délai minimum, prestations, fiche du salon, fiche du loueur.
  * Chaque saisie est vérifiée ici avant d'aller en base (la base a aussi ses propres limites).
  */
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { barbers, managerWindows, salons, services, workingHours } from '../db/schema.js';
+import { barbers, managerWindows, salons, services, supplements, workingHours } from '../db/schema.js';
 import { forgetBarberWindows } from './staff.js';
 
 export type Check<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -347,4 +347,70 @@ export async function updateSalonReferral(db: Db, salonId: string, enabled: bool
 
 export async function updateRenterProfile(db: Db, barberId: string, v: RenterProfile) {
   await db.update(barbers).set(v).where(eq(barbers.id, barberId));
+}
+
+// ---------------------------------------------------------------------------
+// Suppléments (« + barbe ») : cumulables, ils ajoutent leur durée et leur prix
+// ---------------------------------------------------------------------------
+
+export function checkSupplement(nameRaw: string, durationRaw: string, priceRaw: string): Check<ServiceInput> {
+  const name = nameRaw.trim().replace(/\s+/g, ' ');
+  if (!name) return { ok: false, error: 'Donne un nom au supplément' };
+  if ([...name].length > SERVICE_NAME_MAX) return { ok: false, error: `Nom trop long (${SERVICE_NAME_MAX} caractères max)` };
+  const durationMinutes = Number(durationRaw);
+  if (!durationRaw.trim() || !Number.isInteger(durationMinutes) || durationMinutes < 0 || durationMinutes > 240 || durationMinutes % 5 !== 0) {
+    return { ok: false, error: 'Durée invalide (de 0 à 240 min, par 5 min)' };
+  }
+  const priceCents = parsePrice(priceRaw);
+  if (priceCents === null) return { ok: false, error: 'Prix invalide (ex. 5 ou 7,50)' };
+  return { ok: true, value: { name, durationMinutes, priceCents } };
+}
+
+export async function listSupplements(db: Db, barberId: string) {
+  return db
+    .select()
+    .from(supplements)
+    .where(eq(supplements.barberId, barberId))
+    .orderBy(asc(supplements.sortOrder), asc(supplements.createdAt));
+}
+
+/** Ajoute (sans `supplementId`) ou modifie un supplément de ce barber. */
+export async function saveSupplement(
+  db: Db,
+  barberId: string,
+  v: ServiceInput & { supplementId?: string | null; active: boolean },
+): Promise<'ok' | 'introuvable'> {
+  const values = { name: v.name, durationMinutes: v.durationMinutes, priceCents: v.priceCents, active: v.active };
+  if (v.supplementId) {
+    const rows = await db
+      .update(supplements)
+      .set(values)
+      .where(and(eq(supplements.id, v.supplementId), eq(supplements.barberId, barberId)))
+      .returning({ id: supplements.id });
+    return rows.length > 0 ? 'ok' : 'introuvable';
+  }
+  const sortOrder = (await listSupplements(db, barberId)).length;
+  await db.insert(supplements).values({ barberId, ...values, sortOrder });
+  return 'ok';
+}
+
+/** Les suppléments choisis sur un RDV, additionnés. Null si l'un d'eux n'est pas proposé par ce barber. */
+export async function pickSupplements(
+  db: Db,
+  barberId: string,
+  ids: string[],
+): Promise<{ names: string | null; minutes: number; cents: number } | null> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return { names: null, minutes: 0, cents: 0 };
+  const rows = await db
+    .select()
+    .from(supplements)
+    .where(and(eq(supplements.barberId, barberId), eq(supplements.active, true), inArray(supplements.id, wanted)))
+    .orderBy(asc(supplements.sortOrder), asc(supplements.createdAt));
+  if (rows.length !== wanted.length) return null;
+  return {
+    names: rows.map((r) => r.name).join(' + '),
+    minutes: rows.reduce((sum, r) => sum + r.durationMinutes, 0),
+    cents: rows.reduce((sum, r) => sum + r.priceCents, 0),
+  };
 }

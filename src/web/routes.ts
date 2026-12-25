@@ -24,6 +24,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { and, asc, desc, eq, isNull } from 'drizzle-orm';
 import { blockRange, imprevuAffected, LAPIN_WINDOW_MS, loadPlanningDays, markImprevuNotified, occupancy, occupancyBetween, removeBlock, setAttendance } from '../agenda/day.js';
 import { barberChangeSending } from '../agenda/barber-change.js';
+import { adjustClientDuration, answerProposal, canFinish, DURATION_STEP, finishAppointment, listProposals } from '../agenda/durations.js';
 import {
   addManualAppointment,
   cancelByBarber,
@@ -59,6 +60,9 @@ import {
   parsePersonalPhone,
   parseRanges,
   saveService,
+  checkSupplement,
+  listSupplements,
+  saveSupplement,
   setWeekHours,
   updateBookingSettings,
   updateRenterProfile,
@@ -145,6 +149,11 @@ const MANUAL_ERRORS: Record<ManualError, string> = {
 };
 
 const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+/** Suppléments cochés (« sup_<id> »). */
+const chosenSupplements = (f: Form) =>
+  Object.keys(f)
+    .filter((k) => k.startsWith('sup_') && f[k] === 'on' && isUuid(k.slice(4)))
+    .map((k) => k.slice(4));
 const validDay = (v: unknown): v is string =>
   typeof v === 'string' && DAY.test(v) && !Number.isNaN(Date.parse(`${v}T12:00:00Z`)) && new Date(`${v}T12:00:00Z`).toISOString().startsWith(v);
 
@@ -334,7 +343,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const monday = addDays(day, 1 - isoWeekday(day));
     const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
     // Tout ce qui ne dépend de rien part en même temps : chaque aller-retour à la base retarde l'écran.
-    const [week, delay, waitlist, shell, pendingLates, changes, erased] = await Promise.all([
+    const [week, delay, waitlist, shell, pendingLates, changes, erased, proposals] = await Promise.all([
       // La semaine contient le jour affiché : une seule lecture pour les deux onglets.
       loadPlanningDays(db, b.id, weekDays),
       loadDayDelay(db, b.id, day, now),
@@ -343,6 +352,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       isToday ? listPendingLates(db, { barberId: b.id, now, policy: deps.policy }) : [],
       listPendingChanges(db, { barberId: b.id, now }),
       listErasedCancellations(db, b.id, now),
+      listProposals(db, b.id),
     ]);
     const { appts, blocks, hours } = week.find((d) => d.day === day)!;
     const shiftOf = new Map(delay.shifts.map((s) => [s.id, s]));
@@ -374,7 +384,10 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
           canMark: a.startsAt <= now && ['confirme', 'non_confirme', 'honore', 'lapin'].includes(a.status),
           // Un lapin se pose jusqu'à 24 h après le RDV (ensuite il est marqué « honoré » tout seul).
           canLapin: a.startsAt <= now && (now.getTime() - a.startsAt.getTime() <= LAPIN_WINDOW_MS || a.status === 'lapin'),
+          canFinish: canFinish(a, now, shiftOf.get(a.id)?.shiftMinutes ?? 0),
         })),
+      // La durée d'une prestation : seulement pour qui règle les horaires et les prix.
+      proposals: proposals.filter((x) => x.clientId !== null || canEditSchedule(p, b)),
       waitlist,
       clientLates: pendingLates,
       autoAlerts,
@@ -416,7 +429,12 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const now = deps.now();
     const today = parisDate(now);
     const jour = validDay(f.jour) && f.jour >= today ? f.jour : today;
-    const [services, hours, shell] = await Promise.all([listServices(db, b.id), loadWeekHours(db, b.id), shellFor(p)]);
+    const [services, extras, hours, shell] = await Promise.all([
+      listServices(db, b.id),
+      listSupplements(db, b.id),
+      loadWeekHours(db, b.id),
+      shellFor(p),
+    ]);
     const opening = hours.find((h) => h.weekday === isoWeekday(jour))?.startTime.slice(0, 5) ?? '10:00';
     const nextQuarter = timeInput(new Date(Math.ceil(now.getTime() / 900_000) * 900_000));
     return addAppointmentPage({
@@ -425,7 +443,9 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       barber: { id: b.id, firstName: b.firstName },
       today,
       services: services.filter((s) => s.active),
+      supplements: extras.filter((s) => s.active),
       values: {
+        supplements: chosenSupplements(f),
         prenom: f.prenom ?? '',
         prestation: f.prestation ?? '',
         jour,
@@ -454,6 +474,7 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
     const result = await addManualAppointment(db, {
       barberId: t.b.id,
       serviceId: f.prestation,
+      supplementIds: chosenSupplements(f),
       startsAt: parisDateTime(f.jour, timeToMinutes(f.heure)),
       firstName: f.prenom ?? '',
       phone: phone.value,
@@ -641,6 +662,59 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
   });
 
   // -------------------------------------------------------------------------
+  // Durées : « Fini », −5 / +5 et durées proposées
+  // -------------------------------------------------------------------------
+
+  app.post('/ecran/barber/:id/fini', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    const f = req.body as Form;
+    if (!isUuid(f.rdv)) return sendError(reply, 400, 'Erreur', 'RDV inconnu.');
+    if (!(await finishAppointment(db, { barberId: t.b.id, appointmentId: f.rdv, now: deps.now() }))) {
+      return send(reply, await planningHtml(t.p, t.b, f.jour, { kind: 'err', text: '« Fini » n’est plus possible sur ce RDV.' }), 409);
+    }
+    return backToDay(reply, t.b.id, f.jour, 'fini');
+  });
+
+  app.post('/ecran/barber/:id/duree', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    const f = req.body as Form;
+    const delta = Number(f.delta);
+    if (!isUuid(f.rdv) || Math.abs(delta) !== DURATION_STEP) return sendError(reply, 400, 'Erreur', 'Choix inconnu.');
+    if (!(await adjustClientDuration(db, { barberId: t.b.id, appointmentId: f.rdv, delta }))) {
+      return sendError(reply, 404, 'Erreur', 'RDV introuvable.');
+    }
+    return backToDay(reply, t.b.id, f.jour, 'duree');
+  });
+
+  app.post('/ecran/barber/:id/proposition', async (req, reply) => {
+    const t = await target(req, reply, canOperateDay);
+    if (!t) return reply;
+    const f = req.body as Form;
+    const clientId = isUuid(f.client) ? f.client : null;
+    if (!isUuid(f.prestation) || (f.choix !== 'oui' && f.choix !== 'non') || (f.client && !clientId)) {
+      return sendError(reply, 400, 'Erreur', 'Choix inconnu.');
+    }
+    // La durée d'une prestation se règle comme son prix : jamais par un salarié.
+    if (!clientId && !canEditSchedule(t.p, t.b)) return sendError(reply, 403, 'Accès refusé', 'Les durées des prestations sont réglées par le gérant.');
+    const done = await answerProposal(db, { barberId: t.b.id, serviceId: f.prestation, clientId, accept: f.choix === 'oui', now: deps.now() });
+    if (!done) return sendError(reply, 404, 'Erreur', 'Cette proposition n’est plus d’actualité.');
+    return f.retour === 'reglages' ? backToSettings(reply, t, 'proposition') : backToDay(reply, t.b.id, f.jour, 'proposition');
+  });
+
+  app.post('/ecran/barber/:id/supplements', async (req, reply) => {
+    const t = await target(req, reply, canEditSchedule);
+    if (!t) return reply;
+    const f = req.body as Form;
+    const c = checkSupplement(f.nom ?? '', f.duree ?? '', f.prix ?? '');
+    if (!c.ok) return send(reply, await settingsHtml(t.p, t.b, { kind: 'err', text: c.error }), 400);
+    const saved = await saveSupplement(db, t.b.id, { ...c.value, supplementId: isUuid(f.id) ? f.id : null, active: f.actif === 'on' });
+    if (saved === 'introuvable') return sendError(reply, 404, 'Erreur', 'Supplément introuvable.');
+    return backToSettings(reply, t, 'supplement');
+  });
+
+  // -------------------------------------------------------------------------
   // Réglages
   // -------------------------------------------------------------------------
 
@@ -653,9 +727,11 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
 
   async function settingsHtml(p: Principal, b: NonNullable<Awaited<ReturnType<typeof loadBarber>>>, flash: Flash | null, hoursInput?: Record<number, string>) {
     const own = ownBarberId(p) === b.id;
-    const [hours, list, shell, account] = await Promise.all([
+    const [hours, list, extras, proposals, shell, account] = await Promise.all([
       loadWeekHours(db, b.id),
       listServices(db, b.id),
+      listSupplements(db, b.id),
+      canEditSchedule(p, b) ? listProposals(db, b.id) : [],
       shellFor(p),
       own ? accountView(p) : null,
     ]);
@@ -670,6 +746,8 @@ export async function webRoutes(app: FastifyInstance, deps: WebDeps): Promise<vo
       hours,
       ...(hoursInput ? { hoursInput } : {}),
       services: list,
+      supplements: extras,
+      proposals,
       renter: b,
       flash,
     });

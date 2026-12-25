@@ -4,6 +4,7 @@
  * pré-remplis des liens wa.me) restent dans src/messages/fr.ts.
  */
 import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
+import type { DurationProposal } from '../agenda/durations.js';
 import { MANUAL_NAME_MAX, type ManualAppointment, type PendingChange } from '../agenda/manual.js';
 import type { UpcomingForBarber } from '../agenda/staff.js';
 import type { Figures } from '../summary/figures.js';
@@ -46,6 +47,10 @@ export const OK_MESSAGES: Record<string, string> = {
   rdv_ajoute: 'RDV ajouté.',
   rdv_deplace: 'RDV déplacé.',
   rdv_annule: 'RDV annulé.',
+  fini: 'Noté.',
+  duree: 'Durée enregistrée.',
+  proposition: 'Noté.',
+  supplement: 'Supplément enregistré.',
 };
 
 const icon = (name: keyof typeof ICONS) => new Raw(ICONS[name]);
@@ -132,6 +137,20 @@ export const loginPage = (text: string) =>
 // Planning du jour
 // ---------------------------------------------------------------------------
 
+/** « Coupe + Barbe + Contour » : la prestation et les suppléments du RDV. */
+const serviceLabel = (a: { serviceName: string | null; supplementNames: string | null }) =>
+  [a.serviceName, a.supplementNames].filter(Boolean).join(' + ');
+
+/** Une ligne par durée proposée, avec ses deux réponses. */
+function proposalRows(base: string, proposals: DurationProposal[], fields: Record<string, string>) {
+  return proposals.map((p) => {
+    const who = p.clientId ? `${p.clientFirstName ?? 'Client'}, ${p.serviceName}` : p.serviceName;
+    const ids = { ...fields, prestation: p.serviceId, ...(p.clientId ? { client: p.clientId } : {}) };
+    return html`<div class="item"><p><b>${who}</b> : ${duree(p.current)} → <b>${duree(p.proposed)}</b>${p.clientId ? html` <span class="muted">(pour ce client seulement)</span>` : null}</p>
+      <div class="row">${postButton(`${base}/proposition`, `Passer à ${duree(p.proposed)}`, { ...ids, choix: 'oui' }, '')}${postButton(`${base}/proposition`, 'Ignorer', { ...ids, choix: 'non' }, 'light')}</div></div>`;
+  });
+}
+
 export interface PlanningView {
   shell: Shell;
   /** Son propre planning (onglet « Mon planning »), ou celui d'un membre de l'équipe (« Équipe »). */
@@ -143,7 +162,9 @@ export interface PlanningView {
   nextDay: string;
   hours: { startTime: string; endTime: string }[];
   delay: { currentMinutes: number; declaredMinutes: number } | null;
-  appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean; canLapin: boolean }[];
+  appts: { appt: PlanningAppt; shift: Shift | null; canMark: boolean; canLapin: boolean; canFinish: boolean }[];
+  /** Durées proposées d'après les « Fini » (celles que la personne connectée peut valider). */
+  proposals: DurationProposal[];
   /** Liste d'attente visible pour les plages de ce barber ce jour-là. */
   waitlist: WaitlistLine[];
   /** Clients qui ont annoncé un retard et attendent la réponse du barber. */
@@ -373,11 +394,36 @@ export function planningPage(v: PlanningView): string {
             : null}${imprevuList}</div>`
         : html`<details class="card"><summary class="muted">Imprévu : ${v.imprevu.length} client(s) prévenu(s)</summary>${imprevuList}</details>`;
 
-  const apptCard = ({ appt, shift, canMark, canLapin }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
+  /** « Fini » et la durée propre à ce client. */
+  const durationRows = (appt: PlanningAppt, canFinish: boolean) => {
+    const minutes = appt.clientMinutes ?? appt.serviceMinutes;
+    const step = (label: string, delta: number) => postButton(`${base}/duree`, label, q({ rdv: appt.id, delta: String(delta) }), 'light');
+    return html`${
+      canFinish
+        ? html`<div class="stack" style="margin-top:12px">${postButton(`${base}/fini`, 'Fini', q({ rdv: appt.id }), 'light full')}</div>`
+        : appt.finishedAt
+          ? html`<div class="muted" style="margin-top:8px">Fini${appt.measuredMinutes === null ? '' : ` en ${duree(appt.measuredMinutes)}`}</div>`
+          : null
+    }${
+      appt.linked && minutes !== null && ['confirme', 'non_confirme', 'honore'].includes(appt.status)
+        ? html`<details><summary class="muted">Durée pour ${name(appt)} : ${duree(minutes)}</summary>
+            <div class="row">${step('−5 min', -5)}${step('+5 min', 5)}</div>
+            <div class="muted" style="margin-top:8px">Pour ses prochains RDV. Le prix ne change pas, et il n'en est pas informé.</div></details>`
+        : null
+    }`;
+  };
+
+  const proposalsCard =
+    v.proposals.length === 0
+      ? null
+      : html`<div class="card"><h2>Durées à revoir</h2><p class="muted">D'après tes derniers « Fini ». Rien ne change sans ton accord.</p>
+          ${proposalRows(base, v.proposals, { jour: v.day })}</div>`;
+
+  const apptCard = ({ appt, shift, canMark, canLapin, canFinish }: PlanningView['appts'][number]) => html`<div class="card"><div class="rdv">
       <div class="when">${
         shift && shift.shiftMinutes > 0 ? html`<s>${heure(appt.startsAt)}</s><small>${heure(shift.newStartsAt)}</small>` : heure(appt.startsAt)
       }</div>
-      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${appt.serviceName} · ` : ''}${prix(appt.priceCents)}${appt.referredFromName ? ` · ${fr.report.reporteDepuis(appt.referredFromName)}` : ''}</div>${statusPill(appt.status)}${
+      <div class="grow"><b>${name(appt)}</b><div class="muted">${appt.serviceName ? `${serviceLabel(appt)} · ` : ''}${prix(appt.priceCents)}${appt.referredFromName ? ` · ${fr.report.reporteDepuis(appt.referredFromName)}` : ''}</div>${statusPill(appt.status)}${
         appt.noWhatsApp ? html` <span class="badge">pas de rappel</span>` : null
       }</div></div>
       ${
@@ -391,7 +437,7 @@ export function planningPage(v: PlanningView): string {
             ${postButton(`${base}/presence`, 'Venu', q({ rdv: appt.id, resultat: 'honore' }), appt.status === 'honore' ? 'green' : 'light')}
             ${canLapin ? postButton(`${base}/presence`, 'Lapin', q({ rdv: appt.id, resultat: 'lapin' }), appt.status === 'lapin' ? 'red' : 'light') : null}</div>`
           : null
-      }</div>`;
+      }${durationRows(appt, canFinish)}</div>`;
 
   const timeline = [
     ...v.appts.map((x) => ({ at: minutesIn(x.appt.startsAt, v.day), node: apptCard(x) })),
@@ -457,7 +503,7 @@ export function planningPage(v: PlanningView): string {
       <div class="mid"><b class="ub">${majuscule(jourLong(v.day))}</b><span class="badge">${v.hours.length ? formatRanges(v.hours) : 'Pas d’horaires ce jour-là'}</span></div>
       <a class="btn light" href="${`${base}?jour=${v.nextDay}`}" aria-label="Jour suivant">${icon('right')}</a></div>
     ${v.isToday ? null : html`<p><a class="btn light full" href="${base}">Aujourd'hui</a></p>`}
-    ${clientLateCards}${delayCard}${noticeCard}${changesCard}${erasedCard}${imprevuCard}${blocksBanner}
+    ${clientLateCards}${delayCard}${noticeCard}${changesCard}${erasedCard}${imprevuCard}${blocksBanner}${proposalsCard}
     ${canAdd ? html`<a class="btn full" href="${addHref()}">+ Ajouter un RDV</a>` : null}
     ${apptList}${waitlistCard}${panels}`;
 
@@ -526,7 +572,8 @@ export function addAppointmentPage(v: {
   barber: { id: string; firstName: string };
   today: string;
   services: { id: string; name: string; durationMinutes: number; priceCents: number }[];
-  values: { prenom: string; prestation: string; jour: string; heure: string; telephone: string };
+  supplements: { id: string; name: string; durationMinutes: number; priceCents: number }[];
+  values: { prenom: string; prestation: string; jour: string; heure: string; telephone: string; supplements: string[] };
   flash: Flash | null;
 }): string {
   const base = `/ecran/barber/${v.barber.id}`;
@@ -542,6 +589,13 @@ export function addAppointmentPage(v: {
         <div><div class="muted">Prestation</div><div class="chips">${v.services.map(
           (s) => html`<label><input type="radio" name="prestation" value="${s.id}" ${s.id === chosen ? html`checked` : null} required><span>${s.name} · ${duree(s.durationMinutes)}</span></label>`,
         )}</div></div>
+        ${
+          v.supplements.length === 0
+            ? null
+            : html`<div><div class="muted">Suppléments</div><div class="chips">${v.supplements.map(
+                (s) => html`<label><input type="checkbox" name="${`sup_${s.id}`}" ${v.values.supplements.includes(s.id) ? html`checked` : null}><span>${s.name}${s.durationMinutes ? ` · +${duree(s.durationMinutes)}` : ''}</span></label>`,
+              )}</div></div>`
+        }
         ${dayAndTime(v.values.jour, v.values.heure, v.today)}
         <label>Numéro (facultatif)<input type="tel" name="telephone" inputmode="tel" value="${v.values.telephone}" placeholder="06 12 34 56 78" autocomplete="off"></label>
         <div class="muted">Préviens ton client : son numéro est gardé dans Peuks pour ses RDV. Il ne reçoit des rappels que s'il a déjà écrit sur le WhatsApp Peuks.</div>
@@ -569,7 +623,7 @@ export function manualAppointmentPage(v: {
     left: back(`${base}?jour=${day}`, 'Retour'),
     body: html`${flashBox(v.flash)}
     <div class="card"><div class="name">${who}</div>
-      <div class="muted">${majuscule(jourLong(day))} à ${heure(a.startsAt)}${a.serviceName ? ` · ${a.serviceName}` : ''} · ${prix(a.priceCents)}</div>
+      <div class="muted">${majuscule(jourLong(day))} à ${heure(a.startsAt)}${a.serviceName ? ` · ${serviceLabel(a)}` : ''} · ${prix(a.priceCents)}</div>
       ${a.clientWaId ? html`<div class="muted">+${a.clientWaId}</div>` : null}
       ${a.linked ? null : html`<span class="badge">pas de rappel</span>`}</div>
     <div class="card"><h2>Déplacer</h2>
@@ -614,6 +668,9 @@ export interface SettingsView {
   /** Saisie refusée à réafficher telle quelle (horaires). */
   hoursInput?: Record<number, string>;
   services: { id: string; name: string; durationMinutes: number; priceCents: number; active: boolean }[];
+  supplements: { id: string; name: string; durationMinutes: number; priceCents: number; active: boolean }[];
+  /** Durées proposées, pour qui peut les valider (vide sinon). */
+  proposals: DurationProposal[];
   renter: { paymentMethods: string | null; displayedPrices: string | null; childMinAge: number | null; latePolicy: string | null };
   flash: Flash | null;
 }
@@ -666,6 +723,30 @@ export function settingsPage(v: SettingsView): string {
     )}
     ${ro ? null : html`<details class="card"><summary><b>+ Nouvelle prestation</b></summary>${serviceForm(null)}</details>`}`;
 
+  const supplementForm = (s: SettingsView['supplements'][number] | null) => html`<form method="post" action="${`${base}/supplements`}" class="svcform stack" id="${`sup-${s?.id ?? 'new'}`}">
+      ${s ? html`<input type="hidden" name="id" value="${s.id}">` : html`<input type="hidden" name="actif" value="on">`}
+      <label>Nom <span class="count"></span><input type="text" name="nom" maxlength="${SERVICE_NAME_MAX}" value="${s?.name ?? ''}" placeholder="Ex. Barbe" ${ro ? html`disabled` : null} required></label>
+      <label>Durée en plus (min)<input type="number" inputmode="numeric" name="duree" min="0" max="240" step="5" value="${s?.durationMinutes ?? 10}" ${ro ? html`disabled` : null} required></label>
+      <label>Prix en plus<span class="euro"><input type="text" inputmode="decimal" name="prix" value="${s ? euros(s.priceCents) : ''}" ${ro ? html`disabled` : null} required> €</span></label>
+      ${ro ? null : html`<button class="full">${s ? 'Enregistrer' : 'Ajouter'}</button>`}
+    </form>`;
+
+  const supplementsCard =
+    ro && v.supplements.length === 0
+      ? null
+      : html`<h3>Suppléments</h3><p class="muted">Ils s'ajoutent à une prestation quand tu saisis un RDV toi-même. Tes clients ne les voient pas sur WhatsApp.</p>
+    ${v.supplements.map(
+      (s) => html`<div class="card svc ${s.active ? '' : 'off'}"><details><summary>${s.name} · +${s.durationMinutes} min · +${euros(s.priceCents)} €</summary>${supplementForm(s)}</details>
+        <label class="sw"><input type="checkbox" name="actif" form="${`sup-${s.id}`}" aria-label="${`Proposer ${s.name}`}" ${s.active ? html`checked` : null} ${ro ? html`disabled` : null}></label></div>`,
+    )}
+    ${ro ? null : html`<details class="card"><summary><b>+ Nouveau supplément</b></summary>${supplementForm(null)}</details>`}`;
+
+  const serviceProposals =
+    v.proposals.length === 0
+      ? null
+      : html`<div class="card"><h2>Durées à revoir</h2><p class="muted">D'après les derniers « Fini ». Rien ne change sans ton accord.</p>
+          ${proposalRows(base, v.proposals, { retour: 'reglages' })}</div>`;
+
   const phoneValue = v.barber.personalPhone ? `+${v.barber.personalPhone}` : '';
   const checkinCard = html`<div class="card"><h2>« T'es à l'heure ? »</h2>
     <p class="muted">Peuks te pose la question sur ton WhatsApp perso, au plus une fois toutes les 2 h, quand tu as un RDV dans l'heure. Tu réponds en un clic : Oui, +10 ou +20.</p>
@@ -713,7 +794,7 @@ export function settingsPage(v: SettingsView): string {
       ${ro ? html`<div class="banner muted">Tes horaires, prestations et prix sont réglés par le gérant du salon.</div>` : null}
       ${flashBox(v.flash)}
       <div data-panel="horaires">${hoursCard}</div>
-      <div data-panel="prestations" hidden>${servicesCard}</div>
+      <div data-panel="prestations" hidden>${serviceProposals}${servicesCard}${supplementsCard}</div>
       <div data-panel="rdv" hidden>${bookingCard}${referralCard}${renterCard}</div>
       <div data-panel="retards" hidden>${checkinCard}</div>
       ${v.account ? html`<div data-panel="compte" hidden>${accountCards(v.account)}</div>` : null}`,
