@@ -395,10 +395,10 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Lot 3, durées** : règles en §4.2bis. Écran : « Fini » et « Durée pour <prénom> » sur la carte du RDV, « Durées à revoir » sur le planning et dans Réglages > Prestations, « Suppléments » sous les prestations. Fichier d'installation : clé `supplements` par barber. Migration `0015_durees_et_supplements` (tables `supplements` et `client_durations` avec RLS, colonnes sur `appointments` et `services`) : **appliquée sur Supabase le 25/12/2026** (tables, RLS et 7 colonnes vérifiées).
 - Limites connues : un RDV avec supplément replacé chez un collègue après un imprévu perd le supplément ; la durée d'un client est liée à sa fiche sur un numéro (salon et numéro perso du barber : deux fiches) ; « le barber était en retard » est lu au moment du clic « Fini ».
 
-### Âge minimum et moyens de paiement retirés (25/12/2026, branche `nettoyage-age-paiements`, pas en ligne)
+### Âge minimum et moyens de paiement retirés (en ligne le 25/12/2026)
 - L'âge minimum n'existe plus (les prestations « enfant » restent). Paiement : « CB » et « Espèces » seulement (`src/agenda/payment.ts`, contrainte en base).
-- Migration `0016_paiement_cb_especes` : à appliquer juste avant la mise en ligne.
-- **Après la mise en ligne seulement** : les colonnes `child_min_age` (`salons` et `barbers`) sont encore en base, déjà absentes de `schema.ts`. Les supprimer avec `npm run db:generate -- --name sans_age_minimum` (migration `0017`), à part. **Pas de `db:generate` pour autre chose d'ici là.**
+- Migration `0016_paiement_cb_especes` : **appliquée sur Supabase le 25/12/2026** (données et contraintes vérifiées). À finir : essai sur iPhone.
+- **Reste à faire** : les colonnes `child_min_age` (`salons` et `barbers`) sont encore en base, déjà absentes de `schema.ts`. Les supprimer avec `npm run db:generate -- --name sans_age_minimum` (migration `0017`), à part. **Pas de `db:generate` pour autre chose d'ici là.**
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
