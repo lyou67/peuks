@@ -47,7 +47,10 @@ describe('fichier', () => {
     expect(errors((r) => (r.barbers[0].horaires = {}))[0]).toContain('au moins un jour ouvert');
     expect(errors((r) => (r.barbers[1].prenom = 'nadir')).join()).toContain('deux barbers');
     expect(errors((r) => (r.gerant.barber = 'Younes')).join()).toContain('loueur');
-    expect(errors((r) => (r.barbers[0].paiement = 'CB')).join()).toContain('réservés à un loueur');
+    expect(errors((r) => (r.barbers[0].paiement = ['CB'])).join()).toContain('réservés à un loueur');
+    expect(errors((r) => (r.salon.paiement = ['CB', 'Apple Pay'])).join()).toContain('salon.paiement');
+    expect(errors((r) => (r.salon.paiement = 'CB')).join()).toContain('salon.paiement');
+    expect(errors((r) => (r.salon.ageEnfant = 6)).join()).toContain('clé inconnue « ageEnfant »');
     expect(
       errors((r) => {
         r.barbers = [r.barbers[1]];

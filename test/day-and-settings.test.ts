@@ -85,7 +85,6 @@ describe('saisies de l’écran', () => {
   it('fiche du salon : longueurs plafonnées, lien d’avis en https', () => {
     expect(checkSalonProfile({ adresse: 'x'.repeat(151) }).ok).toBe(false);
     expect(checkSalonProfile({ avis: 'http://g.page/x' }).ok).toBe(false);
-    expect(checkSalonProfile({ age: '18' }).ok).toBe(false);
     const ok = checkSalonProfile({ adresse: ' 12 rue X ', avis: 'https://g.page/x', ps_avis: 'on' });
     expect(ok.ok && ok.value.address).toBe('12 rue X');
     expect(ok.ok && ok.value.reviewPsEnabled).toBe(true);

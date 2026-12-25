@@ -2,6 +2,7 @@
  * Lecture et vérification du fichier d'installation d'un salon (salons/<nom>.json). Tout est vérifié
  * avant d'ouvrir la base : une clé mal écrite est une erreur, pas un réglage oublié en silence.
  */
+import { PAYMENT_FIELDS, PAYMENT_METHODS, type PaymentMethod } from '../agenda/payment.js';
 import {
   checkRenterProfile,
   checkSalonProfile,
@@ -97,11 +98,19 @@ export function parseInstallConfig(raw: unknown): ParsedConfig {
     if (kind && !NUMBER_KINDS.includes(kind)) fail(`${where}.type`, NUMBER_KINDS.join(', '));
     return { phoneNumberId, display: text(n.affiche, `${where}.affiche`, 30, true), kind, wabaId: text(n.wabaId, `${where}.wabaId`, 40) || null };
   };
-  const profileFields = ['paiement', 'tarifs', 'ageEnfant', 'regleRetard'];
+  const profileFields = ['paiement', 'tarifs', 'regleRetard'];
+  // « paiement » : une liste, avec « CB », « Espèces » ou les deux. Rendue comme les cases de l'écran.
+  const paymentBoxes = (value: unknown, where: string): Record<string, string> => {
+    if (value === undefined || value === null) return {};
+    if (!Array.isArray(value) || value.some((m) => !PAYMENT_METHODS.includes(m))) {
+      fail(where, `une liste avec « ${PAYMENT_METHODS.join(' », « ')} » ou les deux`);
+      return {};
+    }
+    return Object.fromEntries((value as PaymentMethod[]).map((m) => [PAYMENT_FIELDS[m], 'on']));
+  };
   const profileForm = (o: Obj, where: string) => ({
-    paiement: text(o.paiement, `${where}.paiement`, 120),
+    ...paymentBoxes(o.paiement, `${where}.paiement`),
     tarifs: text(o.tarifs, `${where}.tarifs`, 300),
-    age: text(o.ageEnfant, `${where}.ageEnfant`, 3),
     retard: text(o.regleRetard, `${where}.regleRetard`, 200),
   });
 
@@ -173,7 +182,7 @@ export function parseInstallConfig(raw: unknown): ParsedConfig {
       if (!checked.ok) fail(where, checked.error);
       else profile = checked.value;
     } else if (profileFields.some((key) => b[key] !== undefined)) {
-      fail(where, 'paiement, tarifs, ageEnfant et regleRetard : réservés à un loueur (sinon, dans « salon »)');
+      fail(where, 'paiement, tarifs et regleRetard : réservés à un loueur (sinon, dans « salon »)');
     }
 
     barbers.push({

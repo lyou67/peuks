@@ -693,9 +693,8 @@ describe('annuler', () => {
 describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
   const FICHE = {
     accessInfo: 'Métro Parmentier, 1er étage',
-    paymentMethods: 'CB, espèces',
+    paymentMethods: 'CB, Espèces',
     displayedPrices: 'Coupe 20 € · Enfant 15 €',
-    childMinAge: 6,
     latePolicy: 'au-delà de 10 min, le RDV peut être décalé.',
   };
 
@@ -710,9 +709,8 @@ describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
       [
         'ℹ️ Salon Test',
         `📍 ${ADRESSE} · Métro Parmentier, 1er étage`,
-        '💳 Paiement : CB, espèces',
+        '💳 Paiement : CB, Espèces',
         '💈 Tarifs : Coupe 20 € · Enfant 15 €',
-        '👶 Enfants à partir de 6 ans',
         '⏱️ Retard : au-delà de 10 min, le RDV peut être décalé.',
         '',
         'Choisis ta prestation pour réserver 👇',
@@ -726,13 +724,13 @@ describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
   });
 
   it('seulement les champs remplis ; fiche vide : pas de ligne Infos', async () => {
-    await db.update(salons).set({ address: null, paymentMethods: 'CB uniquement' }).where(eq(salons.id, karim.salon.id));
+    await db.update(salons).set({ address: null, paymentMethods: 'CB' }).where(eq(salons.id, karim.salon.id));
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('ℹ️ Infos du salon');
-    expect(sami.body()).toBe('ℹ️ Salon Test\n💳 Paiement : CB uniquement\n\nChoisis ta prestation pour réserver 👇');
+    expect(sami.body()).toBe('ℹ️ Salon Test\n💳 Paiement : CB\n\nChoisis ta prestation pour réserver 👇');
 
-    await db.update(salons).set({ paymentMethods: '   ' }).where(eq(salons.id, karim.salon.id));
+    await db.update(salons).set({ paymentMethods: null }).where(eq(salons.id, karim.salon.id));
     await sami.texte('Salut');
     expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe']);
   });
@@ -751,9 +749,8 @@ describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
     expect(sami.body().split('\n')).toEqual([
       'ℹ️ Salon Test',
       `📍 ${ADRESSE} · Métro Parmentier (ligne 3)`,
-      '💳 Paiement : CB, espèces',
+      '💳 Paiement : CB, Espèces',
       '💈 Tarifs : Coupe 20 € · Coupe + barbe 25 € · Barbe 12 € · Enfant 15 €',
-      '👶 Enfants à partir de 4 ans',
       '⏱️ Retard : au-delà de 10 min, le RDV peut être décalé.',
       '',
       'Choisis ta prestation pour réserver 👇',
@@ -780,12 +777,12 @@ describe('fiche du salon (« ℹ️ Infos du salon »)', () => {
     await db.update(salons).set(FICHE).where(eq(salons.id, karim.salon.id));
     await db
       .update(barbers)
-      .set({ status: 'loueur', paymentMethods: 'Espèces seulement', latePolicy: 'au-delà de 5 min, RDV perdu.' })
+      .set({ status: 'loueur', paymentMethods: 'Espèces', latePolicy: 'au-delà de 5 min, RDV perdu.' })
       .where(eq(barbers.id, karim.barber.id));
     const sami = client('33600000001');
     await sami.texte('Salut');
     await sami.choix('ℹ️ Infos du salon');
-    expect(sami.body()).toContain('Espèces seulement');
+    expect(sami.body()).toContain('💳 Paiement : Espèces');
     expect(sami.body()).toContain('au-delà de 5 min, RDV perdu.');
     expect(sami.body()).not.toContain(FICHE.paymentMethods!);
   });

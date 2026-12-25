@@ -395,6 +395,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Lot 3, durées** : règles en §4.2bis. Écran : « Fini » et « Durée pour <prénom> » sur la carte du RDV, « Durées à revoir » sur le planning et dans Réglages > Prestations, « Suppléments » sous les prestations. Fichier d'installation : clé `supplements` par barber. Migration `0015_durees_et_supplements` (tables `supplements` et `client_durations` avec RLS, colonnes sur `appointments` et `services`) : **appliquée sur Supabase le 25/12/2026** (tables, RLS et 7 colonnes vérifiées).
 - Limites connues : un RDV avec supplément replacé chez un collègue après un imprévu perd le supplément ; la durée d'un client est liée à sa fiche sur un numéro (salon et numéro perso du barber : deux fiches) ; « le barber était en retard » est lu au moment du clic « Fini ».
 
+### Âge minimum et moyens de paiement retirés (25/12/2026, branche `nettoyage-age-paiements`, pas en ligne)
+- L'âge minimum n'existe plus (les prestations « enfant » restent). Paiement : « CB » et « Espèces » seulement (`src/agenda/payment.ts`, contrainte en base).
+- Migration `0016_paiement_cb_especes` : à appliquer juste avant la mise en ligne.
+- **Après la mise en ligne seulement** : les colonnes `child_min_age` (`salons` et `barbers`) sont encore en base, déjà absentes de `schema.ts`. Les supprimer avec `npm run db:generate -- --name sans_age_minimum` (migration `0017`), à part. **Pas de `db:generate` pour autre chose d'ici là.**
+
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
 - Anti double réservation : contrainte d'exclusion Postgres + code unique dans le bouton « Oui » (double clic, vieux récap).
@@ -454,7 +459,7 @@ Les points 1 à 3, les fiches et les liens d'accès se font d'un coup avec `npm 
 1. **Numéro WhatsApp de chaque barber** : numéro pro en coexistence ou SIM dédiée, branché sur son barber.
 2. **Plages horaires par jour, pauses incluses** : une plage par morceau de journée (ex. mardi 10h-13h et 14h-19h). **Vendredi : prévoir la pause de la prière** (ex. 10h-12h30 et 14h-19h). Aucun créneau n'est proposé pendant une pause, et une prestation qui déborderait dessus n'est pas proposée (testé). Noter aussi les jours off et les congés déjà prévus.
 3. **Prestations** : nom court (24 caractères visibles dans les listes WhatsApp), durée, prix.
-4. **Fiche du salon** (ligne « ℹ️ Infos du salon » du 1er menu) : adresse et accès (métro, étage, code), moyens de paiement, tarifs affichés, âge minimum pour un enfant, règle en cas de retard. Tout est optionnel ; seuls les champs remplis s'affichent. En mode loueur, tarifs, paiement, âge et retard sont ceux du loueur, pas ceux du salon.
+4. **Fiche du salon** (ligne « ℹ️ Infos du salon » du 1er menu) : adresse et accès (métro, étage, code), moyens de paiement (« CB », « Espèces » ou les deux, rien d'autre), tarifs affichés, règle en cas de retard. Tout est optionnel ; seuls les champs remplis s'affichent. En mode loueur, tarifs, paiement et retard sont ceux du loueur, pas ceux du salon.
 5. **Lien d'avis Google** du salon (lien « demander des avis » de sa fiche Google). Il sert au PS de « C'est calé » (voir §6) ; le PS peut être désactivé pour le salon.
 6. **Raccourci « rdv »** que le barber tape pour envoyer son lien WhatsApp (`https://wa.me/<numéro>`) avec une phrase courte :
    - dans les **réponses enregistrées d'Instagram** ;

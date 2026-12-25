@@ -163,11 +163,10 @@ export const salons = pgTable('salons', {
   // l'adresse et l'accès sont montrés : ses prix, paiements et règles sont les siens (CLAUDE.md §5).
   /** Comment venir : métro, étage, code… */
   accessInfo: text('access_info'),
+  /** « CB », « Espèces » ou « CB, Espèces » : rien d'autre (cases à cocher, src/agenda/payment.ts). */
   paymentMethods: text('payment_methods'),
   /** Tarifs affichés, en texte libre (ex. « Coupe 20 € · Enfant 15 € »). */
   displayedPrices: text('displayed_prices'),
-  /** Âge minimum pour un enfant, en années. */
-  childMinAge: smallint('child_min_age'),
   /** Règle en cas de retard du client, en texte libre. */
   latePolicy: text('late_policy'),
   /** Lien pour laisser un avis Google (sert seulement au PS de « C'est calé »). */
@@ -179,9 +178,8 @@ export const salons = pgTable('salons', {
   check('salons_summary_time_ck', sql`${t.summaryTime} between '20:00' and '23:30'`),
   check('salons_address_len_ck', sql`char_length(${t.address}) <= 150`),
   check('salons_access_info_len_ck', sql`char_length(${t.accessInfo}) <= 120`),
-  check('salons_payment_methods_len_ck', sql`char_length(${t.paymentMethods}) <= 120`),
+  check('salons_payment_methods_ck', sql`${t.paymentMethods} in ('CB', 'Espèces', 'CB, Espèces')`),
   check('salons_displayed_prices_len_ck', sql`char_length(${t.displayedPrices}) <= 300`),
-  check('salons_child_min_age_ck', sql`${t.childMinAge} between 1 and 17`),
   check('salons_late_policy_len_ck', sql`char_length(${t.latePolicy}) <= 200`),
   check(
     'salons_google_review_url_ck',
@@ -235,7 +233,6 @@ export const barbers = pgTable(
     // ses clients voient la fiche du salon. Mêmes plafonds que la fiche du salon.
     paymentMethods: text('payment_methods'),
     displayedPrices: text('displayed_prices'),
-    childMinAge: smallint('child_min_age'),
     latePolicy: text('late_policy'),
     /** « T'es à l'heure ? » sur son WhatsApp perso (CLAUDE.md §4.5). Le barber peut couper. */
     delayCheckEnabled: boolean('delay_check_enabled').notNull().default(true),
@@ -251,9 +248,8 @@ export const barbers = pgTable(
     index('barbers_salon_idx').on(t.salonId),
     check('barbers_slot_step_ck', sql`${t.slotStepMinutes} between 5 and 240`),
     check('barbers_min_notice_ck', sql`${t.minBookingNoticeMinutes} between 0 and 10080`),
-    check('barbers_payment_methods_len_ck', sql`char_length(${t.paymentMethods}) <= 120`),
+    check('barbers_payment_methods_ck', sql`${t.paymentMethods} in ('CB', 'Espèces', 'CB, Espèces')`),
     check('barbers_displayed_prices_len_ck', sql`char_length(${t.displayedPrices}) <= 300`),
-    check('barbers_child_min_age_ck', sql`${t.childMinAge} between 1 and 17`),
     check('barbers_late_policy_len_ck', sql`char_length(${t.latePolicy}) <= 200`),
   ],
 );

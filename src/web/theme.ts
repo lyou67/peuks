@@ -261,16 +261,6 @@ if(bf){var preview=function(){
   $('#preview').textContent='Un client qui écrit à 14h00 verra le premier créneau '+when+Math.floor(m/60)+'h'+('0'+m%60).slice(-2)+'.';
 };bf.addEventListener('change',preview);preview()}
 
-/* Moyens de paiement */
-var pay=$('#paiement');
-if(pay){var payBtns=$$('[data-pay]');
-  var list=function(){return pay.value.split(',').map(function(x){return x.trim()}).filter(Boolean)};
-  var same=function(v){return function(x){return x.toLowerCase()===v.toLowerCase()}};
-  var markPay=function(){payBtns.forEach(function(b){b.classList.toggle('on',list().some(same(b.dataset.pay)))})};
-  payBtns.forEach(function(b){b.addEventListener('click',function(){var v=b.dataset.pay;
-    var next=list().some(same(v))?list().filter(function(x){return !same(v)(x)}):list().concat(v);
-    pay.value=next.join(', ').slice(0,120);markPay()})});
-  pay.addEventListener('input',markPay);markPay()}
 }
 init();
 /* iPhone : Safari ignore « user-scalable=no » pour le pincement, on refuse le geste lui-même. */

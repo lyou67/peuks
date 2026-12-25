@@ -113,6 +113,13 @@
       "when": 1798156651539,
       "tag": "0015_durees_et_supplements",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798218342856,
+      "tag": "0016_paiement_cb_especes",
+      "breakpoints": true
     }
   ]
 }

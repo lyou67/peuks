@@ -62,7 +62,7 @@ npm run db:migrate
 npm run db:seed-agenda -- --adresse "12 rue Oberkampf, 75011 Paris"
 ```
 
-Le seed donne à Karim 3 prestations (Coupe 30 min 20 €, Coupe + barbe 45 min 25 €, Barbe 20 min 12 €), des horaires du mardi au samedi (10h-13h et 14h-19h), un jour off le jeudi qui vient et un créneau bloqué le mercredi qui vient de 15h à 16h. Il affiche les dates exactes. Il remplit aussi une fiche de salon de démo (accès, paiement, tarifs, âge minimum, règle de retard) ; `--sans-fiche` pour ne pas y toucher, `--avis "https://…"` pour le lien d'avis Google.
+Le seed donne à Karim 3 prestations (Coupe 30 min 20 €, Coupe + barbe 45 min 25 €, Barbe 20 min 12 €), des horaires du mardi au samedi (10h-13h et 14h-19h), un jour off le jeudi qui vient et un créneau bloqué le mercredi qui vient de 15h à 16h. Il affiche les dates exactes. Il remplit aussi une fiche de salon de démo (accès, paiement, tarifs, règle de retard) ; `--sans-fiche` pour ne pas y toucher, `--avis "https://…"` pour le lien d'avis Google.
 
 Ensuite, `WHATSAPP_DRY_RUN=true` dans `.env`, `chcp 65001` puis `npm run dev`, et dans un 2e terminal :
 
@@ -96,7 +96,7 @@ Page web pour mobile, ouverte par un **lien secret personnel** (`https://…/b/<
 
 - **Barber** : planning du jour (◂ ▸), retard (+10, +20, −10, À l'heure), clients à prévenir avec un bouton « Ouvrir WhatsApp » (message pré-rempli) et « ✓ Prévenu », bloquer un créneau ou un jour off, « Imprévu », venu / lapin.
 - **Gérant** : « Je coupe aussi », équipe (liens, départ d'un salarié ou apprenti), fiche du salon, bilan. D'un **loueur**, il ne voit que le prénom et l'occupation du fauteuil : ni agenda, ni horaires, ni prix, ni lien.
-- **Salarié** : ses horaires, prestations et prix sont réglés par le gérant. **Loueur** : il règle tout lui-même, y compris sa fiche (paiement, tarifs, âge, retard).
+- **Salarié** : ses horaires, prestations et prix sont réglés par le gérant. **Loueur** : il règle tout lui-même, y compris sa fiche (paiement, tarifs, retard).
 - Rien ne part encore sur WhatsApp depuis l'écran : c'est le barber qui envoie (étape 4 = envois automatiques).
 
 Premier lien : `npm run access:link -- --gerant --salon "Salon Test"` (affiché une seule fois). Ensuite, le gérant crée ceux de ses salariés depuis son écran. Celui d'un loueur : `npm run barber:lien`.
@@ -110,6 +110,7 @@ Copier `salons/exemple.json` en `salons/<nom>.json` (ces fichiers ne vont pas da
 ```
 npm run salon:installer -- salons/<nom>.json              # à blanc : montre ce qui changerait
 npm run salon:installer -- salons/<nom>.json --appliquer  # écrit dans la base du .env, affiche les liens
+# "paiement" est une liste : ["CB"], ["Espèces"] ou ["CB", "Espèces"].
 # Par barber, "supplements": [{ "nom": "Contours", "duree": 10, "prix": "5" }] est facultatif.
 ```
 
@@ -233,7 +234,7 @@ src/
   whatsapp/            signature, lecture des webhooks, envoi intelligent (fenêtre 24 h, plafonds), modèles, limites Meta, simulation
   messages/fr.ts       TOUS les textes envoyés aux clients
   db/                  schéma Drizzle, connexion, migrations, seeds
-drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon, 0005 = écran barber, 0006 = file de tâches et coût)
+drizzle/               migrations SQL versionnées (0001 = anti double réservation + RLS, 0003 = conversations, 0004 = fiche du salon, 0005 = écran barber, 0006 = file de tâches et coût, 0016 = paiement CB / Espèces)
 test/                  tests Vitest
 ```
 

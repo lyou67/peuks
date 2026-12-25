@@ -3,9 +3,8 @@
     "nom": "Salon Exemple",
     "adresse": "12 rue Oberkampf, 75011 Paris",
     "acces": "Métro Parmentier, code 12A4",
-    "paiement": "Espèces, carte",
+    "paiement": ["CB", "Espèces"],
     "tarifs": "Coupe 20 € · Coupe + barbe 25 €",
-    "ageEnfant": 6,
     "regleRetard": "Au-delà de 10 min, on peut décaler ton RDV.",
     "lienAvisGoogle": "https://g.page/r/exemple/review",
     "psAvis": true,
@@ -37,7 +36,7 @@
       "statut": "loueur",
       "telephonePerso": "06 00 00 00 02",
       "numero": { "phoneNumberId": "100000000000002", "affiche": "+33 7 00 00 00 02", "type": "sim_dediee" },
-      "paiement": "Espèces",
+      "paiement": ["Espèces"],
       "horaires": { "mercredi": "12h-20h", "samedi": "10h-19h" },
       "prestations": [{ "nom": "Coupe", "duree": 30, "prix": "22" }]
     }

@@ -3,6 +3,7 @@
  * Textes de l'écran = pour le barber et le gérant. Les textes envoyés aux CLIENTS (messages
  * pré-remplis des liens wa.me) restent dans src/messages/fr.ts.
  */
+import { PAYMENT_FIELDS, PAYMENT_METHODS } from '../agenda/payment.js';
 import type { PlanningAppt, PlanningBlock } from '../agenda/day.js';
 import type { DurationProposal } from '../agenda/durations.js';
 import { MANUAL_NAME_MAX, type ManualAppointment, type PendingChange } from '../agenda/manual.js';
@@ -671,7 +672,7 @@ export interface SettingsView {
   supplements: { id: string; name: string; durationMinutes: number; priceCents: number; active: boolean }[];
   /** Durées proposées, pour qui peut les valider (vide sinon). */
   proposals: DurationProposal[];
-  renter: { paymentMethods: string | null; displayedPrices: string | null; childMinAge: number | null; latePolicy: string | null };
+  renter: { paymentMethods: string | null; displayedPrices: string | null; latePolicy: string | null };
   flash: Flash | null;
 }
 
@@ -764,10 +765,8 @@ export function settingsPage(v: SettingsView): string {
     ? html`<div class="card"><h2>Ta fiche (vue par tes clients)</h2>
       <p class="muted">L'adresse et l'accès viennent du salon. Le reste est à toi. Tout est facultatif.</p>
       <form method="post" action="${`${base}/fiche`}" class="stack">
-        <label>Moyens de paiement<input type="text" id="paiement" name="paiement" maxlength="120" value="${v.renter.paymentMethods ?? ''}"></label>
-        ${payChips()}
+        ${payBoxes(v.renter.paymentMethods)}
         <label>Tarifs affichés<input type="text" name="tarifs" maxlength="300" value="${v.renter.displayedPrices ?? ''}"></label>
-        <label>Âge minimum enfant (ans)<input type="number" inputmode="numeric" name="age" min="1" max="17" value="${v.renter.childMinAge ?? ''}"></label>
         <label>Règle en cas de retard<input type="text" name="retard" maxlength="200" value="${v.renter.latePolicy ?? ''}"></label>
         <button class="full">Enregistrer ma fiche</button>
       </form></div>`
@@ -801,8 +800,11 @@ export function settingsPage(v: SettingsView): string {
   });
 }
 
-const payChips = () =>
-  html`<div class="chips" style="margin:0">${['CB', 'Espèces', 'Apple Pay', 'Wero'].map((p) => html`<button type="button" class="chip" data-pay="${p}">${p}</button>`)}</div>`;
+/** Moyens de paiement d'une fiche : une case par moyen, on coche l'un, l'autre ou les deux. */
+const payBoxes = (value: string | null) =>
+  html`<div><div class="muted">Moyens de paiement</div>${PAYMENT_METHODS.map(
+    (m) => html`<label class="sw"><input type="checkbox" name="${PAYMENT_FIELDS[m]}" ${value?.split(', ').includes(m) ? html`checked` : null}> ${m}</label>`,
+  )}</div>`;
 
 // ---------------------------------------------------------------------------
 // « Compte » : ce que chacun règle pour lui (dans Réglages)
@@ -961,7 +963,6 @@ export interface SalonView {
     accessInfo: string | null;
     paymentMethods: string | null;
     displayedPrices: string | null;
-    childMinAge: number | null;
     latePolicy: string | null;
     googleReviewUrl: string | null;
     reviewPsEnabled: boolean;
@@ -972,16 +973,14 @@ export interface SalonView {
 export function salonPage(v: SalonView): string {
   const s = v.salon;
   const field = (label: string, name: string, max: number, value: string | null) =>
-    html`<label>${label}<input type="text" name="${name}" ${name === 'paiement' ? html`id="paiement"` : null} maxlength="${max}" value="${value ?? ''}"></label>`;
+    html`<label>${label}<input type="text" name="${name}" maxlength="${max}" value="${value ?? ''}"></label>`;
   const fiche = html`<div class="card"><h2>Fiche du salon</h2>
     <p class="muted">Ce que voient les clients dans « Infos du salon ». Tout est facultatif.</p>
     <form method="post" action="/ecran/salon/fiche" class="stack">
       ${field('Adresse', 'adresse', 150, s.address)}
       ${field('Accès (métro, étage, code)', 'acces', 120, s.accessInfo)}
-      ${field('Moyens de paiement', 'paiement', 120, s.paymentMethods)}
-      ${payChips()}
+      ${payBoxes(s.paymentMethods)}
       ${field('Tarifs affichés', 'tarifs', 300, s.displayedPrices)}
-      <label>Âge minimum enfant (ans)<input type="number" inputmode="numeric" name="age" min="1" max="17" value="${s.childMinAge ?? ''}"></label>
       ${field('Règle en cas de retard', 'retard', 200, s.latePolicy)}
       <label>Lien d'avis Google<input type="url" name="avis" maxlength="300" value="${s.googleReviewUrl ?? ''}" placeholder="https://…"></label>
       <label class="sw"><input type="checkbox" name="ps_avis" ${s.reviewPsEnabled ? html`checked` : null}> Ajouter « Un avis Google aide beaucoup le salon » en bas de « C'est calé »</label>

@@ -44,7 +44,7 @@ export const canDeclareImprevu = (p: Principal, b: TargetBarber) =>
 export const canEditSchedule = (p: Principal, b: TargetBarber) =>
   (isSelf(p, b) && b.status === 'loueur') || isManagerOfEmployee(p, b);
 
-/** Fiche propre du loueur (tarifs, paiement, âge, retard) : lui seul. */
+/** Fiche propre du loueur (tarifs, paiement, retard) : lui seul. */
 export const canEditRenterProfile = (p: Principal, b: TargetBarber) => isSelf(p, b) && b.status === 'loueur';
 
 /**

@@ -50,9 +50,8 @@ const FICHE_PLEINE: SalonProfile = {
   name: NOM_TRES_LONG,
   address: 'a'.repeat(150),
   accessInfo: 'b'.repeat(120),
-  paymentMethods: 'c'.repeat(120),
+  paymentMethods: 'CB, Espèces',
   displayedPrices: 'd'.repeat(300),
-  childMinAge: 17,
   latePolicy: 'e'.repeat(200),
 };
 const LIEN_AVIS_LONG = `https://g.page/r/${'x'.repeat(280)}`;

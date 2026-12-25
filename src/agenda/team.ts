@@ -14,7 +14,7 @@ import { addDays, isoWeekday, parisDateTime, timeToMinutes } from './time.js';
 
 export interface TeamBarber extends BarberSettings, ReferralSettings {
   firstName: string;
-  profile: { paymentMethods: string | null; displayedPrices: string | null; childMinAge: number | null; latePolicy: string | null };
+  profile: { paymentMethods: string | null; displayedPrices: string | null; latePolicy: string | null };
   /** Son propre numéro Peuks actif, s'il en a un. */
   number: { id: string; displayPhoneNumber: string } | null;
 }
@@ -50,7 +50,6 @@ export async function loadTeam(db: Db, salonId: string): Promise<TeamBarber[]> {
       profile: {
         paymentMethods: b.paymentMethods,
         displayedPrices: b.displayedPrices,
-        childMinAge: b.childMinAge,
         latePolicy: b.latePolicy,
       },
       number: numberId && display ? { id: numberId, displayPhoneNumber: display } : null,
