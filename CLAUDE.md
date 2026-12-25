@@ -398,7 +398,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 ### Âge minimum et moyens de paiement retirés (en ligne le 25/12/2026)
 - L'âge minimum n'existe plus (les prestations « enfant » restent). Paiement : « CB » et « Espèces » seulement (`src/agenda/payment.ts`, contrainte en base).
 - Migration `0016_paiement_cb_especes` : **appliquée sur Supabase le 25/12/2026** (données et contraintes vérifiées). À finir : essai sur iPhone.
-- **Reste à faire** : les colonnes `child_min_age` (`salons` et `barbers`) sont encore en base, déjà absentes de `schema.ts`. Les supprimer avec `npm run db:generate -- --name sans_age_minimum` (migration `0017`), à part. **Pas de `db:generate` pour autre chose d'ici là.**
+- Migration `0017_sans_age_minimum` (suppression des deux colonnes de l’âge) : **appliquée sur Supabase le 25/12/2026**, après la mise en ligne. Une branche partie d’avant doit reprendre `main` avant de lancer quoi que ce soit sur Supabase.
 
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
