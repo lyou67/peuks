@@ -98,7 +98,7 @@ Configuration uniquement par variables d'environnement. Maintenir un `.env.examp
 - Calcul dans `src/agenda/slots.ts`, sans rien de l'affichage (le futur formulaire le réutilisera).
 
 ### 4.2bis Durées
-- Durée et prix par prestation ET par barber. **Suppléments** cumulables (« + barbe ») : ils ajoutent durée et prix. Réglés par qui règle les prix, cochés sur un RDV à la main ou dans le fichier d'installation. **Aucune question dans la conversation WhatsApp** (plus tard, dans le formulaire WhatsApp) ; en attendant, un barber peut créer une prestation « Dégradé + barbe ».
+- Durée et prix par prestation ET par barber. **Suppléments** cumulables (« + barbe ») : ils ajoutent durée et prix. Réglés par qui règle les prix, cochés sur un RDV à la main, dans le fichier d'installation ou **dans le formulaire WhatsApp**. **Aucune question dans la conversation par boutons** ; un barber peut créer une prestation « Dégradé + barbe ».
 - **Durée d'un client** chez un barber, pour une prestation : −5 / +5 depuis le RDV. Elle passe avant celle de la prestation, vaut pour les réservations suivantes (le RDV affiché ne bouge pas). **Le client n'en est jamais informé, le prix ne change pas** ; la liste des prestations montre la durée publique.
 - **« Fini »** (facultatif) sur un RDV du jour commencé : durée réelle, comptée depuis le plus tardif entre l'heure prévue et le « Fini » précédent. **Pas de mesure** si le client a signalé un retard, si le barber était en retard sans « Fini » au RDV précédent, si le RDV a été déplacé le jour même, ou si la durée est sous la moitié ou au-dessus du double de la durée prévue. « Fini » ne change ni le planning ni les retards.
 - **Durées proposées**, à la **médiane** des 10 dernières mesures (arrondie à 5 min), jamais appliquées seules : 3 mesures sur une prestation → proposition pour la prestation (validée par le gérant pour un salarié, par le loueur chez lui) ; 3 mesures sur un même client avec 10 min d'écart ou plus → proposition pour ce client (validée par qui gère sa journée). « Ignorer » : seules de nouvelles mesures en reproposent une. Les RDV avec supplément ne comptent pas.
@@ -226,7 +226,8 @@ Le gérant paie pour lui et ses salariés ; chaque loueur paie pour lui. Un gér
   - **Enregistrer chaque message envoyé** avec : numéro, client, RDV lié, catégorie, statut, date. On doit pouvoir calculer le coût par RDV et le nombre de messages par numéro et par mois.
   - Préférer les listes et boutons aux allers-retours de texte.
   - Pas d'accusé de réception inutile (ex. rien après « Je viens »).
-  - **Plafond interne de messages du bot par RDV** (paramètre `MAX_BOT_MESSAGES_PER_BOOKING`). Au-delà : message court qui renvoie vers le barber, et on arrête.
+  - **Plafond interne de messages du bot par RDV** : `MAX_BOT_MESSAGES_PER_BOOKING_FORM=10` avec le formulaire, `MAX_BOT_MESSAGES_PER_BOOKING=12` avec les boutons. Au-delà, un message **non compris** reçoit un message court qui renvoie vers le barber. Il ne bloque jamais un clic, une demande claire (annuler, déplacer, retard), une confirmation ni un imprévu.
+  - **Compteur mensuel** des messages de service par numéro (`npm run couts`), alerte dans `/surveillance` au passage de 800 sur 1 000.
   - **Plafonds de modèles payants par RDV, PAR TYPE** : `MAX_REMINDER_TEMPLATES_PER_BOOKING=1` rappel de la veille, `MAX_MORNING_TEMPLATES_PER_BOOKING=1` message de 10h, `MAX_DELAY_ALERTS_PER_BOOKING=2` alertes de retard. (Remplace l'ancien `MAX_PAID_TEMPLATES_PER_BOOKING=3` : les types ne se mangent plus entre eux.)
     - Les **offres de places libérées** sont comptées à part : `MAX_OFFERS_PER_FREED_SLOT=6` par créneau libéré = **2 vagues de 3**.
     - Plafond atteint : plus de modèle payant pour ce RDV. Message libre possible seulement si la fenêtre de 24 h est ouverte, sinon rien.
@@ -290,10 +291,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
 | 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026, 680 tests) — migration `0013` appliquée sur Supabase le 24/12/2026 — en ligne le 25/12/2026, testée sur un vrai téléphone le 25/12/2026 — avant le premier vrai client : §7 |
 | 5sexies | **Zoom de l'écran, créneaux, durées** (demandé le 24/12/2026). | les 3 lots **codés** (25/12/2026) — migrations `0014` et `0015` appliquées sur Supabase le 25/12/2026 — en ligne le 25/12/2026 — à finir : essai sur un vrai téléphone |
+| 5septies | **Réservation en 2 messages** : formulaire WhatsApp, boutons en secours, compteur mensuel. | **codée** (25/12/2026) — migration `0018` **pas appliquée** — pas en ligne — à finir : essai sur iPhone et Android, mesure avec la vraie base |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
-**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 5quater (pilote) → 5sexies (zoom, créneaux, durées) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
+**Ordre** (pilote sur WhatsApp, Snap ou téléphone) : 4A → 4B → 4C → 5 (bilan du dimanche) → 5bis (report vers un collègue) → 5quater (pilote) → 5sexies (zoom, créneaux, durées) → 5septies (formulaire) → 6 (Instagram + tri IA) → dépôt App Review Instagram → 7.
 
 **Ne travaille que sur l'étape en cours.** Mets à jour le statut de ce tableau à la fin de chaque étape.
 
@@ -395,11 +397,20 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Lot 3, durées** : règles en §4.2bis. Écran : « Fini » et « Durée pour <prénom> » sur la carte du RDV, « Durées à revoir » sur le planning et dans Réglages > Prestations, « Suppléments » sous les prestations. Fichier d'installation : clé `supplements` par barber. Migration `0015_durees_et_supplements` (tables `supplements` et `client_durations` avec RLS, colonnes sur `appointments` et `services`) : **appliquée sur Supabase le 25/12/2026** (tables, RLS et 7 colonnes vérifiées).
 - Limites connues : un RDV avec supplément replacé chez un collègue après un imprévu perd le supplément ; la durée d'un client est liée à sa fiche sur un numéro (salon et numéro perso du barber : deux fiches) ; « le barber était en retard » est lu au moment du clic « Fini ».
 
-### Réservation en 2 messages : le formulaire WhatsApp (branche `reservation-2-messages`, pas en ligne)
-- But : message 1 « Prendre RDV » (bouton), message 2 « C'est calé ✅ ». **Lot A, le design, codé le 25/12/2026 avec des données inventées** : `src/flows/` (`form.ts` écrans, `endpoint.ts` échange chiffré, `banner.ts` bannière, `essai.ts` salon inventé), `npm run formulaire:essai` (voir README). **Lot B, la vraie réservation : seulement après l'essai et l'accord du porteur du projet.**
+### Réservation en 2 messages : le formulaire WhatsApp (codé le 25/12/2026, branche `reservation-2-messages`, pas en ligne)
+- Message 1 : salutation + « Prendre RDV » ; message 2 : « C'est calé ✅ ». **Un test échoue au-delà de 2.** Écrans `src/flows/form.ts`, logique `booking.ts` (mêmes fonctions de créneaux, durées et report que les boutons), jeton `session.ts`, message de fin `after.ts`. `npm run formulaire:essai` garde des données inventées.
+- **Interrupteur par salon** (`salons.booking_form_enabled`, coupé par défaut) : `npm run formulaire` publie, active ou revient aux boutons (README).
+- Habitué : « Comme d'habitude ? » → heure → récap. Un client qui a un RDV : déplacer, annuler, ou en prendre un autre. « annuler », « déplacer » et « retard » écrits ouvrent directement le bon écran. « J'annule » d'un rappel ne change pas.
+- « Confirmer » : créneau revérifié, repris par la contrainte d'exclusion ; pris → d'autres heures ; double appui → un seul RDV.
+- **Secours, les boutons actuels** : le client écrit BOUTONS (24 h) ; Meta refuse (ce client tout de suite, tout le numéro 30 min si 3 clients ou un refus général) ; 3 réponses de suite à 3 s ou plus, ou en erreur (15 min). Refus et lenteur sont dans `/surveillance`.
+- **Jeton** : lié au client et au numéro, 23 h, une seule action, seule son empreinte est en base. Effacé par SUPPRIMER ; lien au client coupé après 60 jours, ligne effacée après 12 mois.
+- `prefilledForm({ barberId, serviceId, day })` ouvre le formulaire déjà rempli, sur les heures : pour l'étape 7.
+- Migration `0018_formulaire_reservation` (tables `flow_sessions` et `salon_logos` avec RLS, colonnes `clients.buttons_until`, `salons.booking_form_enabled`, `whatsapp_numbers.flow_id`) : **pas appliquée sur Supabase**. À appliquer **avant** de mettre le code en ligne.
+- **Reste** : essai sur iPhone et Android (jamais fait), temps de réponse avec la vraie base, mise en ligne.
+- Limites : « Infos du salon » n'est pas dans le formulaire (écrire BOUTONS) ; chez un collègue qui a son propre numéro, on reçoit un lien pour lui écrire au lieu de « C'est calé ».
 - Règles : barber (caché s'il est seul) et prestation, suppléments seulement si le barber en a ; jours en boutons, heures par Matin / Après-midi / Soir, 10 au plus puis « Toutes les heures » ; **jour complet toujours cliquable** (liste d'attente) ; « plus que N places » à partir de 3, jamais le nombre de créneaux ; un seul bouton « Confirmer ».
 - Limites de Meta : un choix grisé n'est plus cliquable (d'où « · complet ») ; les boutons courts sont à choix multiple, donc chaque appui passe par le serveur, qui n'en garde qu'un ; « (facultatif) » est ajouté par Meta à côté de Matin, Après-midi, Soir.
-- Parcouru dans l'aperçu web de Meta, clair et sombre. Serveur seul : 1 à 8 ms, **sans la base** : à remesurer au lot B.
+- Parcouru dans l'aperçu web de Meta, clair et sombre. Serveur seul : 1 à 8 ms, sans la base.
 - **Envoi vers 2 téléphones refusé par Meta le 25/12/2026 : erreur 139000 « Blocked by Integrity »** (blocage du compte ; doc Meta : contacter le support). Rendu sur iPhone et Android **pas confirmé**. Meta signale aussi un problème de moyen de paiement (141006) ; lien avec le refus pas établi.
 
 ### Âge minimum et moyens de paiement retirés (en ligne le 25/12/2026)

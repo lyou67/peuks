@@ -149,6 +149,17 @@ npm run simulate -- choix "Oui"
 
 Pour tout enlever : `npm run simulate -- collegue retirer`.
 
+## Formulaire de réservation
+
+Un salon est en mode **boutons** (par défaut) ou **formulaire**. Sans `--appliquer`, chaque commande montre seulement ce qu'elle ferait. Elles écrivent dans la base du `.env`.
+
+1. Une seule fois : `FLOW_PRIVATE_KEY` du `.env` recopiée sur Railway, code en ligne, migration appliquée.
+2. Pour chaque numéro (même sur un nouveau compte WhatsApp) : `npm run formulaire -- publier --numero 33612345678 --appliquer`. Contrôle le serveur, envoie la clé publique, crée et publie le formulaire. Peut être relancé sans risque. Autre compte : `--waba <id>`.
+3. `npm run formulaire -- activer --salon "Chez Yanis" --appliquer`. Retour en arrière immédiat : `boutons` à la place d'`activer`.
+4. Facultatif : `npm run formulaire -- logo --salon "Chez Yanis" --fichier logo.png --appliquer` (PNG ou JPEG, 290 ko au plus).
+
+`npm run formulaire -- statut` : le mode de chaque numéro. Un formulaire publié ne se modifie plus : si les écrans changent, relancer « publier » pour chaque numéro.
+
 ## Essai du formulaire WhatsApp
 
 Le formulaire de réservation sur le numéro de **test** Meta. Salon, prix et horaires inventés, aucun vrai RDV, rien en base ni sur Railway.
@@ -174,7 +185,7 @@ Le formulaire de réservation sur le numéro de **test** Meta. Salon, prix et ho
 | `npm run db:seed-agenda -- [--barber Karim] [--adresse "…"] [--avis "https://…"] [--sans-fiche]` | Installe l'agenda de démo (prestations, horaires, jour off, créneau bloqué) et la fiche du salon de démo |
 | `npm run simulate -- texte "…"` / `choix 2` / `statut dernier --pricing utility` | Envoie un faux webhook signé au serveur local (message, clic, ou statut avec facturation) |
 | `npm run meta:templates -- verifier` / `soumettre` / `statut` | Modèles WhatsApp : contrôle local, soumission à Meta, statut (signale un modèle reclassé en marketing) |
-| `npm run couts -- --mois 2026-12 [--detail]` | Coût Meta du mois : par numéro, par RDV, payants contre gratuits (lecture seule) |
+| `npm run couts -- --mois 2026-12 [--detail]` | Coût Meta du mois : par numéro, par RDV, payants contre gratuits, compteur sur 1 000, formulaires envoyés / terminés / abandonnés / repassés aux boutons (lecture seule) |
 | `npm run db:check-skip-locked` | Vérifie sur Supabase que deux workers ne prennent jamais la même tâche (crée puis supprime ses propres tâches de test) |
 | `npm run meta:check -- --phone-number-id …` | Vérifie le token Meta du `.env` (lecture seule : aucun message envoyé, aucun accès à la base) |
 | `npm run access:link -- --barber Karim` / `--gerant --salon "…"` / `--liste` / `--couper` | Liens d'accès à l'écran barber |
@@ -185,6 +196,7 @@ Le formulaire de réservation sur le numéro de **test** Meta. Salon, prix et ho
 | `npm run salon:installer -- salons/<nom>.json [--appliquer]` | Installe un salon à partir d'un fichier |
 | `npm run client:supprimer -- --telephone "06 …" [--appliquer]` | Même effet que « SUPPRIMER » écrit au bot : RDV à venir annulés, données effacées (à blanc par défaut) |
 | `npm run incompris` | Messages non compris par semaine, part des conversations, abandon, 50 derniers (lecture seule) |
+| `npm run formulaire -- statut \| publier \| activer \| boutons \| logo` | Formulaire de réservation d'un numéro ou d'un salon (voir plus haut) |
 | `npm run alertes` | Détail de ce que `/surveillance` signale |
 | `npm run salon:test-acces [-- --appliquer]` | « Salon de test » : Yanis gérant, Karim salarié ; sans `--appliquer`, montre seulement |
 
