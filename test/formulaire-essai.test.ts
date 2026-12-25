@@ -1,12 +1,11 @@
 /** Formulaire WhatsApp, avec un salon inventé : chiffrement, limites de Meta, parcours complet. */
-import { constants, createCipheriv, createDecipheriv, publicEncrypt, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { countPlaces } from '../src/agenda/slots.js';
 import { parisDateTime } from '../src/agenda/time.js';
 import { renderBanner } from '../src/flows/banner.js';
-import { decryptFlowRequest, FlowDecryptError, generateFlowKey, publicPem, readFlowKey } from '../src/flows/crypto.js';
+import { decryptFlowRequest, encryptAsPhone, FlowDecryptError, generateFlowKey, publicPem, readFlowKey } from '../src/flows/crypto.js';
 import { createEssaiServer, ESSAI_PATH, TOKEN_TTL_MS } from '../src/flows/essai.js';
-import { attenteScreen, chosenHours, FORM_JSON, groupHours, horaireScreen, hourId, recapScreen, reserverScreen, tappedHour } from '../src/flows/form.js';
+import { accueilScreen, annulerScreen, attenteScreen, chosenHours, FORM_JSON, groupHours, horaireScreen, hourId, recapScreen, reserverScreen, retardScreen, tappedHour } from '../src/flows/form.js';
 import { fr } from '../src/messages/fr.js';
 import { signBody } from '../src/whatsapp/signature.js';
 
@@ -20,25 +19,7 @@ const at = (time: string, date = MARDI) => {
 };
 type Data = Record<string, any>;
 
-/** Joue le téléphone : chiffre la requête, sait lire la réponse. */
-function phone(body: object, pem = publicPem(key)) {
-  const aes = randomBytes(16);
-  const iv = randomBytes(16);
-  const cipher = createCipheriv('aes-128-gcm', aes, iv);
-  const data = Buffer.concat([cipher.update(JSON.stringify(body)), cipher.final(), cipher.getAuthTag()]);
-  const payload = {
-    encrypted_flow_data: data.toString('base64'),
-    encrypted_aes_key: publicEncrypt({ key: pem, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, aes).toString('base64'),
-    initial_vector: iv.toString('base64'),
-  };
-  const read = (b64: string) => {
-    const all = Buffer.from(b64, 'base64');
-    const d = createDecipheriv('aes-128-gcm', aes, Buffer.from(iv.map((b) => b ^ 0xff)));
-    d.setAuthTag(all.subarray(-16));
-    return JSON.parse(Buffer.concat([d.update(all.subarray(0, -16)), d.final()]).toString());
-  };
-  return { payload, read };
-}
+const phone = (body: object, pem = publicPem(key)) => encryptAsPhone(body, pem);
 
 let now: Date;
 let done: string[];
@@ -107,7 +88,7 @@ describe('parcours', () => {
     expect(done).toEqual([]);
 
     expect((await step(token, { etape: 'confirmer' })).screen).toBe('SUCCESS');
-    expect(done).toEqual(["*C'est calé ✅*\nMardi 29 décembre à 13h30\nDégradé + Contours avec Karim · 25 €"]);
+    expect(done).toEqual([expect.stringMatching(/C'est calé avec Karim ✅[^]*13h30[^]*Dégradé \+ Contours · 25 €/)]);
     // Double appui : refusé, un seul message.
     expect((await call({ action: 'data_exchange', flow_token: token, data: { etape: 'confirmer' } })).status).toBe(427);
     expect(done).toHaveLength(1);
@@ -158,7 +139,7 @@ describe('parcours', () => {
     expect((await call({ action: 'BACK', flow_token: token })).body.data.jour).toEqual([MARDI]);
     await step(token, { etape: 'jour', jour: [MARDI, complet.id] });
     expect((await step(token, { etape: 'attente', plage: 'soir' })).screen).toBe('SUCCESS');
-    expect(done).toEqual([fr.formulaire.enAttente('Karim', '2026-12-30')]);
+    expect(done).toEqual([expect.stringContaining('mercredi 30 déc')]);
   });
 
   it('« Plus de jours » : 20 boutons au plus', async () => {
@@ -239,16 +220,21 @@ describe('limites de Meta', () => {
       reserverScreen({ salon: 'S', banner: 'x', today: LUNDI, barbers: [], barberId: '', services: [service], supplements: [] }),
       horaireScreen({ today: LUNDI, days: [], moreDays: false, day: MARDI, hours: [], moreHours: false, places: 0 }),
       recapScreen({ salon: 'S', banner: 'x', start: at('14:00'), barber: 'Karim', services: ['Coupe'], minutes: 30, cents: 2000 }),
-      attenteScreen('Karim', MARDI),
+      attenteScreen({ barber: 'Karim', date: MARDI, colleagues: [{ id: 'y', name: 'Yanis' }], canChooseAny: true }),
+      accueilScreen({ salon: 'S', banner: 'x', question: 'Q', choices: [{ id: 'a', title: 'A', description: 'B' }] }),
+      annulerScreen('Samedi à 14h'),
+      retardScreen(at('14:00')),
     ];
+    expect(screens.map((s) => s.screen).sort()).toEqual(Object.keys(declared).sort());
     for (const s of screens) expect(Object.keys(s.data ?? {}).sort()).toEqual(declared[s.screen]);
   });
 
   it('longueur des textes', () => {
     const t = fr.formulaire;
-    for (const s of [t.continuer, t.confirmer, t.prevenir]) expect(s.length).toBeLessThanOrEqual(35);
-    for (const s of [t.avecQui, t.quoi, t.supplements, t.derniereHeure, t.quelMoment, t.bouton, ...Object.values(t.plages)]) expect(s.length).toBeLessThanOrEqual(30);
+    for (const s of [t.continuer, t.confirmer, t.prevenir, t.ouiAnnuler, t.prevenirBarber]) expect(s.length).toBeLessThanOrEqual(35);
+    for (const s of [t.avecQui, t.quoi, t.supplements, t.derniereHeure, t.quelMoment, t.combien, t.commeDHabitude, t.tuVeuxQuoi, t.commeDHabitudeRdv, t.autreChose, t.deplacer, t.nImporteQui, ...Object.values(t.plages)]) expect(s.length).toBeLessThanOrEqual(30);
     expect(t.toutesLesHeures.length).toBeLessThanOrEqual(25);
+    for (const s of [t.bouton, t.boutonRdv, t.boutonDeplacer, t.boutonAnnuler, t.boutonRetard]) expect(s.length).toBeLessThanOrEqual(20);
     expect(t.secours.length).toBeLessThanOrEqual(60);
     expect(t.complet('Un prénom très très long', '2026-12-30').length).toBeLessThanOrEqual(80);
   });

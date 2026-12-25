@@ -173,6 +173,8 @@ export const salons = pgTable('salons', {
   googleReviewUrl: text('google_review_url'),
   /** PS « Un avis Google aide beaucoup le salon → lien » en bas de « C'est calé » (activé par défaut). */
   reviewPsEnabled: boolean('review_ps_enabled').notNull().default(true),
+  /** Réservation par le formulaire WhatsApp (sinon : les boutons). Réglé par Peuks : npm run formulaire. */
+  bookingFormEnabled: boolean('booking_form_enabled').notNull().default(false),
   createdAt: createdAt(),
 }, (t) => [
   check('salons_summary_time_ck', sql`${t.summaryTime} between '20:00' and '23:30'`),
@@ -186,6 +188,23 @@ export const salons = pgTable('salons', {
     sql`${t.googleReviewUrl} ~ '^https://[^[:space:]]+$' and char_length(${t.googleReviewUrl}) <= 300`,
   ),
 ]);
+
+/** Logo du salon, pour la bannière du formulaire. À part : on ne le relit pas à chaque message. */
+export const salonLogos = pgTable(
+  'salon_logos',
+  {
+    salonId: uuid('salon_id')
+      .primaryKey()
+      .references(() => salons.id, { onDelete: 'cascade' }),
+    type: text('type').$type<'image/png' | 'image/jpeg'>().notNull(),
+    /** L'image, en base64. */
+    data: text('data').notNull(),
+  },
+  (t) => [
+    check('salon_logos_type_ck', sql`${t.type} in ('image/png', 'image/jpeg')`),
+    check('salon_logos_len_ck', sql`char_length(${t.data}) <= 400000`),
+  ],
+).enableRLS();
 
 /** Plages « sans RDV » d'un salon hybride (le bot répond « passe direct »). */
 export const walkInHours = pgTable(
@@ -267,6 +286,8 @@ export const whatsappNumbers = pgTable(
     displayPhoneNumber: text('display_phone_number').notNull(),
     /** Identifiant du compte WhatsApp Business (WABA), utile pour les modèles (étape 4). */
     wabaId: text('waba_id'),
+    /** Formulaire de réservation publié sur ce compte WhatsApp (vide : ce numéro n'a que les boutons). */
+    flowId: text('flow_id'),
     barberId: uuid('barber_id').references(() => barbers.id, { onDelete: 'restrict' }),
     salonId: uuid('salon_id').references(() => salons.id, { onDelete: 'restrict' }),
     kind: whatsappNumberKindEnum('kind').notNull(),
@@ -395,6 +416,8 @@ export const clients = pgTable(
     lastReviewPsAt: tstz('last_review_ps_at'),
     /** Contact exclu par le barber (famille, potes) : le bot ne lui répond jamais. */
     excluded: boolean('excluded').notNull().default(false),
+    /** Il a écrit BOUTONS (formulaire qui ne s'ouvre pas) : pas de formulaire jusqu'à cette date. */
+    buttonsUntil: tstz('buttons_until'),
     lastMessageAt: tstz('last_message_at'),
     createdAt: createdAt(),
   },
@@ -827,6 +850,51 @@ export const conversations = pgTable('conversations', {
   lastInboundAt: tstz('last_inbound_at').notNull().defaultNow(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Formulaire de réservation WhatsApp
+// ---------------------------------------------------------------------------
+
+/**
+ * Un formulaire envoyé à un client. Son jeton (seule l'empreinte est stockée) vaut pour CE client
+ * sur CE numéro, jusqu'à `expires_at`, et pour une seule action (réserver, déplacer, annuler…).
+ * Sert aussi aux chiffres de `npm run couts` : envoyés, terminés, abandonnés, repassés aux boutons.
+ * Les choix et le lien avec le client sont effacés au bout de 60 jours, la ligne au bout de 12 mois.
+ */
+export const flowSessions = pgTable(
+  'flow_sessions',
+  {
+    id: id(),
+    tokenHash: text('token_hash').notNull().unique(),
+    whatsappNumberId: uuid('whatsapp_number_id')
+      .notNull()
+      .references(() => whatsappNumbers.id, { onDelete: 'cascade' }),
+    clientId: uuid('client_id').references(() => clients.id, { onDelete: 'cascade' }),
+    /** Le message qui porte le formulaire (vide : Peuks est passé aux boutons sans l'envoyer). */
+    outboundMessageId: uuid('outbound_message_id').references(() => outboundMessages.id, { onDelete: 'set null' }),
+    /** Ce que le client a choisi jusqu'ici (src/flows/session.ts). */
+    state: jsonb('state').notNull().default({}),
+    openedAt: tstz('opened_at'),
+    finishedAt: tstz('finished_at'),
+    result: text('result').$type<FlowResult>(),
+    /** Le RDV pris, déplacé ou annulé. */
+    appointmentId: uuid('appointment_id').references(() => appointments.id, { onDelete: 'set null' }),
+    /** Passé aux boutons : le client l'a demandé, Meta a refusé, ou le serveur était trop lent. */
+    fallbackAt: tstz('fallback_at'),
+    fallbackReason: text('fallback_reason').$type<FlowFallback>(),
+    expiresAt: tstz('expires_at').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    check('flow_sessions_result_ck', sql`${t.result} in ('rdv', 'deplace', 'annule', 'attente', 'retard', 'collegue')`),
+    check('flow_sessions_fallback_ck', sql`${t.fallbackReason} in ('demande', 'refus', 'lenteur')`),
+    index('flow_sessions_number_created_idx').on(t.whatsappNumberId, t.createdAt),
+    index('flow_sessions_client_idx').on(t.clientId),
+    index('flow_sessions_outbound_idx').on(t.outboundMessageId),
+  ],
+).enableRLS();
+export type FlowResult = 'rdv' | 'deplace' | 'annule' | 'attente' | 'retard' | 'collegue';
+export type FlowFallback = 'demande' | 'refus' | 'lenteur';
 
 // ---------------------------------------------------------------------------
 // Messages que le bot ne comprend pas (mesure pour la future IA, CLAUDE.md §7)

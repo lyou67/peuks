@@ -131,9 +131,10 @@ describe('lecture de la configuration', () => {
     expect(() => readConfig({ ...base, WHATSAPP_DRY_RUN: 'oui' })).toThrow(/true ou false/);
   });
 
-  it('MAX_BOT_MESSAGES_PER_BOOKING : 15 par défaut, entier ≥ 3', () => {
+  it('MAX_BOT_MESSAGES_PER_BOOKING : 12 par défaut avec les boutons, 10 avec le formulaire, entier ≥ 3', () => {
     const dry = { ...base, WHATSAPP_DRY_RUN: 'true' };
-    expect(readConfig(dry).maxBotMessagesPerBooking).toBe(15);
+    expect(readConfig(dry).maxBotMessagesPerBooking).toBe(12);
+    expect(readConfig(dry).maxBotMessagesPerBookingForm).toBe(10);
     expect(readConfig({ ...dry, MAX_BOT_MESSAGES_PER_BOOKING: '8' }).maxBotMessagesPerBooking).toBe(8);
     expect(() => readConfig({ ...dry, MAX_BOT_MESSAGES_PER_BOOKING: '2' })).toThrow(/MAX_BOT_MESSAGES_PER_BOOKING/);
     expect(() => readConfig({ ...dry, MAX_BOT_MESSAGES_PER_BOOKING: 'beaucoup' })).toThrow(/MAX_BOT_MESSAGES_PER_BOOKING/);

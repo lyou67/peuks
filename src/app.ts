@@ -3,8 +3,8 @@
  * Construit à partir de dépendances injectées pour pouvoir être testé sans réseau ni Supabase.
  */
 import Fastify, { LogController } from 'fastify';
-import { timingSafeEqual } from 'node:crypto';
-import type { HandlerDeps } from './bot/handle-event.js';
+import { timingSafeEqual, type KeyObject } from 'node:crypto';
+import { FORM_REFUSED_JOB, formRefusedHandler, type HandlerDeps } from './bot/handle-event.js';
 import { systemClock } from './clock.js';
 import type { Db } from './db/client.js';
 import { BARBER_CHANGE_JOB, barberChangeHandler } from './agenda/barber-change.js';
@@ -13,6 +13,11 @@ import { CHECKIN_JOB, checkinHandler } from './delays/checkin.js';
 import { clientLateHandlers } from './delays/client-late.js';
 import { appFileRoutes } from './web/app-files.js';
 import { publicRoutes } from './web/public.js';
+import { FORM_DONE_JOB, formDoneHandler } from './flows/after.js';
+import { createBookingForm } from './flows/booking.js';
+import { registerFlowEndpoint } from './flows/endpoint.js';
+import { createFormGuard, SLOW_MS } from './flows/guard.js';
+import { fr } from './messages/fr.js';
 import { IMPREVU_JOB, imprevuHandler } from './imprevu/imprevu.js';
 import { privacyHandlers } from './privacy/jobs.js';
 import { findAlerts } from './monitoring/surveillance.js';
@@ -28,6 +33,9 @@ import type { Sender } from './whatsapp/sender.js';
 import { webRoutes } from './web/routes.js';
 import { isValidSignature } from './whatsapp/signature.js';
 
+/** L'adresse donnée à Meta : PUBLIC_BASE_URL + ce chemin. */
+export const FORM_PATH = '/formulaire';
+
 export interface AppDeps {
   db: Db;
   sender: Sender;
@@ -38,6 +46,10 @@ export interface AppDeps {
   now?: () => Date;
   /** MAX_BOT_MESSAGES_PER_BOOKING */
   maxBotMessagesPerBooking?: number;
+  /** MAX_BOT_MESSAGES_PER_BOOKING_FORM */
+  maxBotMessagesPerBookingForm?: number;
+  /** FLOW_PRIVATE_KEY : déchiffre les réponses au formulaire. Absente : les boutons partout. */
+  flowPrivateKey?: KeyObject;
   /** SESSION_SECRET de l'écran barber. Absent : l'écran répond « pas configuré », le bot marche. */
   sessionSecret?: string;
   /** PUBLIC_BASE_URL : adresse publique, pour fabriquer les liens d'accès. */
@@ -85,6 +97,7 @@ export function buildApp(deps: AppDeps) {
 
   const clock = deps.now ?? systemClock;
   const policy: Policy = { ...DEFAULT_POLICY, ...deps.policy };
+  const formGuard = deps.flowPrivateKey ? createFormGuard(clock) : undefined;
   const handlerDeps: HandlerDeps = {
     db: deps.db,
     sender: deps.sender,
@@ -93,6 +106,8 @@ export function buildApp(deps: AppDeps) {
     publicBaseUrl: deps.publicBaseUrl,
     ...(deps.now ? { now: deps.now } : {}),
     ...(deps.maxBotMessagesPerBooking ? { maxBotMessagesPerBooking: deps.maxBotMessagesPerBooking } : {}),
+    ...(deps.maxBotMessagesPerBookingForm ? { maxBotMessagesPerBookingForm: deps.maxBotMessagesPerBookingForm } : {}),
+    ...(formGuard ? { formGuard } : {}),
   };
 
   // File de tâches : le worker tourne dans ce même service (démarré par server.ts).
@@ -112,6 +127,8 @@ export function buildApp(deps: AppDeps) {
       [CHECKIN_JOB]: checkinHandler({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
       ...privacyHandlers({ db: deps.db, sender: deps.sender, clock, log: app.log }),
       ...summaryHandlers({ db: deps.db, sender: deps.sender, clock, policy, log: app.log }),
+      [FORM_DONE_JOB]: formDoneHandler({ db: deps.db, sender: deps.sender, clock, log: app.log, publicBaseUrl: deps.publicBaseUrl }),
+      [FORM_REFUSED_JOB]: formRefusedHandler(handlerDeps),
       ...deps.jobHandlers,
       [WEBHOOK_JOB]: webhookJobHandler(handlerDeps),
     },
@@ -122,7 +139,7 @@ export function buildApp(deps: AppDeps) {
 
   // Interrogée par un service extérieur, qui prévient par e-mail. Publique : elle ne dit rien d'autre.
   app.get('/surveillance', async (_req, reply) => {
-    const alerts = await findAlerts({ db: deps.db, now: clock(), checkMeta: deps.checkMeta });
+    const alerts = await findAlerts({ db: deps.db, now: clock(), checkMeta: deps.checkMeta, slowForm: formGuard?.isSlow() ?? false });
     if (alerts.length > 0) app.log.error({ alerts }, 'Surveillance : erreur');
     return reply
       .code(alerts.length > 0 ? 503 : 200)
@@ -182,6 +199,28 @@ export function buildApp(deps: AppDeps) {
       return reply;
     });
   });
+
+  // Formulaire de réservation : WhatsApp demande chaque écran ici (corps brut, comme le webhook).
+  const { flowPrivateKey } = deps;
+  if (flowPrivateKey) {
+    const form = createBookingForm({ db: deps.db, clock, policy, wake: () => worker.wake() });
+    app.register(async (scope) =>
+      registerFlowEndpoint(scope, {
+        path: FORM_PATH,
+        privateKey: flowPrivateKey,
+        appSecret: deps.metaAppSecret,
+        answer: (request) => form.answer(request),
+        expiredMessage: fr.formulaire.expire,
+        onMesure: (m) => {
+          // Une demande qui ne vient pas de Meta ne dit rien de notre vitesse.
+          if (m.http !== 432 && m.http !== 421) formGuard?.record(m);
+          if (m.ms >= SLOW_MS) app.log.warn({ etape: m.etape, ms: Math.round(m.ms) }, 'Formulaire : réponse lente');
+          else app.log.debug({ etape: m.etape, ms: Math.round(m.ms), http: m.http }, 'Formulaire');
+        },
+        onClientError: (error) => app.log.error({ error: error.slice(0, 200) }, 'Formulaire : erreur vue par le téléphone'),
+      }),
+    );
+  }
 
   // Écran barber (pages web). Sous-contexte : il a son propre lecteur de formulaires.
   app.register(webRoutes, {

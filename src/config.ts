@@ -1,4 +1,6 @@
+import type { KeyObject } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { readFlowKey } from './flows/crypto.js';
 
 /**
  * Configuration lue UNIQUEMENT dans les variables d'environnement.
@@ -17,6 +19,10 @@ export interface Config {
   whatsappDryRun: boolean;
   /** Plafond de messages envoyés par le bot pour un même RDV (au-delà : on passe la main au barber). */
   maxBotMessagesPerBooking: number;
+  /** Le même plafond, avec le formulaire WhatsApp. */
+  maxBotMessagesPerBookingForm: number;
+  /** Clé privée du formulaire (base64, une ligne). Absente : les boutons partout. */
+  flowPrivateKey: KeyObject | undefined;
   /** Clé qui signe les cookies de l'écran barber (32 caractères min.). Absente : écran désactivé. */
   sessionSecret: string | undefined;
   /** Adresse publique du serveur (ex. https://peuks-production.up.railway.app), pour les liens d'accès. */
@@ -78,6 +84,17 @@ function readInt(env: NodeJS.ProcessEnv, name: string, fallback: number, min: nu
   return value;
 }
 
+function readPrivateKey(env: NodeJS.ProcessEnv): KeyObject | undefined {
+  const raw = env.FLOW_PRIVATE_KEY?.trim();
+  if (!raw) return undefined;
+  try {
+    return readFlowKey(raw);
+  } catch {
+    // Jamais la valeur dans le message : c'est un secret.
+    throw new Error('FLOW_PRIVATE_KEY est illisible : recopie toute la ligne du .env, sans guillemets');
+  }
+}
+
 function readBoolean(env: NodeJS.ProcessEnv, name: string): boolean {
   const raw = env[name]?.trim().toLowerCase();
   if (raw === undefined || raw === '' || raw === 'false') return false;
@@ -113,7 +130,9 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     metaAppSecret: required(env, 'META_APP_SECRET', missing),
     whatsappVerifyToken: required(env, 'WHATSAPP_VERIFY_TOKEN', missing),
     whatsappDryRun,
-    maxBotMessagesPerBooking: Number(env.MAX_BOT_MESSAGES_PER_BOOKING?.trim() || 15),
+    maxBotMessagesPerBooking: readInt(env, 'MAX_BOT_MESSAGES_PER_BOOKING', 12, 3),
+    maxBotMessagesPerBookingForm: readInt(env, 'MAX_BOT_MESSAGES_PER_BOOKING_FORM', 10, 3),
+    flowPrivateKey: readPrivateKey(env),
     sessionSecret: env.SESSION_SECRET?.trim() || undefined,
     publicBaseUrl: env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '') || undefined,
     maxReminderTemplatesPerBooking: readInt(env, 'MAX_REMINDER_TEMPLATES_PER_BOOKING', 1, 0),
@@ -134,9 +153,6 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   }
   if (!/^v\d+\.\d+$/.test(config.graphApiVersion)) {
     throw new Error(`GRAPH_API_VERSION doit ressembler à "v27.0" (reçu : "${config.graphApiVersion}")`);
-  }
-  if (!Number.isInteger(config.maxBotMessagesPerBooking) || config.maxBotMessagesPerBooking < 3) {
-    throw new Error(`MAX_BOT_MESSAGES_PER_BOOKING doit être un entier ≥ 3 (reçu : "${env.MAX_BOT_MESSAGES_PER_BOOKING}")`);
   }
   if (config.sessionSecret !== undefined && config.sessionSecret.length < 32) {
     throw new Error('SESSION_SECRET doit faire au moins 32 caractères');

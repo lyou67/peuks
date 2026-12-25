@@ -18,6 +18,15 @@ export interface ColleagueOption {
   details: DaySlot[];
 }
 
+/** Ce collègue se réserve-t-il depuis ce numéro ? Sinon, le client doit lui écrire (lien wa.me). */
+export const onSameNumber = (barber: TeamBarber, number: { id: string; barberId: string | null }): boolean =>
+  !barber.number || barber.number.id === number.id || (number.barberId === null && barber.status !== 'loueur');
+
+/** Au « Oui » : le report est-il toujours permis, et le collègue toujours là ? */
+export async function referralStillOk(db: Db, origin: TeamBarber, colleague: TeamBarber, date: string): Promise<boolean> {
+  return canRefer(origin, colleague) && !(await findAbsences(db, [colleague.id], date)).any.has(colleague.id);
+}
+
 export async function findColleagueOptions(
   db: Db,
   opts: { origin: TeamBarber; team: TeamBarber[]; serviceName: string; date: string; now: Date; clientId?: string | null },

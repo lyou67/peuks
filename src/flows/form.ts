@@ -2,8 +2,11 @@
  * Le formulaire de réservation : ce que Meta affiche (FORM_JSON) et les données de chaque écran.
  * Rien ici ne lit la base ni ne sait d'où viennent les créneaux : on donne, il met en forme.
  *
- *   RESERVER (barber, prestation, suppléments) → HORAIRE (jour, heure) → RECAP
- *                                                      └ jour complet → ATTENTE
+ *   ACCUEIL (« Comme d'habitude ? », ou ses RDV) → RESERVER (barber, prestation, suppléments)
+ *      │  └──────────────→ HORAIRE (jour, heure) ←──┘ → RECAP
+ *      ├→ ANNULER                   └ jour complet → ATTENTE (ou un collègue)
+ *      └→ RETARD
+ * Le formulaire peut s'ouvrir sur n'importe lequel de ces écrans, déjà rempli.
  *
  * Limites de Meta qui expliquent les détours ci-dessous :
  * - les boutons courts (ChipsSelector) vont de 2 à 20 choix, et permettent plusieurs choix : chaque
@@ -15,6 +18,7 @@
  * - un texte vide est refusé : un élément absent est caché, avec un texte bouche-trou.
  */
 import { parisParts } from '../agenda/time.js';
+import { LATE_MINUTES_CHOICES } from '../delays/client-late.js';
 import { duree, fr, heure, prix } from '../messages/fr.js';
 import { BANNER_RATIO } from './banner.js';
 import type { FlowScreen } from './endpoint.js';
@@ -31,6 +35,16 @@ export const CHIPS_MAX = 20;
 const HOUR_GROUPS = 6;
 const GROUPS = Array.from({ length: HOUR_GROUPS }, (_, i) => i + 1);
 export const MORE_DAYS = 'plus';
+/** « Peu importe » dans la liste des barbers. */
+export const ANY_BARBER = 'tous';
+/** Collègues proposés quand un barber est complet (MAX_COLLEAGUES). */
+const COLLEAGUES = [1, 2];
+/** Un choix de liste : 30 caractères au plus ; un lien : 25. */
+const TITLE_MAX = 30;
+const LINK_MAX = 25;
+const cut = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1)}…`);
+/** 20 choix au plus dans une liste à cocher. */
+const LIST_MAX = 20;
 
 // ---------------------------------------------------------------------------
 // Ce que Meta affiche
@@ -71,8 +85,42 @@ const EXAMPLE_HOURS = [
 export const FORM_JSON = {
   version: '7.3',
   data_api_version: '3.0',
-  routing_model: { RESERVER: ['HORAIRE'], HORAIRE: ['RECAP', 'ATTENTE'], RECAP: [], ATTENTE: [] },
+  routing_model: {
+    ACCUEIL: ['RESERVER', 'HORAIRE', 'ANNULER', 'RETARD'],
+    RESERVER: ['HORAIRE'],
+    HORAIRE: ['RECAP', 'ATTENTE'],
+    RECAP: [],
+    ATTENTE: [],
+    ANNULER: [],
+    RETARD: [],
+  },
   screens: [
+    {
+      id: 'ACCUEIL',
+      title: t.titreReserver,
+      data: {
+        salon: text('Chez Yanis'),
+        banniere: text(PIXEL),
+        question: text(t.commeDHabitude),
+        choix: list({ id: S, title: S, description: S }, [{ id: 'habitude', title: t.oui, description: 'Dégradé avec Karim' }]),
+        premier: text('habitude'),
+      },
+      layout: {
+        type: 'SingleColumnLayout',
+        children: [
+          banner,
+          {
+            type: 'RadioButtonsGroup',
+            name: 'choix',
+            label: '${data.question}',
+            required: true,
+            'data-source': '${data.choix}',
+            'init-value': '${data.premier}',
+          },
+          footer(t.continuer, { etape: 'accueil', choix: '${form.choix}' }),
+        ],
+      },
+    },
     {
       id: 'RESERVER',
       title: t.titreReserver,
@@ -210,11 +258,28 @@ export const FORM_JSON = {
       title: t.titreAttente,
       terminal: true,
       refresh_on_back: true,
-      data: { complet: text('Karim est complet lundi 11 janv.') },
+      data: {
+        complet: text('Karim est complet lundi 11 janv.'),
+        ...Object.fromEntries(
+          COLLEAGUES.flatMap((n) => [
+            [`a_collegue${n}`, bool(n === 1)],
+            [`collegue${n}`, text('yanis')],
+            [`lien_collegue${n}`, text('Voir avec Yanis')],
+          ]),
+        ),
+        a_tous: bool(false),
+      },
       layout: {
         type: 'SingleColumnLayout',
         children: [
           { type: 'TextHeading', text: '${data.complet}' },
+          { type: 'TextBody', text: t.collegueDispo, visible: '${data.a_collegue1}' },
+          ...COLLEAGUES.map((n) => ({
+            type: 'EmbeddedLink',
+            text: `\${data.lien_collegue${n}}`,
+            visible: `\${data.a_collegue${n}}`,
+            'on-click-action': { name: 'data_exchange', payload: { etape: 'collegue', barber: `\${data.collegue${n}}` } },
+          })),
           { type: 'TextBody', text: t.attenteExplication },
           {
             type: 'RadioButtonsGroup',
@@ -223,7 +288,43 @@ export const FORM_JSON = {
             required: true,
             'data-source': Object.entries(t.plages).map(([id, title]) => ({ id, title })),
           },
-          footer(t.prevenir, { etape: 'attente', plage: '${form.plage}' }),
+          { type: 'OptIn', name: 'tous', label: t.nImporteQui, required: false, visible: '${data.a_tous}' },
+          footer(t.prevenir, { etape: 'attente', plage: '${form.plage}', tous: '${form.tous}' }),
+        ],
+      },
+    },
+    {
+      id: 'ANNULER',
+      title: t.titreAnnuler,
+      terminal: true,
+      data: { rdv: text('Samedi 9 janv. à 14h, dégradé avec Karim') },
+      layout: {
+        type: 'SingleColumnLayout',
+        children: [
+          { type: 'TextHeading', text: t.annulerCeRdv },
+          { type: 'TextBody', text: '${data.rdv}' },
+          { type: 'TextCaption', text: t.annulerSinon },
+          footer(t.ouiAnnuler, { etape: 'annuler' }),
+        ],
+      },
+    },
+    {
+      id: 'RETARD',
+      title: t.titreRetard,
+      terminal: true,
+      data: { rdv: text('Pour ton RDV de 14h, t’as combien de retard ?') },
+      layout: {
+        type: 'SingleColumnLayout',
+        children: [
+          { type: 'TextBody', text: '${data.rdv}', 'font-weight': 'bold' },
+          {
+            type: 'RadioButtonsGroup',
+            name: 'minutes',
+            label: t.combien,
+            required: true,
+            'data-source': LATE_MINUTES_CHOICES.map((m) => ({ id: String(m), title: fr.retardClient.choix[m]! })),
+          },
+          footer(t.prevenirBarber, { etape: 'retard', minutes: '${form.minutes}' }),
         ],
       },
     },
@@ -233,6 +334,28 @@ export const FORM_JSON = {
 // ---------------------------------------------------------------------------
 // Les données de chaque écran
 // ---------------------------------------------------------------------------
+
+/** Message passager en bas de l'écran (« ce créneau vient d'être pris »). */
+export const withError = (screen: FlowScreen, error: string | undefined): FlowScreen =>
+  error ? { ...screen, data: { ...screen.data, error_message: error } } : screen;
+
+export interface AccueilInput {
+  salon: string;
+  banner: string;
+  question: string;
+  choices: { id: string; title: string; description: string }[];
+}
+
+export const accueilScreen = (i: AccueilInput): FlowScreen => ({
+  screen: 'ACCUEIL',
+  data: {
+    salon: i.salon,
+    banniere: i.banner,
+    question: i.question,
+    choix: i.choices.slice(0, LIST_MAX).map((c) => ({ ...c, title: cut(c.title, TITLE_MAX) })),
+    premier: i.choices[0]!.id,
+  },
+});
 
 export interface FormChoice {
   id: string;
@@ -245,6 +368,8 @@ export interface FormBarber extends FormChoice {
 export interface FormService extends FormChoice {
   minutes: number;
   cents: number;
+  /** « Peu importe » : c'est le prix le plus bas. */
+  fromPrice?: boolean | undefined;
 }
 
 export interface ReserverInput {
@@ -266,15 +391,20 @@ export function reserverScreen(i: ReserverInput): FlowScreen {
       salon: i.salon,
       banniere: i.banner,
       plusieurs_barbers: i.barbers.length > 1,
-      barbers: i.barbers.map((b) => ({ id: b.id, title: b.name, description: t.des(b.next, i.today) })),
+      barbers: i.barbers.slice(0, LIST_MAX).map((b) => ({ id: b.id, title: cut(b.name, TITLE_MAX), description: t.des(b.next, i.today) })),
       barber: i.barberId,
-      prestations: i.services.map((s) => ({ id: s.id, title: s.name, description: duree(s.minutes), metadata: prix(s.cents) })),
+      prestations: i.services.slice(0, LIST_MAX).map((s) => ({
+        id: s.id,
+        title: cut(s.name, TITLE_MAX),
+        description: duree(s.minutes),
+        metadata: s.fromPrice ? t.desPrix(s.cents) : prix(s.cents),
+      })),
       // La première est cochée d'avance.
       prestation: (i.services.find((s) => s.id === i.serviceId) ?? i.services[0])?.id ?? '',
       a_supplements: i.supplements.length > 0,
       supplements:
         i.supplements.length > 0
-          ? i.supplements.map((s) => ({ id: s.id, title: s.name, description: t.enPlus(s.minutes, s.cents) }))
+          ? i.supplements.slice(0, LIST_MAX).map((s) => ({ id: s.id, title: cut(s.name, TITLE_MAX), description: t.enPlus(s.minutes, s.cents) }))
           : [{ id: '-', title: '-', description: '-' }],
       supplements_choisis: (i.supplementIds ?? []).filter((id) => i.supplements.some((s) => s.id === id)),
     },
@@ -291,6 +421,7 @@ export interface HoraireInput {
   days: FormDay[];
   /** Il existe d'autres jours après ceux-là. */
   moreDays: boolean;
+  /** Vide : tous les jours sont complets. */
   day: string;
   /** Les heures montrées pour ce jour. */
   hours: Date[];
@@ -300,6 +431,8 @@ export interface HoraireInput {
   moreHours: boolean;
   /** Combien de RDV tiennent encore ce jour-là. */
   places: number;
+  /** À dire avant le reste : « Avec Yanis », « Samedi : complet »… */
+  note?: string | undefined;
   error?: string | undefined;
 }
 
@@ -346,16 +479,20 @@ export function horaireScreen(i: HoraireInput): FlowScreen {
   const groups = i.hours.length >= CHIPS_MIN ? groupHours(i.hours) : [];
   const filler = i.hours[0] ?? new Date(0);
   const few = i.places > 0 && i.places <= FEW_PLACES;
+  const note = [i.note, few ? t.peuDePlaces(t.jour(i.day, i.today), i.places) : ''].filter(Boolean).join('\n');
+  const jours = [
+    ...i.days.map((d) => ({ id: d.date, title: d.full ? t.jourComplet(d.date, i.today) : t.jour(d.date, i.today) })),
+    ...(i.moreDays ? [{ id: MORE_DAYS, title: t.plusDeJours }] : []),
+  ];
+  // Meta refuse un seul bouton.
+  if (jours.length < CHIPS_MIN) jours.push({ id: MORE_DAYS, title: t.pasDAutreJour });
   return {
     screen: 'HORAIRE',
     data: {
-      jours: [
-        ...i.days.map((d) => ({ id: d.date, title: d.full ? t.jourComplet(d.date, i.today) : t.jour(d.date, i.today) })),
-        ...(i.moreDays ? [{ id: MORE_DAYS, title: t.plusDeJours }] : []),
-      ],
-      jour: [i.day],
-      a_note: few,
-      note: few ? t.peuDePlaces(t.jour(i.day, i.today), i.places) : '-',
+      jours,
+      jour: i.day ? [i.day] : [],
+      a_note: note !== '',
+      note: note || '-',
       toutes_visible: i.moreHours,
       une_seule: i.hours.length === 1,
       seule: [{ id: hourId(filler), title: heure(filler) }],
@@ -401,8 +538,13 @@ export interface RecapInput {
   barber: string;
   /** Prestation, puis suppléments. */
   services: string[];
+  /** Durée publique : celle propre à ce client ne se montre pas. */
   minutes: number;
   cents: number;
+  /** RDV déplacé : son heure d'avant. */
+  oldStart?: Date | undefined;
+  /** « CB, Espèces ». */
+  payment?: string | null | undefined;
 }
 
 export function recapScreen(i: RecapInput): FlowScreen {
@@ -412,7 +554,33 @@ export function recapScreen(i: RecapInput): FlowScreen {
   };
 }
 
-export const attenteScreen = (barber: string, date: string): FlowScreen => ({
+export interface AttenteInput {
+  /** `null` : « peu importe le barber ». */
+  barber: string | null;
+  date: string;
+  /** Collègues qui ont de la place ce jour-là. */
+  colleagues: FormChoice[];
+  /** Il peut aussi attendre n'importe quel barber du salon. */
+  canChooseAny: boolean;
+}
+
+export const attenteScreen = (i: AttenteInput): FlowScreen => ({
   screen: 'ATTENTE',
-  data: { complet: t.complet(barber, date) },
+  data: {
+    complet: t.complet(i.barber, i.date),
+    ...Object.fromEntries(
+      COLLEAGUES.flatMap((n) => {
+        const c = i.colleagues[n - 1];
+        return [
+          [`a_collegue${n}`, c !== undefined],
+          [`collegue${n}`, c?.id ?? '-'],
+          [`lien_collegue${n}`, c ? cut(t.voirAvec(c.name), LINK_MAX) : '-'],
+        ];
+      }),
+    ),
+    a_tous: i.canChooseAny,
+  },
 });
+
+export const annulerScreen = (rdv: string): FlowScreen => ({ screen: 'ANNULER', data: { rdv } });
+export const retardScreen = (startsAt: Date): FlowScreen => ({ screen: 'RETARD', data: { rdv: fr.retardClient.combien(startsAt) } });

@@ -22,6 +22,8 @@
  * - Report : les jours complets où un collègue a de la place. Même numéro → tout se passe ici ;
  *   autre numéro → lien wa.me avec un code « RDV-7F3K », repris par le bot du collègue.
  * - Salutation miroir : « Wesh » → « Wesh ! Ici le WhatsApp de… ».
+ * - Formulaire WhatsApp activé pour le salon : il remplace le menu et tout ce qui suit (src/flows/).
+ *   Les boutons ci-dessus restent le secours : client qui écrit BOUTONS, refus de Meta, lenteur.
  */
 import { randomBytes } from 'node:crypto';
 import { and, asc, desc, eq, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
@@ -36,7 +38,6 @@ import {
   type WriteResult,
 } from '../agenda/appointments.js';
 import { findBookableDays, findDaySlotDetails, findDaySlots, findFullDays, isSlotAvailable } from '../agenda/availability.js';
-import { loadClientMinutes } from '../agenda/durations.js';
 import { suggestSlots } from '../agenda/slots.js';
 import { publicUrlFor } from '../agenda/public-link.js';
 import {
@@ -46,18 +47,21 @@ import {
   findTeamFullDays,
   findTeamSlots,
   loadServices,
-  sameServiceName,
+  mergeServices,
+  serviceForClient,
   type TeamBarber,
   type TeamSlot,
 } from '../agenda/team.js';
 import { parisDate } from '../agenda/time.js';
-import { claimReferralCode, codeMessage, createReferralCode, parseReferralCode } from '../referral/codes.js';
-import { findColleagueOptions, type ColleagueOption } from '../referral/colleagues.js';
+import { claimReferralCode, parseReferralCode } from '../referral/codes.js';
+import { findColleagueOptions, onSameNumber, referralStillOk, type ColleagueOption } from '../referral/colleagues.js';
+import { referralUrl } from '../flows/after.js';
+import { createFormSession, EMPTY_FORM, prefilledForm, switchToButtons, type FormState } from '../flows/session.js';
 import { canRefer, receivesReferral, sendsReferral } from '../referral/rules.js';
 import { choicesContent, findColleagueSlot, findImprevuAppointment, IMPREVU_IDS } from '../imprevu/imprevu.js';
 import { CLIENT_LATE_IDS, findLateCandidate, mentionsLateness, reportClientLate, type LateCandidate } from '../delays/client-late.js';
 import type { Db } from '../db/client.js';
-import { appointments, clients, conversations, outboundMessages, services } from '../db/schema.js';
+import { appointments, clients, conversations, flowSessions, outboundMessages } from '../db/schema.js';
 import { fr } from '../messages/fr.js';
 import { parseReminderArg, REMINDER_IDS } from '../reminders/ids.js';
 import { planAppointmentJobs } from '../reminders/jobs.js';
@@ -65,7 +69,7 @@ import { DEFAULT_POLICY, isPlageKey, plageRange, type PlageKey, type Policy } fr
 import { registerEntry } from '../waitlist/entries.js';
 import { claimOffer, enqueueFreedSlot } from '../waitlist/offers.js';
 import type { InboundContent } from '../whatsapp/parse.js';
-import type { SendResult, Sender } from '../whatsapp/sender.js';
+import { META_REFUSAL, type SendResult, type Sender } from '../whatsapp/sender.js';
 import {
   claimToken,
   CONVERSATION_RESET_MS,
@@ -76,6 +80,7 @@ import {
   type ConversationPatch,
 } from './conversation.js';
 import { detectGreeting, isOnlyGreeting } from './greeting.js';
+import { claimReviewPs, linkFlowMessages } from './booked.js';
 import { recordMisunderstood, type MisunderstoodType } from '../incompris/record.js';
 import { eraseClient, hideSentMessage, isEraseWord } from '../privacy/erase.js';
 import * as S from './screens.js';
@@ -85,7 +90,10 @@ export interface FlowContext {
   sender: Sender;
   log: FastifyBaseLogger;
   now: Date;
-  maxBotMessages: number;
+  /** Plafonds par RDV : avec le formulaire, avec les boutons. */
+  maxBotMessages: { form: number; buttons: number };
+  /** Le formulaire de réservation. Absent : boutons. `blocked` : activé, mais en panne en ce moment. */
+  form: { flowId: string; blocked: 'refus' | 'lenteur' | null } | null;
   /** `barberId` null = numéro du salon : le bot demande « Avec qui ? ». */
   number: { id: string; phoneNumberId: string; barberId: string | null; dedicated: boolean };
   /**
@@ -102,12 +110,6 @@ export interface FlowContext {
   salon: S.SalonProfile & { id: string; googleReviewUrl: string | null; reviewPsEnabled: boolean };
   client: { id: string; waId: string; rgpdNoticeSentAt: Date | null; greeting: string | null };
 }
-
-/** PS avis Google : au moins ce nombre de RDV honorés… */
-export const REVIEW_PS_MIN_HONORED = 3;
-/** … et pas plus d'un PS par client sur cette durée. */
-export const REVIEW_PS_COOLDOWN_DAYS = 60;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Phrases ajoutées en tête d'un message renvoyé. */
 const P = {
@@ -127,14 +129,31 @@ const keyed = (base: string, prefix?: S.Prefix) => (prefix ? `${base}+${prefix.t
 
 type Intent = 'reserver' | 'modifier' | 'annuler';
 
-export async function handleClientMessage(ctx: FlowContext, content: InboundContent): Promise<void> {
+/** « BOUTONS », « bouton. » : le formulaire ne s'ouvre pas chez lui. */
+const isButtonsWord = (text: string) => /^\s*boutons?[\s.!]*$/i.test(text);
+
+const MANAGE = /^(?:je (?:veux|voudrais|peux|dois) )?(?:(annuler|annule|j annule)|deplacer|modifier|changer|reporter|decaler)(?: (?:mon |le |de |d |l )?(?:rdv|rendez vous|heure))?$/;
+/** Un message qui ne dit que « annuler » ou « déplacer mon rdv ». Une phrase plus longue : l'IA, plus tard. */
+export function manageIntent(text: string): 'modifier' | 'annuler' | null {
+  const plain = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+  const m = MANAGE.exec(plain);
+  return m ? (m[1] ? 'annuler' : 'modifier') : null;
+}
+
+
+async function withFlow(ctx: FlowContext, run: (flow: BookingFlow) => Promise<void>): Promise<void> {
   const flow = new BookingFlow(ctx, await loadConversation(ctx.db, ctx.client.id, ctx.now));
   try {
-    await flow.handle(content);
+    await run(flow);
   } finally {
     await flow.save();
   }
 }
+
+export const handleClientMessage = (ctx: FlowContext, content: InboundContent) => withFlow(ctx, (flow) => flow.handle(content));
+
+/** Meta a refusé le formulaire après coup (statut « failed ») : le menu à boutons, sans attendre le client. */
+export const sendButtonsMenu = (ctx: FlowContext) => withFlow(ctx, (flow) => flow.showButtons());
 
 class BookingFlow {
   private patch: ConversationPatch = {};
@@ -143,6 +162,10 @@ class BookingFlow {
   private sentCount = 0;
   /** Un parcours était commencé quand ce message est arrivé. */
   private inFlow = false;
+  /** Meta vient de refuser le formulaire, ou le client veut les boutons. */
+  private formOff = false;
+  /** On répond à un clic ou à une demande claire, pas à un message qu'on ne comprend pas. */
+  private asked = false;
 
   constructor(
     private readonly ctx: FlowContext,
@@ -220,17 +243,15 @@ class BookingFlow {
   // -------------------------------------------------------------------------
 
   /**
-   * Envoie un écran. L'état est enregistré AVANT l'envoi. Renvoie null si rien n'est parti
-   * (plafond atteint). `always` : confirmations d'une action faite, jamais bloquées par le plafond.
+   * Envoie un écran. L'état est enregistré AVANT l'envoi.
+   * Plafond : il ne vise que les messages qu'on ne comprend pas. Au-delà, le client reçoit « vois
+   * directement avec ton barber » à la place du menu (null). Un clic, une demande claire, une
+   * confirmation (`always`) ou un imprévu ont toujours leur vraie réponse.
    */
   private async send(screen: S.Screen, opts: { always?: boolean; appointmentId?: string } = {}): Promise<SendResult | null> {
     await this.save();
-    const max = this.ctx.maxBotMessages;
-    if (!opts.always && this.state.botMessages >= max) {
-      this.ctx.log.info('Plafond de messages atteint pour ce RDV : pas de réponse');
-      return null;
-    }
-    const capReached = !opts.always && this.state.botMessages >= max - 1;
+    const max = this.ctx.form && !this.formOff ? this.ctx.maxBotMessages.form : this.ctx.maxBotMessages.buttons;
+    const capReached = !opts.always && !this.asked && this.state.botMessages >= max - 1;
     const toSend = capReached ? S.capScreen(this.barberLabel) : screen;
     const result = await this.ctx.sender.send({
       from: this.ctx.number,
@@ -259,19 +280,8 @@ class BookingFlow {
     return loadServices(this.ctx.db, [barber.id]);
   }
 
-  /** « Peu importe » : les prestations de tous, une ligne par nom, au prix le plus bas. */
   private async teamServices(): Promise<S.ServiceInfo[]> {
-    const all = await loadServices(this.ctx.db, this.chairs.map((b) => b.id));
-    const out: S.ServiceInfo[] = [];
-    for (const s of all) {
-      const known = out.find((o) => sameServiceName(o.name, s.name));
-      if (!known) out.push({ ...s });
-      else if (s.priceCents !== known.priceCents) {
-        known.priceCents = Math.min(known.priceCents, s.priceCents);
-        known.fromPrice = true;
-      }
-    }
-    return out;
+    return mergeServices(await loadServices(this.ctx.db, this.chairs.map((b) => b.id)));
   }
 
   /**
@@ -279,22 +289,8 @@ class BookingFlow {
    * suppléments du RDV qu'il modifie. La liste des prestations, elle, montre les durées publiques.
    */
   private async service(id: string | null): Promise<S.ServiceInfo | null> {
-    if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
-    const owners = this.current ? [this.current.id] : this.state.anyBarber ? this.chairs.map((b) => b.id) : [];
-    if (owners.length === 0) return null;
-    const [row] = await this.ctx.db
-      .select({ id: services.id, name: services.name, durationMinutes: services.durationMinutes, priceCents: services.priceCents })
-      .from(services)
-      .where(and(eq(services.id, id), inArray(services.barberId, owners), eq(services.active, true)));
-    if (!row) return null;
-    const own = (await loadClientMinutes(this.ctx.db, this.ctx.client.id, [row.id])).get(row.id);
-    const modified = await this.modifying();
-    const extra = modified?.serviceId === row.id ? modified : null;
-    return {
-      ...row,
-      durationMinutes: (own ?? row.durationMinutes) + (extra?.supplementMinutes ?? 0),
-      priceCents: row.priceCents + (extra?.supplementCents ?? 0),
-    };
+    const barberIds = this.current ? [this.current.id] : this.state.anyBarber ? this.chairs.map((b) => b.id) : [];
+    return serviceForClient(this.ctx.db, { serviceId: id, barberIds, clientId: this.ctx.client.id, moving: await this.modifying() });
   }
 
   /** Fiche du salon telle que la voit ce client (null si rien à montrer). */
@@ -303,27 +299,8 @@ class BookingFlow {
     return S.salonInfoText(this.ctx.salon, barber?.status === 'loueur' ? barber.profile : null);
   }
 
-  /**
-   * PS avis Google : renvoie le lien s'il faut l'ajouter à « C'est calé », et note la date tout de
-   * suite (en une seule requête, pour ne jamais l'envoyer deux fois). Conditions : lien renseigné,
-   * option du salon activée, client avec au moins 3 RDV honorés, pas de PS depuis 60 jours.
-   */
-  private async claimReviewPs(): Promise<string | null> {
-    const { googleReviewUrl, reviewPsEnabled } = this.ctx.salon;
-    if (!googleReviewUrl || !reviewPsEnabled) return null;
-    const cutoff = new Date(this.ctx.now.getTime() - REVIEW_PS_COOLDOWN_DAYS * DAY_MS);
-    const claimed = await this.ctx.db
-      .update(clients)
-      .set({ lastReviewPsAt: this.ctx.now })
-      .where(
-        and(
-          eq(clients.id, this.ctx.client.id),
-          gte(clients.honoredCount, REVIEW_PS_MIN_HONORED),
-          or(isNull(clients.lastReviewPsAt), lte(clients.lastReviewPsAt, cutoff)),
-        ),
-      )
-      .returning({ id: clients.id });
-    return claimed.length > 0 ? googleReviewUrl : null;
+  private claimReviewPs(): Promise<string | null> {
+    return claimReviewPs(this.ctx.db, { salon: this.ctx.salon, clientId: this.ctx.client.id, now: this.ctx.now });
   }
 
   /** Le dernier message du bot à ce client, sur ce numéro, a-t-il été refusé par Meta ? */
@@ -365,19 +342,8 @@ class BookingFlow {
     };
   }
 
-  /** Rattache au RDV les messages envoyés pendant ce parcours (coût Meta par RDV, étape 6). */
-  private async linkFlowMessages(appointmentId: string): Promise<void> {
-    await this.ctx.db
-      .update(outboundMessages)
-      .set({ appointmentId })
-      .where(
-        and(
-          eq(outboundMessages.clientId, this.ctx.client.id),
-          eq(outboundMessages.whatsappNumberId, this.ctx.number.id),
-          isNull(outboundMessages.appointmentId),
-          gte(outboundMessages.createdAt, this.state.flowStartedAt),
-        ),
-      );
+  private linkFlowMessages(appointmentId: string): Promise<void> {
+    return linkFlowMessages(this.ctx.db, { clientId: this.ctx.client.id, numberId: this.ctx.number.id, since: this.state.flowStartedAt, appointmentId });
   }
 
   // -------------------------------------------------------------------------
@@ -475,11 +441,27 @@ class BookingFlow {
 
   private async onText(text: string): Promise<void> {
     if (isEraseWord(text)) return this.askErase();
+    if (isButtonsWord(text)) {
+      await switchToButtons(this.ctx.db, { clientId: this.ctx.client.id, reason: 'demande', now: this.ctx.now });
+      return this.showButtons();
+    }
     const code = parseReferralCode(text);
-    if (code) return this.redeemCode(code);
+    if (code) {
+      this.asked = true;
+      return this.redeemCode(code);
+    }
     if (mentionsLateness(text)) {
       const late = await this.lateCandidate();
-      if (late) return this.askLateMinutes(late);
+      if (late) {
+        this.asked = true;
+        return this.askLateMinutes(late);
+      }
+    }
+    const manage = manageIntent(text);
+    // Avec les boutons, au milieu d'un parcours, « changer » ne vise pas forcément un RDV déjà pris.
+    if (manage && (this.ctx.form || !this.inFlow)) {
+      this.asked = true;
+      return this.manageByForm(manage);
     }
     if (!isOnlyGreeting(text, this.ctx.team.map((b) => b.firstName))) await this.record('texte', text);
     const step = this.state.step;
@@ -502,6 +484,7 @@ class BookingFlow {
     const arg = (prefix: string) => (id.startsWith(prefix) ? id.slice(prefix.length) : null);
     let v: string | null;
     this.set({ vocalNoticed: false, photoNoticed: false });
+    this.asked = true;
     if ((v = arg(I.supprimerOui)) !== null) return this.confirmErase(v);
     if (id === I.supprimerNon) return this.refuseErase();
 
@@ -608,8 +591,97 @@ class BookingFlow {
   // Réserver
   // -------------------------------------------------------------------------
 
+  /** Le menu à boutons, même si le formulaire est activé. */
+  async showButtons(): Promise<void> {
+    this.formOff = true;
+    this.asked = true;
+    return this.showWelcome();
+  }
+
+  /**
+   * Envoie le formulaire, déjà rempli avec `state`. Renvoie false s'il faut passer par les boutons :
+   * salon ou client sans formulaire, formulaire en panne, ou refusé par Meta à l'instant.
+   */
+  private async sendForm(state: Partial<FormState>, message: { body: string; button: string }, prefix?: S.Prefix): Promise<boolean> {
+    const { form, client, number, now, db } = this.ctx;
+    if (!form || this.formOff) return false;
+    const session = { numberId: number.id, clientId: client.id, state: { ...EMPTY_FORM, ...state }, now };
+    if (form.blocked) {
+      this.formOff = true;
+      await createFormSession(db, { ...session, fallback: form.blocked });
+      return false;
+    }
+    const withRgpd = client.rgpdNoticeSentAt === null;
+    const { id, token } = await createFormSession(db, session);
+    const intro = prefix?.tag === 'relance' ? fr.formulaire.relance : prefix?.text;
+    const result = await this.send({
+      key: `formulaire${prefix ? `+${prefix.tag}` : ''}${withRgpd ? '+info_rgpd' : ''}`,
+      content: {
+        type: 'flow',
+        body: [intro, message.body, withRgpd ? `\n${fr.infoRgpd()}` : null].filter((l) => l != null).join('\n'),
+        footer: fr.formulaire.secours,
+        buttonLabel: message.button,
+        flowId: form.flowId,
+        token,
+      },
+    });
+    // Plafond atteint, ou réponse déjà partie avant un redémarrage : ce jeton n'est chez personne.
+    if (!result || (result.ok && result.duplicate)) {
+      await db.delete(flowSessions).where(eq(flowSessions.id, id));
+      return true;
+    }
+    const refused = !result.ok && result.error.includes(META_REFUSAL);
+    await db
+      .update(flowSessions)
+      .set({ outboundMessageId: result.outboundId, ...(refused ? { fallbackAt: now, fallbackReason: 'refus' as const } : {}) })
+      .where(eq(flowSessions.id, id));
+    if (refused) {
+      this.formOff = true;
+      await switchToButtons(db, { clientId: client.id, reason: 'refus', now });
+      return false;
+    }
+    if (withRgpd && result.ok && !result.simulated) {
+      await db.update(clients).set({ rgpdNoticeSentAt: new Date() }).where(eq(clients.id, client.id));
+    }
+    return true;
+  }
+
+  /** « Annuler », « déplacer mon rdv » écrits par le client. */
+  private async manageByForm(intent: 'modifier' | 'annuler'): Promise<void> {
+    if (!this.ctx.form || this.formOff) return this.startManage(intent);
+    const upcoming = await this.upcoming();
+    if (upcoming.length !== 1) return this.showWelcome(upcoming.length === 0 ? P.aucunRdv : undefined);
+    this.go('menu', { ...EMPTY_FLOW });
+    const t = fr.formulaire;
+    const sent =
+      intent === 'annuler'
+        ? await this.sendForm({ intent, open: 'ANNULER', appointmentId: upcoming[0]!.id }, { body: t.messageAnnuler, button: t.boutonAnnuler })
+        : await this.sendForm({ intent, open: 'HORAIRE', appointmentId: upcoming[0]!.id }, { body: t.messageDeplacer, button: t.boutonDeplacer });
+    if (!sent) return this.startManage(intent);
+  }
+
+  /** Le 1er message : salutation et bouton. S'il a un RDV, on le lui rappelle. */
+  private async welcomeByForm(prefix?: S.Prefix): Promise<boolean> {
+    if (!this.ctx.form || this.formOff) return false;
+    const upcoming = await this.upcoming();
+    const t = fr.formulaire;
+    const greeting = this.ctx.client.greeting ?? undefined;
+    const [next] = upcoming;
+    if (!next) return this.sendForm({ open: 'ACCUEIL' }, { body: prefix ? t.accroche : t.message(greeting), button: t.bouton }, prefix);
+    const known = upcoming.length === 1 ? fr.dejaUnRdv(next.startsAt) : fr.dejaDesRdv(upcoming.length, next.startsAt);
+    return this.sendForm(
+      { open: 'ACCUEIL' },
+      { body: [prefix ? null : t.messageRdv(greeting), known, t.pourGerer].filter(Boolean).join('\n'), button: t.boutonRdv },
+      prefix,
+    );
+  }
+
   /** 1er message, ou (infoMode) la fiche du salon suivie du même menu, dans le même message. */
   private async showWelcome(prefix?: S.Prefix, infoMode = false): Promise<void> {
+    if (!infoMode) {
+      this.go('menu', { ...EMPTY_FLOW });
+      if (await this.welcomeByForm(prefix)) return;
+    }
     if (this.salonNumber) return this.showWho(prefix, { infoMode });
     this.go('menu', { ...EMPTY_FLOW });
     return this.showBarberWelcome(prefix, infoMode);
@@ -1051,15 +1123,12 @@ class BookingFlow {
     const { barber, service: theirs } = option;
 
     // Il a son propre numéro (et il n'est pas sur ce numéro de salon) : le client lui écrit.
-    const sameNumber = !barber.number || barber.number.id === this.ctx.number.id || (this.salonNumber && barber.status !== 'loueur');
-    if (!sameNumber) {
-      const code = await createReferralCode(
+    if (!onSameNumber(barber, this.ctx.number)) {
+      const url = await referralUrl(
         this.ctx.db,
-        { whatsappNumberId: barber.number!.id, barberId: barber.id, originBarberId: origin.id, serviceId: theirs.id, startsAt: start },
+        { number: barber.number!, barberId: barber.id, originBarberId: origin.id, serviceId: theirs.id, startsAt: start },
         this.ctx.now,
       );
-      const digits = barber.number!.displayPhoneNumber.replace(/\D/g, '');
-      const url = `https://wa.me/${digits}?text=${encodeURIComponent(codeMessage(code))}`;
       await this.send(S.referralLinkScreen({ barberName: barber.firstName, start, url }));
       return;
     }
@@ -1078,10 +1147,9 @@ class BookingFlow {
 
   /** Au « Oui » : le report est-il toujours permis, et le collègue toujours là ? */
   private async referralStillOk(origin: TeamBarber, colleague: TeamBarber, date: string): Promise<boolean> {
-    if (!canRefer(origin, colleague)) return false;
     // Arrivé par un code : il a pu choisir un autre jour chez ce barber, ses créneaux suffisent.
-    if (colleague.id === this.ctx.number.barberId) return true;
-    return !(await findAbsences(this.ctx.db, [colleague.id], date)).any.has(colleague.id);
+    if (colleague.id === this.ctx.number.barberId) return canRefer(origin, colleague);
+    return referralStillOk(this.ctx.db, origin, colleague, date);
   }
 
   /** « RDV-7F3K » envoyé sur le numéro du collègue : directement le récap du créneau choisi. */
@@ -1263,6 +1331,8 @@ class BookingFlow {
       await this.send(S.lateTextScreen('dejaNote'), { appointmentId: late.id });
       return;
     }
+    const t = fr.formulaire;
+    if (await this.sendForm({ intent: 'retard', open: 'RETARD' }, { body: t.messageRetard, button: t.boutonRetard })) return;
     // Son tout premier message peut être « j'ai du retard » (RDV saisi à la main par le barber).
     const withRgpd = this.ctx.client.rgpdNoticeSentAt === null;
     const notice = withRgpd ? fr.infoRgpd() : null;
@@ -1309,6 +1379,11 @@ class BookingFlow {
   }
 
   private async imprevuOtherDay(a: { barberId: string; serviceId: string | null }, prefix?: S.Prefix): Promise<void> {
+    if (this.ctx.form && !this.formOff) {
+      this.go('menu', { ...EMPTY_FLOW });
+      const t = fr.formulaire;
+      if (await this.sendForm(prefilledForm(a), { body: t.messageDeplacer, button: t.bouton }, prefix)) return;
+    }
     this.set({ ...EMPTY_FLOW, intent: 'reserver', barberId: a.barberId });
     const service = await this.service(a.serviceId);
     if (!service) return this.showServices(0, 'reserver', prefix);

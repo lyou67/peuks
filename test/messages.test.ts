@@ -41,7 +41,7 @@ const rdv = (iso: string): UpcomingAppointment => ({
   priceCents: 3550,
   barberId: '22222222-2222-4222-8222-222222222222',
   barberName: 'Karim',
-  supplementMinutes: 0,
+  supplementNames: null, supplementMinutes: 0,
   supplementCents: 0,
 });
 const PREFIX = { tag: 'relance', text: fr.relanceBoutons };

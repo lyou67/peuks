@@ -26,6 +26,8 @@ export type OutboundContent =
   | { type: 'list'; body: string; buttonLabel: string; sections: ListSection[]; header?: string; footer?: string }
   /** Un bouton qui ouvre un lien (aucun webhook au clic). */
   | { type: 'cta_url'; body: string; buttonLabel: string; url: string }
+  /** Un bouton qui ouvre le formulaire de réservation (WhatsApp Flows), relié au client par `token`. */
+  | { type: 'flow'; body: string; footer: string; buttonLabel: string; flowId: string; token: string }
   /**
    * Modèle Meta approuvé (fenêtre de 24 h fermée). Variables NOMMÉES ; chaque bouton « réponse
    * rapide » renvoie son payload quand le client clique (webhook de type « button »).
@@ -106,6 +108,32 @@ export function buildPayload(to: string, content: OutboundContent): Record<strin
           type: 'cta_url',
           body: { text: content.body },
           action: { name: 'cta_url', parameters: { display_text: content.buttonLabel, url: content.url } },
+        },
+      };
+    }
+
+    case 'flow': {
+      // Doc Meta « Sending a Flow », vérifiée le 24/12/2026.
+      assertMaxLength(content.body, LIMITS.buttons.body, 'Texte du formulaire');
+      assertMaxLength(content.footer, LIMITS.buttons.footer, 'Pied du formulaire');
+      assertMaxLength(content.buttonLabel, LIMITS.buttons.buttonTitle, 'Bouton du formulaire');
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'flow',
+          body: { text: content.body },
+          footer: { text: content.footer },
+          action: {
+            name: 'flow',
+            parameters: {
+              flow_message_version: '3',
+              flow_id: content.flowId,
+              flow_cta: content.buttonLabel,
+              flow_token: content.token,
+              flow_action: 'data_exchange',
+            },
+          },
         },
       };
     }

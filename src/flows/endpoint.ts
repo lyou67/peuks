@@ -71,7 +71,8 @@ export function registerFlowEndpoint(app: FastifyInstance, opts: FlowEndpointOpt
       return screen ? done(200, encrypt(screen)) : done(427, { error_msg: opts.expiredMessage });
     } catch (err) {
       if (err instanceof FlowDecryptError || err instanceof SyntaxError) return done(421, '');
-      throw err;
+      app.log.error({ etape, err: err instanceof Error ? err.message.slice(0, 200) : 'inconnue' }, 'Formulaire : erreur');
+      return done(500, '');
     }
   });
 }

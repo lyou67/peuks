@@ -39,17 +39,18 @@ export async function seedBarber(db: Db, opts: { phoneNumberId?: string; firstNa
 export function fakeGraphApi() {
   const sent: { phoneNumberId: string; payload: Record<string, unknown> }[] = [];
   let n = 0;
-  let failNext = false;
+  let failNext: string | false = false;
   const api: GraphApi = {
     async sendMessage(phoneNumberId, payload) {
       if (failNext) {
+        const code = failNext;
         failNext = false;
-        throw new GraphApiError('Erreur simulée', 400, '131030');
+        throw new GraphApiError('Erreur simulée', 400, code);
       }
       sent.push({ phoneNumberId, payload });
       n += 1;
       return { wamid: `wamid.SORTANT${n}`, simulated: false };
     },
   };
-  return { api, sent, failNextSend: () => (failNext = true) };
+  return { api, sent, failNextSend: (code = '131030') => (failNext = code) };
 }

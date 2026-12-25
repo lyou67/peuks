@@ -11,6 +11,7 @@ import { randomBytes, type KeyObject } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { computeDaySlotDetails, countPlaces, suggestSlots, type Interval, type SlotRules } from '../agenda/slots.js';
 import { addDays, parisDate, parisDateTime, parisParts, timeToMinutes } from '../agenda/time.js';
+import { confirmationScreen } from '../bot/screens.js';
 import { fr } from '../messages/fr.js';
 import { renderBanner } from './banner.js';
 import { flowDone, registerFlowEndpoint, str, type FlowRequest, type FlowScreen, type Mesure } from './endpoint.js';
@@ -192,7 +193,7 @@ export function createEssaiServer(opts: EssaiOptions): { app: FastifyInstance; n
         }
         if (slotsOf(s.barberId, day, choice(s).minutes, s.gone).length === 0) {
           s.waitDay = day;
-          return attenteScreen(barberOf(s.barberId).name, day);
+          return attenteScreen({ barber: barberOf(s.barberId).name, date: day, colleagues: [], canChooseAny: false });
         }
         if (day !== s.day) {
           s.allHours = false;
@@ -224,10 +225,14 @@ export function createEssaiServer(opts: EssaiOptions): { app: FastifyInstance; n
           return horaire(s, fr.formulaire.vientDEtrePris);
         }
         const { names, cents } = choice(s);
-        return finish(fr.formulaire.cale(start, names, barberOf(s.barberId).name, cents));
+        return finish(
+          String(
+            confirmationScreen({ kind: 'cree', barberName: barberOf(s.barberId).name, start, serviceName: names.join(' + '), priceCents: cents, salonName: SALON, address: null }).content.body,
+          ),
+        );
       }
       case 'attente':
-        return finish(fr.formulaire.enAttente(barberOf(s.barberId).name, s.waitDay));
+        return finish(fr.attenteNotee(s.waitDay, fr.plages.a, barberOf(s.barberId).name));
       default:
         return reserver(s);
     }

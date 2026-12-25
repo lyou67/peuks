@@ -23,6 +23,7 @@ export interface UpcomingAppointment {
   barberId: string;
   barberName: string;
   /** Suppléments déjà compris dans ce RDV (gardés s'il est déplacé avec la même prestation). */
+  supplementNames: string | null;
   supplementMinutes: number;
   supplementCents: number;
 }
@@ -45,6 +46,7 @@ export async function listUpcomingAppointments(
       priceCents: appointments.priceCents,
       barberId: appointments.barberId,
       barberName: barbers.firstName,
+      supplementNames: appointments.supplementNames,
       supplementMinutes: appointments.supplementMinutes,
       supplementCents: appointments.supplementCents,
     })
@@ -65,8 +67,11 @@ export async function listUpcomingAppointments(
 export interface SlotChoice {
   serviceId: string;
   startsAt: Date;
+  /** Durée et prix en tout, suppléments compris. */
   durationMinutes: number;
   priceCents: number;
+  /** Suppléments cochés dans le formulaire (nouveau RDV seulement). */
+  supplements?: { names: string | null; minutes: number; cents: number };
 }
 
 export type WriteResult = { ok: true; appointmentId: string } | { ok: false; reason: 'pris' | 'introuvable' };
@@ -95,6 +100,9 @@ export async function createAppointment(
         status: 'confirme',
         source: opts.source ?? 'bot',
         referredFromBarberId: opts.referredFromBarberId ?? null,
+        supplementNames: opts.supplements?.names ?? null,
+        supplementMinutes: opts.supplements?.minutes ?? 0,
+        supplementCents: opts.supplements?.cents ?? 0,
         confirmedAt: sql`now()`,
       })
       .returning({ id: appointments.id });

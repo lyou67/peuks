@@ -4,6 +4,7 @@ import type { Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
 import { appointments, barbers, inboundEvents, jobs, outboundMessages } from '../db/schema.js';
 import { MISUNDERSTOOD_KEEP_DAYS, purgeMisunderstood } from '../incompris/record.js';
+import { purgeFormSessions } from '../flows/session.js';
 import { enqueue } from '../jobs/queue.js';
 import type { JobHandler } from '../jobs/worker.js';
 import { fr, heure, jourLong } from '../messages/fr.js';
@@ -39,7 +40,9 @@ export async function purge(db: Db, now: Date): Promise<void> {
     .update(outboundMessages)
     .set({ sendKey: null })
     .where(and(like(outboundMessages.sendKey, 'reply:%'), lt(outboundMessages.createdAt, textLimit)));
-  await db.delete(inboundEvents).where(lt(inboundEvents.receivedAt, new Date(now.getTime() - MESSAGE_TRACE_DAYS * DAY_MS)));
+  const traceLimit = new Date(now.getTime() - MESSAGE_TRACE_DAYS * DAY_MS);
+  await purgeFormSessions(db, { text: textLimit, trace: traceLimit });
+  await db.delete(inboundEvents).where(lt(inboundEvents.receivedAt, traceLimit));
   await db
     .update(inboundEvents)
     .set({ clientId: null, wamid: sql`'purge:' || ${inboundEvents.id}`, eventKey: sql`'purge:' || ${inboundEvents.id}`, error: null })

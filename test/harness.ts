@@ -6,10 +6,11 @@
  * 14h-19h, jour off jeudi 17, créneau bloqué mercredi 16 de 15h à 16h.
  */
 import { and, eq } from 'drizzle-orm';
-import { buildApp, type App } from '../src/app.js';
+import { buildApp, FORM_PATH, type App } from '../src/app.js';
 import type { Db } from '../src/db/client.js';
 import { installDemoAgenda } from '../src/db/demo-agenda.js';
-import { appointments, clients, jobs, outboundMessages } from '../src/db/schema.js';
+import { appointments, clients, jobs, outboundMessages, salons, whatsappNumbers } from '../src/db/schema.js';
+import { encryptAsPhone, generateFlowKey, publicPem, readFlowKey } from '../src/flows/crypto.js';
 import type { Policy } from '../src/reminders/rules.js';
 import { createSender } from '../src/whatsapp/sender.js';
 import { signBody } from '../src/whatsapp/signature.js';
@@ -21,11 +22,16 @@ export const SECRET = 'secret-test';
 export const LUNDI_9H = '2026-12-14T08:00:00Z';
 
 export type Payload = Record<string, unknown>;
+const FLOW_KEY = readFlowKey(generateFlowKey());
 
-export async function createHarness(opts: { policy?: Partial<Policy>; start?: string; publicBaseUrl?: string; sessionSecret?: string } = {}) {
+export async function createHarness(opts: { policy?: Partial<Policy>; start?: string; publicBaseUrl?: string; sessionSecret?: string; form?: boolean; maxForm?: number } = {}) {
   const { db } = await createTestDb();
   const karim = await seedBarber(db, { firstName: 'Karim' });
   await installDemoAgenda(db, { barberId: karim.barber.id, salonId: karim.salon.id, today: '2026-12-14', address: '12 rue Oberkampf, 75011 Paris' });
+  if (opts.form) {
+    await db.update(whatsappNumbers).set({ flowId: 'flow1' }).where(eq(whatsappNumbers.id, karim.number.id));
+    await db.update(salons).set({ bookingFormEnabled: true }).where(eq(salons.id, karim.salon.id));
+  }
   const meta = fakeGraphApi();
   let now = new Date(opts.start ?? LUNDI_9H);
   const clock = () => now;
@@ -39,6 +45,8 @@ export async function createHarness(opts: { policy?: Partial<Policy>; start?: st
     ...(opts.policy ? { policy: opts.policy } : {}),
     ...(opts.publicBaseUrl ? { publicBaseUrl: opts.publicBaseUrl } : {}),
     ...(opts.sessionSecret ? { sessionSecret: opts.sessionSecret } : {}),
+    ...(opts.form ? { flowPrivateKey: FLOW_KEY } : {}),
+    ...(opts.maxForm ? { maxBotMessagesPerBookingForm: opts.maxForm } : {}),
   });
   let seq = 0;
 
@@ -96,6 +104,43 @@ export async function createHarness(opts: { policy?: Partial<Policy>; start?: st
   }
   type Client = ReturnType<typeof client>;
 
+  /** Une demande du téléphone au formulaire, sans traiter les tâches ensuite. */
+  async function callForm(body: object) {
+    const p = encryptAsPhone({ version: '3.0', ...body }, publicPem(FLOW_KEY));
+    const raw = JSON.stringify(p.payload);
+    const res = await app.inject({
+      method: 'POST',
+      url: FORM_PATH,
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': signBody(raw, SECRET) },
+      payload: raw,
+    });
+    return { status: res.statusCode, body: res.statusCode === 200 ? (p.read(res.body) as { screen: string; data: Record<string, any> }) : null };
+  }
+  /** Le formulaire du dernier message reçu (ou d'un message donné). */
+  function formulaire(c: Client, message: Payload = c.last()) {
+    const p = (message as any).interactive?.action?.parameters;
+    if (!p?.flow_token) throw new Error(`Pas de formulaire : ${bodyOf(message)}`);
+    const token = p.flow_token as string;
+    const call = (body: object) => callForm({ flow_token: token, ...body });
+    const expectOk = (r: Awaited<ReturnType<typeof call>>) => {
+      if (!r.body) throw new Error(`Formulaire refusé (${r.status})`);
+      return r.body;
+    };
+    const f = {
+      token,
+      bouton: p.flow_cta as string,
+      call,
+      ouvrir: async () => expectOk(await call({ action: 'INIT' })),
+      retour: async () => expectOk(await call({ action: 'BACK' })),
+      async etape(etape: string, data: object = {}) {
+        const r = expectOk(await call({ action: 'data_exchange', data: { etape, ...data } }));
+        if (r.screen === 'SUCCESS') await app.drainBackground();
+        return r;
+      },
+    };
+    return f;
+  }
+
   /** Parcours complet jusqu'au « Oui ». */
   async function reserver(c: Client, prestation = 'Coupe', jour = 'Mardi 15 déc.', heure = '14h') {
     await c.texte('Salut');
@@ -127,6 +172,8 @@ export async function createHarness(opts: { policy?: Partial<Policy>; start?: st
     meta,
     karim,
     client,
+    formulaire,
+    callForm,
     reserver,
     post,
     appointmentsOf,

@@ -9,13 +9,18 @@
  * - tâche abandonnée après toutes ses tentatives : pendant 1 h, puis retour à la normale, pour que
  *   la panne suivante déclenche une nouvelle alerte. Une tâche abandonnée à cause d'un refus de Meta
  *   ne compte pas ici : le refus est déjà compté par les deux règles ci-dessus.
+ * - formulaire de réservation refusé ou limité par Meta, ou serveur trop lent : les clients reçoivent
+ *   les boutons en attendant ;
+ * - un numéro vient de passer 800 messages gratuits dans le mois : pendant 1 h.
  *
  * Aucune donnée personnelle dans les détails.
  */
 import { and, desc, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import type { Clock } from '../clock.js';
 import type { Db } from '../db/client.js';
-import { jobs, outboundMessages, whatsappNumbers } from '../db/schema.js';
+import { FREE_SERVICE_MESSAGES, justOverQuotaAlert } from '../costs/quota.js';
+import { flowSessions, jobs, outboundMessages, whatsappNumbers } from '../db/schema.js';
+import { refusedNumbers } from '../flows/session.js';
 import { fetchPhoneNumberInfo, PhoneNumberInfoError } from '../whatsapp/phone-number-info.js';
 import { META_REFUSAL } from '../whatsapp/sender.js';
 
@@ -38,7 +43,7 @@ export function kindOfCode(code: string): CodeKind {
 }
 
 export interface Alert {
-  kind: 'base' | 'file' | 'tache' | 'token' | 'compte_meta' | 'refus';
+  kind: 'base' | 'file' | 'tache' | 'token' | 'compte_meta' | 'refus' | 'formulaire' | 'quota';
   detail: string;
 }
 
@@ -50,7 +55,7 @@ export const scrub = (message: string) =>
     .replace(/\s+/g, ' ')
     .slice(0, 300);
 
-async function databaseAlerts(db: Db, now: Date): Promise<Alert[]> {
+async function databaseAlerts(db: Db, now: Date, slowForm: boolean): Promise<Alert[]> {
   const alerts: Alert[] = [];
   const since = new Date(now.getTime() - RECENT_MS);
   const stuck = new Date(now.getTime() - BLOCKED_AFTER_MS);
@@ -97,18 +102,34 @@ async function databaseAlerts(db: Db, now: Date): Promise<Alert[]> {
     const codes = [...others].map(([code, n]) => `${code} (×${n})`).join(', ');
     alerts.push({ kind: 'refus', detail: `envois refusés pour ${recipients.size} destinataires différents en 1 h : ${codes}` });
   }
+
+  for (const { codes } of await refusedNumbers(db, { since })) {
+    alerts.push({ kind: 'formulaire', detail: `formulaire refusé ou limité par Meta (code ${codes.join(', ')}) : les clients reçoivent les boutons` });
+  }
+  const [slow] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(flowSessions)
+    .where(and(eq(flowSessions.fallbackReason, 'lenteur'), gte(flowSessions.fallbackAt, since)));
+  if (slowForm || slow!.n > 0) alerts.push({ kind: 'formulaire', detail: 'réponses trop lentes au formulaire : les clients reçoivent les boutons' });
+
+  for (const q of await justOverQuotaAlert(db, now, RECENT_MS)) {
+    alerts.push({
+      kind: 'quota',
+      detail: `numéro finissant par ${q.number.slice(-2)} : ${q.messages} messages gratuits utilisés ce mois-ci sur ${FREE_SERVICE_MESSAGES}`,
+    });
+  }
   return alerts;
 }
 
 /** `checkMeta` renvoie le code d'erreur de Meta si le token ou le compte ne répond plus, sinon null. */
-export async function findAlerts(deps: { db: Db; now: Date; checkMeta?: () => Promise<string | null> }): Promise<Alert[]> {
+export async function findAlerts(deps: { db: Db; now: Date; checkMeta?: () => Promise<string | null>; slowForm?: boolean }): Promise<Alert[]> {
   let alerts: Alert[];
   let timer: NodeJS.Timeout | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('délai dépassé')), DB_TIMEOUT_MS);
     });
-    alerts = await Promise.race([databaseAlerts(deps.db, deps.now), timeout]);
+    alerts = await Promise.race([databaseAlerts(deps.db, deps.now, deps.slowForm ?? false), timeout]);
   } catch (err) {
     return [{ kind: 'base', detail: `base inaccessible : ${scrub(err instanceof Error ? err.message : String(err))}` }];
   } finally {

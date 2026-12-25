@@ -5,7 +5,18 @@
  * - les données sont chiffrées en AES-128-GCM, la marque de 16 octets est collée à la fin ;
  * - la réponse utilise la même clé AES et le même vecteur, dont tous les bits sont inversés.
  */
-import { constants, createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, generateKeyPairSync, privateDecrypt, type KeyObject } from 'node:crypto';
+import {
+  constants,
+  createCipheriv,
+  createDecipheriv,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  privateDecrypt,
+  type KeyObject,
+  publicEncrypt,
+  randomBytes,
+} from 'node:crypto';
 
 const TAG_LENGTH = 16;
 
@@ -60,3 +71,24 @@ export const readFlowKey = (value: string): KeyObject =>
 
 export const publicPem = (privateKey: KeyObject): string =>
   createPublicKey(privateKey).export({ type: 'spki', format: 'pem' }).toString();
+
+/** Joue le téléphone : chiffre une demande et sait lire la réponse (contrôle du serveur, tests). */
+export function encryptAsPhone(body: object, pem: string): { payload: Record<string, string>; read(answer: string): any } {
+  const aesKey = randomBytes(16);
+  const iv = randomBytes(16);
+  const cipher = createCipheriv('aes-128-gcm', aesKey, iv, { authTagLength: TAG_LENGTH });
+  const data = Buffer.concat([cipher.update(JSON.stringify(body), 'utf8'), cipher.final(), cipher.getAuthTag()]);
+  return {
+    payload: {
+      encrypted_flow_data: data.toString('base64'),
+      encrypted_aes_key: publicEncrypt({ key: pem, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: 'sha256' }, aesKey).toString('base64'),
+      initial_vector: iv.toString('base64'),
+    },
+    read(answer) {
+      const all = Buffer.from(answer, 'base64');
+      const decipher = createDecipheriv('aes-128-gcm', aesKey, Buffer.from(iv.map((b) => b ^ 0xff)), { authTagLength: TAG_LENGTH });
+      decipher.setAuthTag(all.subarray(-TAG_LENGTH));
+      return JSON.parse(Buffer.concat([decipher.update(all.subarray(0, -TAG_LENGTH)), decipher.final()]).toString('utf8'));
+    },
+  };
+}

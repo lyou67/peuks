@@ -486,7 +486,7 @@ describe('texte libre et mémoire du parcours', () => {
 });
 
 describe('plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING)', () => {
-  it('au plafond : « Je te laisse voir directement avec Karim », puis silence ; 24 h après, on repart de zéro', async () => {
+  it('au plafond : un message incompris reçoit « Je te laisse voir directement avec Karim » ; un clic a toujours sa réponse', async () => {
     maxMessages = 5;
     await app.close();
     app = makeApp();
@@ -496,17 +496,17 @@ describe('plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING)', () => {
     await sami.choix('Mardi 15 déc.'); // 3
     await sami.choix('Autre jour'); // 4
     const jours = sami.last();
-    await sami.choix('Mardi 15 déc.'); // 5 = message de plafond
+    await sami.texte('allo'); // 5 = message de plafond, à la place du menu
     expect(sami.body()).toBe('Je te laisse voir directement avec Karim 🙂');
-
     const n = meta.sent.length;
-    await sami.choix('Samedi 19 déc.', jours);
-    await sami.texte('allo');
+    await sami.texte('allo ?'); // déjà renvoyé vers son barber à cette étape
     expect(meta.sent.length).toBe(n);
 
-    now = new Date(LUNDI_9H.getTime() + 25 * 3600 * 1000);
-    await sami.texte('Salut');
-    expect(sami.titles()).toEqual(['Coupe', 'Coupe + barbe', 'Barbe', 'ℹ️ Infos du salon']);
+    await sami.choix('Mardi 15 déc.', jours);
+    await sami.choix('14h');
+    await sami.choix('Oui');
+    expect(await allAppointments()).toHaveLength(1);
+    expect(sami.body()).toContain("C'est calé avec Karim ✅");
   });
 
   it('un message refusé par Meta ne compte pas dans le plafond', async () => {
@@ -518,9 +518,10 @@ describe('plafond de messages par RDV (MAX_BOT_MESSAGES_PER_BOOKING)', () => {
     const accueil = sami.last();
     meta.failNextSend();
     await sami.choix('Coupe', accueil); // refusé par Meta : ne compte pas
-    await sami.choix('Coupe', accueil); // 2 (sans la correction, ce serait déjà le message de plafond)
-    expect(sami.body()).toBe('Coupe : choisis ton jour 👇');
-    await sami.choix('Mardi 15 déc.'); // 3 = message de plafond
+    await sami.texte('allo'); // 2 (s'il comptait, ce serait déjà le message de plafond)
+    expect(sami.body()).toContain('choisis ton jour 👇');
+    await sami.choix('Mardi 15 déc.'); // 3
+    await sami.texte('allo');
     expect(sami.body()).toBe('Je te laisse voir directement avec Karim 🙂');
   });
 

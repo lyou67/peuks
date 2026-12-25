@@ -34,7 +34,7 @@ export function describePayload(payload: Obj): string {
     const it = payload.interactive;
     const body = isObj(it.body) ? String(it.body.text) : '';
     const action = isObj(it.action) ? it.action : {};
-    lines.push(`À ${to} · ${it.type === 'list' ? 'liste interactive' : it.type === 'cta_url' ? 'bouton lien' : 'boutons'}`);
+    lines.push(`À ${to} · ${it.type === 'list' ? 'liste interactive' : it.type === 'cta_url' ? 'bouton lien' : it.type === 'flow' ? 'formulaire' : 'boutons'}`);
     if (isObj(it.header)) lines.push(`  │ [titre] ${String(it.header.text)}`);
     lines.push(...body.split('\n').map((l) => `  │ ${l}`));
     if (isObj(it.footer)) lines.push(`  │ [pied] ${String(it.footer.text)}`);
@@ -53,6 +53,7 @@ export function describePayload(payload: Obj): string {
         }
       }
     }
+    if (it.type === 'flow') lines.push(`  └ [${String((action.parameters as { flow_cta?: unknown }).flow_cta)}]`);
     const link = extractLink(payload);
     if (link) {
       const parameters = action.parameters as { display_text?: unknown };

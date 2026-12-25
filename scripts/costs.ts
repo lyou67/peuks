@@ -14,7 +14,9 @@ import { addDays, parisDate } from '../src/agenda/time.js';
 import { currentSunday, periodEndingOn } from '../src/summary/period.js';
 import { jourCourt } from '../src/messages/fr.js';
 import { loadDotEnv, readMetaPrices } from '../src/config.js';
-import { formatMicros, loadCostReport, loadSalonCosts, type CostBucket } from '../src/costs/costs.js';
+import { formatMicros, loadCostReport, loadSalonCosts, monthRange, type CostBucket } from '../src/costs/costs.js';
+import { FREE_SERVICE_MESSAGES, QUOTA_ALERT, serviceMessages } from '../src/costs/quota.js';
+import { countForms } from '../src/flows/session.js';
 import { createDb } from '../src/db/client.js';
 
 loadDotEnv();
@@ -56,6 +58,20 @@ try {
 
   console.log('Par numéro (quota : 1 000 messages de service gratuits par numéro et par mois)');
   for (const [label, b] of r.byNumber) console.log('  ' + line(label, b));
+
+  console.log(`\nMessages de service partis ce mois-ci (gratuits jusqu'à ${FREE_SERVICE_MESSAGES}, alerte à ${QUOTA_ALERT})`);
+  const use = await serviceMessages(db, month);
+  if (use.length === 0) console.log('  aucun');
+  for (const u of use) console.log(`  ${u.number.padEnd(20)} ${u.messages} / ${FREE_SERVICE_MESSAGES}${u.messages >= QUOTA_ALERT ? '  ⚠️' : ''}`);
+
+  const forms = await countForms(db, monthRange(month), new Date());
+  const share = (n: number) => (forms.sent > 0 ? ` (${Math.round((100 * n) / forms.sent)} %)` : '');
+  console.log(
+    `\nFormulaires envoyés : ${forms.sent} · ouverts ${forms.opened}${share(forms.opened)} · terminés ${forms.finished}${share(forms.finished)} · ` +
+      `abandonnés ${forms.abandoned}${share(forms.abandoned)}`,
+  );
+  const { demande, refus, lenteur } = forms.fallback;
+  console.log(`Repassés aux boutons : ${demande + refus + lenteur} (demandé par le client ${demande}, refusé par Meta ${refus}, serveur trop lent ${lenteur})`);
 
   console.log(`\nMessages liés à un RDV : ${r.byAppointment.size} RDV ; sans RDV : ${r.withoutAppointment.messages} messages`);
   if (values.detail) {

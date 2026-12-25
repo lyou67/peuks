@@ -63,6 +63,8 @@ const app = buildApp({
   whatsappVerifyToken: config.whatsappVerifyToken,
   logLevel: config.logLevel,
   maxBotMessagesPerBooking: config.maxBotMessagesPerBooking,
+  maxBotMessagesPerBookingForm: config.maxBotMessagesPerBookingForm,
+  ...(config.flowPrivateKey ? { flowPrivateKey: config.flowPrivateKey } : {}),
   ...(config.sessionSecret ? { sessionSecret: config.sessionSecret } : {}),
   ...(config.publicBaseUrl ? { publicBaseUrl: config.publicBaseUrl } : {}),
   secureCookies: config.isProduction,

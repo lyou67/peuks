@@ -103,15 +103,41 @@ export const fr = {
   // Le formulaire WhatsApp. Meta : 30 caractères par titre de choix, 35 pour le bouton du bas, 25 pour un lien.
   formulaire: {
     message: (salutation: string = SALUTATION_PAR_DEFAUT) => `${salutation} 👋\nPrends ton RDV en 30 secondes.`,
+    accroche: 'Prends ton RDV en 30 secondes.',
+    messageRdv: (salutation: string = SALUTATION_PAR_DEFAUT) => `${salutation} 👋`,
+    pourGerer: 'Pour le déplacer, l’annuler ou en prendre un autre, c’est ici 👇',
+    messageDeplacer: 'Choisis ta nouvelle heure ici 👇',
+    messageAnnuler: 'Pour annuler, c’est ici 👇',
+    messageRetard: 'Dis-moi ici combien de retard t’as 👇',
+    relance: 'Pour l’instant je ne comprends pas les messages, appuie sur le bouton 🙂',
     secours: 'Ça ne s’ouvre pas ? Écris BOUTONS',
     bouton: 'Prendre RDV',
-    cale: (debut: Date, prestations: string[], barber: string, cents: number) =>
-      `*C'est calé ✅*\n${majuscule(jourLong(parisDate(debut)))} à ${heure(debut)}\n${prestations.join(' + ')} avec ${barber} · ${prix(cents)}`,
-    enAttente: (barber: string, date: string) => `*C'est noté 🔔*\nOn te prévient si ${barber} a une place ${jourLong(date)}.`,
+    boutonRdv: 'Mon RDV',
+    boutonDeplacer: 'Déplacer mon RDV',
+    boutonAnnuler: 'Annuler mon RDV',
+    boutonRetard: 'Je suis en retard',
     expire: 'Ce formulaire n’est plus valable. Écris-nous pour en avoir un nouveau.',
+
+    commeDHabitude: 'Comme d’habitude ?',
+    tuVeuxQuoi: 'Tu veux faire quoi ?',
+    oui: 'Oui',
+    autreChose: 'Non, autre chose',
+    autreChoseDetail: 'Je choisis le barber, la prestation ou les deux',
+    commeDHabitudeRdv: 'Un RDV comme d’habitude',
+    prendreRdv: 'Prendre un RDV',
+    prendreRdvDetail: 'Je choisis tout',
+    deplacer: 'Déplacer mon RDV',
+    annuler: 'Annuler mon RDV',
+    enRetard: 'Je suis en retard',
+    /** « Samedi 9 janv. à 14h, dégradé avec Karim » */
+    rdv: (debut: Date, prestation: string | null, barber: string) =>
+      `${majuscule(quand(debut))}${prestation ? `, ${enPhrase(prestation)}` : ''} avec ${barber}`,
+    habitude: (prestations: string[], barber: string, cents: number) => `${prestations.join(' + ')} avec ${barber} · ${prix(cents)}`,
 
     titreReserver: 'Prendre RDV',
     avecQui: 'Avec qui ?',
+    peuImporte: 'Peu importe',
+    desPrix: (cents: number) => `dès ${prix(cents)}`,
     des: (debut: Date | null, aujourdhui: string) => {
       if (!debut) return 'Complet en ce moment';
       const date = parisDate(debut);
@@ -130,6 +156,12 @@ export const fr = {
     jour: jourMini,
     jourComplet: (date: string, aujourdhui: string) => `${jourMini(date, aujourdhui)} · complet`,
     plusDeJours: 'Plus de jours',
+    pasDAutreJour: 'C’est tout',
+    avec: (barber: string) => `Avec ${barber}`,
+    auLieuDe: (ancien: Date) => `Ton RDV actuel : ${quand(ancien)}`,
+    jourDemandeComplet: (jour: string) => `${jour} : complet. Touche ce jour pour être prévenu.`,
+    toutComplet: 'Tout est complet. Touche un jour pour être prévenu si une place se libère.',
+    plusDePlace: 'Plus de place pour cette prestation en ce moment.',
     peuDePlaces: (jour: string, places: number) => `${jour} : ${places === 1 ? 'plus qu’une place' : `plus que ${places} places`}`,
     quelleHeure: 'Quelle heure ?',
     matin: 'Matin',
@@ -145,27 +177,40 @@ export const fr = {
     vientDEtrePris: 'Ce créneau vient d’être pris. Choisis-en un autre.',
 
     titreRecap: 'Ton RDV',
-    recap: (r: { start: Date; services: string[]; barber: string; minutes: number; cents: number }) =>
+    recap: (r: { start: Date; services: string[]; barber: string; minutes: number; cents: number; oldStart?: Date | undefined; payment?: string | null | undefined }) =>
       [
         majuscule(jourLong(parisDate(r.start))),
         `# ${heure(r.start)}`,
+        ...(r.oldStart ? [`au lieu de ${quand(r.oldStart)}`] : []),
         [
           `| Prestation | ${r.services.join(' + ')} |`,
           '| --- | --- |',
           `| Avec | **${r.barber}** |`,
           `| Durée | **${duree(r.minutes)}** |`,
           `| Prix, à payer sur place | **${prix(r.cents)}** |`,
+          ...(r.payment ? [`| Paiement | ${r.payment} |`] : []),
         ].join('\n'),
         'Un empêchement ? Écris « annuler » ici, à tout moment.',
       ].join('\n\n'),
     confirmer: 'Confirmer',
 
     titreAttente: 'Liste d’attente',
-    complet: (barber: string, date: string) => `${barber} est complet ${jourLong(date)}`,
+    complet: (barber: string | null, date: string) => (barber ? `${barber} est complet ${jourLong(date)}` : `C’est complet ${jourLong(date)}`),
+    collegueDispo: 'Il y a de la place ce jour-là avec :',
+    voirAvec: (barber: string) => `Voir avec ${barber}`,
+    nImporteQui: 'N’importe quel barber du salon',
     attenteExplication: 'On te prévient ici dès qu’une place se libère. La première personne qui répond la prend.',
     quelMoment: 'Quel moment t’arrange ?',
     plages: { matin: 'Matin', apres_midi: 'Après-midi', soir: 'Soir' },
     prevenir: 'Préviens-moi',
+
+    titreAnnuler: 'Annuler',
+    annulerCeRdv: 'Tu annules ce RDV ?',
+    annulerSinon: 'Sinon, ferme juste cette page : ton RDV est gardé.',
+    ouiAnnuler: 'Oui, j’annule',
+    titreRetard: 'En retard',
+    combien: 'Combien de retard ?',
+    prevenirBarber: 'Prévenir mon barber',
   },
 
   bonjour: (nom: string, salutation: string = SALUTATION_PAR_DEFAUT) => `${salutation} ! Ici le WhatsApp de ${nom} ✂️`,
