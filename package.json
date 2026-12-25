@@ -29,6 +29,7 @@
     "alertes": "tsx scripts/alerts.ts",
     "incompris": "tsx scripts/incompris.ts",
     "essai": "tsx scripts/essai-ecran.ts",
+    "formulaire": "tsx scripts/formulaire.ts",
     "formulaire:essai": "tsx scripts/formulaire-essai.ts"
   },
   "license": "UNLICENSED",

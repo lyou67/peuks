@@ -12,56 +12,21 @@
  *
  * La clé privée est créée au premier lancement et rangée dans .env (FLOW_PRIVATE_KEY).
  */
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import { generateFlowKey, publicPem, readFlowKey } from '../src/flows/crypto.js';
 import type { Mesure } from '../src/flows/endpoint.js';
 import { createEssaiServer, ESSAI_PATH } from '../src/flows/essai.js';
-import { FORM_JSON } from '../src/flows/form.js';
 import { fr } from '../src/messages/fr.js';
+import { env, findFlow, flowKey, graph, hasPublicKey, sendPublicKey, uploadForm, type Obj } from './meta-flows.js';
 
 const FLOW_NAME = 'peuks_essai_rdv';
 const PORT = 3100;
-
-/** Le .env du dossier principal, même depuis un dossier de travail séparé (git worktree). */
-const envFile = existsSync('.env')
-  ? path.resolve('.env')
-  : path.resolve(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).trim(), '..', '.env');
-process.loadEnvFile(envFile);
-
-function env(name: string): string {
-  const v = process.env[name]?.trim();
-  if (!v) throw new Error(`${name} est vide dans .env`);
-  return v;
-}
-
-type Obj = Record<string, any>;
-async function graph(pathname: string, init: { method?: string; json?: Obj; form?: FormData | URLSearchParams } = {}): Promise<Obj> {
-  const res = await fetch(`https://graph.facebook.com/${env('GRAPH_API_VERSION')}/${pathname}`, {
-    method: init.method ?? (init.json || init.form ? 'POST' : 'GET'),
-    headers: { Authorization: `Bearer ${env('WHATSAPP_ACCESS_TOKEN')}`, ...(init.json ? { 'Content-Type': 'application/json' } : {}) },
-    ...(init.json ? { body: JSON.stringify(init.json) } : init.form ? { body: init.form } : {}),
-    signal: AbortSignal.timeout(20_000),
-  });
-  const data = (await res.json().catch(() => ({}))) as Obj;
-  if (!res.ok) throw new Error(`Meta refuse (${data.error?.code ?? res.status}) : ${data.error?.error_user_msg ?? data.error?.message ?? 'réponse inattendue'}`);
-  return data;
-}
 
 const numbers = process.argv.slice(2).map((n) => n.replace(/[\s+.-]/g, ''));
 if (numbers.some((n) => !/^[1-9]\d{8,14}$/.test(n))) throw new Error('Numéro attendu au format international, ex. 33612345678');
 
 // 1. Clé privée
-if (!process.env.FLOW_PRIVATE_KEY?.trim()) {
-  const key = generateFlowKey();
-  const before = readFileSync(envFile, 'utf8');
-  appendFileSync(envFile, `${before.endsWith('\n') ? '' : '\n'}\n# Clé privée des formulaires WhatsApp (jamais dans git)\nFLOW_PRIVATE_KEY=${key}\n`);
-  process.env.FLOW_PRIVATE_KEY = key;
-  console.log('Clé privée créée et rangée dans .env');
-}
-const privateKey = readFlowKey(env('FLOW_PRIVATE_KEY'));
+const privateKey = flowKey();
 
 // 2. Le compte doit être celui de test : jamais d'essai sur un vrai numéro de salon.
 const waba = env('WHATSAPP_WABA_ID');
@@ -124,27 +89,14 @@ process.on('SIGINT', () => void stop());
 
 try {
   // 4. Clé publique sur le numéro de test
-  const pem = publicPem(privateKey);
-  const current = (await graph(`${phone.id}/whatsapp_business_encryption`).catch(() => ({}))) as Obj;
-  const known = current.data?.[0] ?? current;
-  if (String(known.business_public_key ?? '').trim() !== pem.trim() || known.business_public_key_signature_status !== 'VALID') {
-    await graph(`${phone.id}/whatsapp_business_encryption`, { form: new URLSearchParams({ business_public_key: pem }) });
+  if (!(await hasPublicKey(phone.id, privateKey))) {
+    await sendPublicKey(phone.id, privateKey);
     console.log('Clé publique enregistrée sur le numéro de test');
   }
 
   // 5. Formulaire en brouillon
   let endpoint = `${await openTunnel()}${ESSAI_PATH}`;
-  const app = await graph('app');
-  const existing = ((await graph(`${waba}/flows?limit=100`)).data as Obj[]).find((f) => f.name === FLOW_NAME);
-  const flowId: string =
-    existing?.id ?? (await graph(`${waba}/flows`, { json: { name: FLOW_NAME, categories: ['APPOINTMENT_BOOKING'], endpoint_uri: endpoint } })).id;
-  await graph(flowId, { json: { endpoint_uri: endpoint, application_id: app.id } });
-  const form = new FormData();
-  form.set('name', 'flow.json');
-  form.set('asset_type', 'FLOW_JSON');
-  form.set('file', new Blob([JSON.stringify(FORM_JSON)], { type: 'application/json' }), 'flow.json');
-  const upload = await graph(`${flowId}/assets`, { form });
-  if (upload.validation_errors?.length) throw new Error(`Formulaire refusé : ${JSON.stringify(upload.validation_errors, null, 1)}`);
+  const flowId = await uploadForm(waba, FLOW_NAME, endpoint, await findFlow(waba, FLOW_NAME));
   console.log(`Formulaire prêt (brouillon ${flowId})`);
 
   // Meta doit joindre le serveur (il envoie un « ping »). Sinon : nouveau tunnel, 3 essais.
@@ -155,7 +107,7 @@ try {
     if (i % 3 === 2) {
       console.log("Meta ne joint pas ce PC, j'ouvre un autre tunnel...");
       endpoint = `${await openTunnel()}${ESSAI_PATH}`;
-      await graph(flowId, { json: { endpoint_uri: endpoint, application_id: app.id } });
+      await graph(flowId, { json: { endpoint_uri: endpoint } });
     }
     await sleep(2_000);
     health = await graph(`${flowId}?fields=health_status`);
