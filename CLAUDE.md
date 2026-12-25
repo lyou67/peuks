@@ -291,7 +291,7 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 | 5quater | **Prêt pour le pilote** : RDV à la main, installation d'un salon par fichier, surveillance, effacement d'un client. | **codée** (24/12/2026, 663 tests) — migration `0012` appliquée sur Supabase le 24/12/2026 — en ligne le 24/12/2026 |
 | 5quinquies | **Mesure avant l'IA** (§4.8bis) et mot SUPPRIMER (§7). | **codée** (24/12/2026, 680 tests) — migration `0013` appliquée sur Supabase le 24/12/2026 — en ligne le 25/12/2026, testée sur un vrai téléphone le 25/12/2026 — avant le premier vrai client : §7 |
 | 5sexies | **Zoom de l'écran, créneaux, durées** (demandé le 24/12/2026). | les 3 lots **codés** (25/12/2026) — migrations `0014` et `0015` appliquées sur Supabase le 25/12/2026 — en ligne le 25/12/2026 — à finir : essai sur un vrai téléphone |
-| 5septies | **Réservation en 2 messages** : formulaire WhatsApp, boutons en secours, compteur mensuel. | **codée** (25/12/2026) — migration `0018` **pas appliquée** — pas en ligne — à finir : essai sur iPhone et Android, mesure avec la vraie base |
+| 5septies | **Réservation en 2 messages** : formulaire WhatsApp, boutons en secours, compteur mensuel. | **codée** (25/12/2026) — migration `0018` appliquée sur Supabase le 25/12/2026 — pas en ligne — à finir : essai sur iPhone et Android |
 | 6 | Option Instagram + tri IA « demande de RDV ou message perso ». Puis dépôt de l'App Review Instagram. | à faire |
 | 7 | IA : texte libre et vocaux, filtre anti-perso. | à faire |
 
@@ -405,8 +405,9 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - **Secours, les boutons actuels** : le client écrit BOUTONS (24 h) ; Meta refuse (ce client tout de suite, tout le numéro 30 min si 3 clients ou un refus général) ; 3 réponses de suite à 3 s ou plus, ou en erreur (15 min). Refus et lenteur sont dans `/surveillance`.
 - **Jeton** : lié au client et au numéro, 23 h, une seule action, seule son empreinte est en base. Effacé par SUPPRIMER ; lien au client coupé après 60 jours, ligne effacée après 12 mois.
 - `prefilledForm({ barberId, serviceId, day })` ouvre le formulaire déjà rempli, sur les heures : pour l'étape 7.
-- Migration `0018_formulaire_reservation` (tables `flow_sessions` et `salon_logos` avec RLS, colonnes `clients.buttons_until`, `salons.booking_form_enabled`, `whatsapp_numbers.flow_id`) : **pas appliquée sur Supabase**. À appliquer **avant** de mettre le code en ligne.
-- **Reste** : essai sur iPhone et Android (jamais fait), temps de réponse avec la vraie base, mise en ligne.
+- Migration `0018_formulaire_reservation` (tables `flow_sessions` et `salon_logos` avec RLS, colonnes `clients.buttons_until`, `salons.booking_form_enabled`, `whatsapp_numbers.flow_id`) : **appliquée sur Supabase le 25/12/2026** (tables, RLS, colonnes, contraintes et index vérifiés). Tant que cette branche n’est pas dans `main`, **ne pas créer d’autre migration `0018` sur `main`**.
+- Temps de réponse avec la vraie base (25/12/2026, depuis le PC, à 11 ms de Supabase, transaction annulée) : 130 à 170 ms par écran, 325 ms au « Confirmer », 375 ms au pire. À relire dans les journaux de Railway après la mise en ligne.
+- **Reste** : essai sur iPhone et Android (jamais fait), mise en ligne.
 - Limites : « Infos du salon » n'est pas dans le formulaire (écrire BOUTONS) ; chez un collègue qui a son propre numéro, on reçoit un lien pour lui écrire au lieu de « C'est calé ».
 - Règles : barber (caché s'il est seul) et prestation, suppléments seulement si le barber en a ; jours en boutons, heures par Matin / Après-midi / Soir, 10 au plus puis « Toutes les heures » ; **jour complet toujours cliquable** (liste d'attente) ; « plus que N places » à partir de 3, jamais le nombre de créneaux ; un seul bouton « Confirmer ».
 - Limites de Meta : un choix grisé n'est plus cliquable (d'où « · complet ») ; les boutons courts sont à choix multiple, donc chaque appui passe par le serveur, qui n'en garde qu'un ; « (facultatif) » est ajouté par Meta à côté de Matin, Après-midi, Soir.
