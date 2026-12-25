@@ -245,7 +245,7 @@ function barberUrls(id: string): [('GET' | 'POST'), string, Record<string, strin
     p('/verif', { perso: '0612345678' }),
     p('/prestations', { nom: 'Pirate', duree: '30', prix: '1', actif: 'on' }),
     p('/report', { envoyer: 'on', recevoir: 'on' }),
-    p('/fiche', { paiement: 'x' }),
+    p('/fiche', { cb: 'on' }),
   ];
 }
 

@@ -374,7 +374,6 @@ export const fr = {
     adresse: (adresse: string | null, acces: string | null) => `📍 ${[adresse, acces].filter(Boolean).join(' · ')}`,
     paiement: (texte: string) => `💳 Paiement : ${texte}`,
     tarifs: (texte: string) => `💈 Tarifs : ${texte}`,
-    ageEnfant: (age: number) => `👶 Enfants à partir de ${age} ${age > 1 ? 'ans' : 'an'}`,
     retard: (texte: string) => `⏱️ Retard : ${texte}`,
   },
 

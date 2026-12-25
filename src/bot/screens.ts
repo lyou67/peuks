@@ -125,13 +125,12 @@ export interface SalonProfile {
   accessInfo: string | null;
   paymentMethods: string | null;
   displayedPrices: string | null;
-  childMinAge: number | null;
   latePolicy: string | null;
 }
 
 /** Fiche propre d'un barber loueur (réglée sur son écran). */
-export type RenterOwnProfile = Pick<SalonProfile, 'paymentMethods' | 'displayedPrices' | 'childMinAge' | 'latePolicy'>;
-export const EMPTY_RENTER_PROFILE: RenterOwnProfile = { paymentMethods: null, displayedPrices: null, childMinAge: null, latePolicy: null };
+export type RenterOwnProfile = Pick<SalonProfile, 'paymentMethods' | 'displayedPrices' | 'latePolicy'>;
+export const EMPTY_RENTER_PROFILE: RenterOwnProfile = { paymentMethods: null, displayedPrices: null, latePolicy: null };
 
 const filled = (v: string | null | undefined): string | null => {
   const t = v?.trim();
@@ -150,13 +149,11 @@ export function salonInfoText(salon: SalonProfile, renter: RenterOwnProfile | nu
   const access = filled(salon.accessInfo);
   const payment = filled(own.paymentMethods);
   const prices = filled(own.displayedPrices);
-  const age = own.childMinAge;
   const late = filled(own.latePolicy);
   const lines = [
     address || access ? fr.fiche.adresse(address, access) : null,
     payment ? fr.fiche.paiement(payment) : null,
     prices ? fr.fiche.tarifs(prices) : null,
-    age ? fr.fiche.ageEnfant(age) : null,
     late ? fr.fiche.retard(late) : null,
   ].filter((l): l is string => l !== null);
   if (lines.length === 0) return null;

@@ -155,8 +155,8 @@ describe('mode loueur : le gérant ne voit que l’occupation', () => {
     const cookie = await asBarber(yanis);
     expect((await post(`/ecran/barber/${yanis}/horaires`, { j6: '10h-13h, 14h-19h' }, cookie)).statusCode).toBe(303);
     expect(await db.select().from(workingHours).where(eq(workingHours.barberId, yanis))).toHaveLength(2);
-    expect((await post(`/ecran/barber/${yanis}/fiche`, { paiement: 'Espèces seulement' }, cookie)).statusCode).toBe(303);
-    expect((await db.select().from(barbers).where(eq(barbers.id, yanis)))[0]!.paymentMethods).toBe('Espèces seulement');
+    expect((await post(`/ecran/barber/${yanis}/fiche`, { especes: 'on' }, cookie)).statusCode).toBe(303);
+    expect((await db.select().from(barbers).where(eq(barbers.id, yanis)))[0]!.paymentMethods).toBe('Espèces');
   });
 
   it('un salarié ne modifie pas ses horaires ni ses prestations (réglés par le gérant)', async () => {

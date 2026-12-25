@@ -25,9 +25,8 @@ export const DEMO_RANGES = [
 /** Fiche du salon de démo (tous les champs sauf l'adresse et le lien d'avis, passés à part). */
 export const DEMO_SALON_PROFILE = {
   accessInfo: 'Métro Parmentier (ligne 3)',
-  paymentMethods: 'CB, espèces',
+  paymentMethods: 'CB, Espèces',
   displayedPrices: 'Coupe 20 € · Coupe + barbe 25 € · Barbe 12 € · Enfant 15 €',
-  childMinAge: 4,
   latePolicy: 'au-delà de 10 min, le RDV peut être décalé.',
 } as const;
 

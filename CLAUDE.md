@@ -402,6 +402,11 @@ Acompte, liste noire, relance des anciens clients, connexion avec Planity ou Boo
 - Parcouru dans l'aperçu web de Meta, clair et sombre. Serveur seul : 1 à 8 ms, **sans la base** : à remesurer au lot B.
 - **Envoi vers 2 téléphones refusé par Meta le 25/12/2026 : erreur 139000 « Blocked by Integrity »** (blocage du compte ; doc Meta : contacter le support). Rendu sur iPhone et Android **pas confirmé**. Meta signale aussi un problème de moyen de paiement (141006) ; lien avec le refus pas établi.
 
+### Âge minimum et moyens de paiement retirés (en ligne le 25/12/2026)
+- L'âge minimum n'existe plus (les prestations « enfant » restent). Paiement : « CB » et « Espèces » seulement (`src/agenda/payment.ts`, contrainte en base).
+- Migration `0016_paiement_cb_especes` : **appliquée sur Supabase le 25/12/2026** (données et contraintes vérifiées). À finir : essai sur iPhone.
+- Migration `0017_sans_age_minimum` (suppression des deux colonnes de l’âge) : **appliquée sur Supabase le 25/12/2026**, après la mise en ligne. Une branche partie d’avant doit reprendre `main` avant de lancer quoi que ce soit sur Supabase.
+
 ### Étape 2 : ce qui est fait (12/12/2026)
 - Parcours 100 % boutons et listes : 1er message avec les prestations (ou menu puis prestations s'il y en a trop) → jour → créneau (pages « Plus tard ▸ » / « ◂ Plus tôt ») → récap [Oui] [Changer] → « C'est calé ✅ ». Le RDV n'est écrit qu'au « Oui ». Modifier (même RDV déplacé) et annuler (avec confirmation).
 - Anti double réservation : contrainte d'exclusion Postgres + code unique dans le bouton « Oui » (double clic, vieux récap).
@@ -461,7 +466,7 @@ Les points 1 à 3, les fiches et les liens d'accès se font d'un coup avec `npm 
 1. **Numéro WhatsApp de chaque barber** : numéro pro en coexistence ou SIM dédiée, branché sur son barber.
 2. **Plages horaires par jour, pauses incluses** : une plage par morceau de journée (ex. mardi 10h-13h et 14h-19h). **Vendredi : prévoir la pause de la prière** (ex. 10h-12h30 et 14h-19h). Aucun créneau n'est proposé pendant une pause, et une prestation qui déborderait dessus n'est pas proposée (testé). Noter aussi les jours off et les congés déjà prévus.
 3. **Prestations** : nom court (24 caractères visibles dans les listes WhatsApp), durée, prix.
-4. **Fiche du salon** (ligne « ℹ️ Infos du salon » du 1er menu) : adresse et accès (métro, étage, code), moyens de paiement, tarifs affichés, âge minimum pour un enfant, règle en cas de retard. Tout est optionnel ; seuls les champs remplis s'affichent. En mode loueur, tarifs, paiement, âge et retard sont ceux du loueur, pas ceux du salon.
+4. **Fiche du salon** (ligne « ℹ️ Infos du salon » du 1er menu) : adresse et accès (métro, étage, code), moyens de paiement (« CB », « Espèces » ou les deux, rien d'autre), tarifs affichés, règle en cas de retard. Tout est optionnel ; seuls les champs remplis s'affichent. En mode loueur, tarifs, paiement et retard sont ceux du loueur, pas ceux du salon.
 5. **Lien d'avis Google** du salon (lien « demander des avis » de sa fiche Google). Il sert au PS de « C'est calé » (voir §6) ; le PS peut être désactivé pour le salon.
 6. **Raccourci « rdv »** que le barber tape pour envoyer son lien WhatsApp (`https://wa.me/<numéro>`) avec une phrase courte :
    - dans les **réponses enregistrées d'Instagram** ;

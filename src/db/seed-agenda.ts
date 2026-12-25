@@ -2,7 +2,7 @@
  * Installe l'agenda de démonstration de Karim (voir src/db/demo-agenda.ts) :
  * 3 prestations, mardi → samedi 10h-13h et 14h-19h, jour off le jeudi qui vient,
  * créneau bloqué le mercredi qui vient de 15h à 16h, fiche du salon de démo (accès, paiement,
- * tarifs, âge minimum, règle de retard). Relançable sans doublon.
+ * tarifs, règle de retard). Relançable sans doublon.
  *
  * Il faut d'abord avoir branché le numéro sur le barber (npm run db:seed).
  *
@@ -83,7 +83,7 @@ try {
     if (values.adresse !== undefined) console.log(`  • Adresse du salon : ${values.adresse}`);
     if (withProfile) {
       const f = DEMO_SALON_PROFILE;
-      console.log(`  • Fiche du salon : ${f.accessInfo} · ${f.paymentMethods} · enfants dès ${f.childMinAge} ans · tarifs et règle de retard`);
+      console.log(`  • Fiche du salon : ${f.accessInfo} · ${f.paymentMethods} · tarifs et règle de retard`);
     }
     if (values.avis !== undefined) console.log(`  • Lien d'avis Google : ${values.avis}`);
   }

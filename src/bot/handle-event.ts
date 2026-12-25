@@ -64,7 +64,6 @@ async function findNumber(db: Db, phoneNumberId: string) {
         accessInfo: salons.accessInfo,
         paymentMethods: salons.paymentMethods,
         displayedPrices: salons.displayedPrices,
-        childMinAge: salons.childMinAge,
         latePolicy: salons.latePolicy,
         googleReviewUrl: salons.googleReviewUrl,
         reviewPsEnabled: salons.reviewPsEnabled,

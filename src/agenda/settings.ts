@@ -7,6 +7,7 @@ import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { barbers, managerWindows, salons, services, supplements, workingHours } from '../db/schema.js';
 import { forgetBarberWindows } from './staff.js';
+import { PAYMENT_FIELDS, PAYMENT_METHODS, paymentText } from './payment.js';
 
 export type Check<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -235,18 +236,9 @@ function optText(raw: string | undefined, max: number, label: string): Check<str
   return { ok: true, value: v };
 }
 
-function optAge(raw: string | undefined): Check<number | null> {
-  const v = (raw ?? '').trim();
-  if (!v) return { ok: true, value: null };
-  const n = Number(v);
-  if (!Number.isInteger(n) || n < 1 || n > 17) return { ok: false, error: 'Âge minimum : de 1 à 17 ans' };
-  return { ok: true, value: n };
-}
-
 export interface RenterProfile {
   paymentMethods: string | null;
   displayedPrices: string | null;
-  childMinAge: number | null;
   latePolicy: string | null;
 }
 
@@ -269,9 +261,9 @@ function collect<T extends object>(checks: { [K in keyof T]: Check<T[K]> }): Che
 
 export function checkRenterProfile(f: Record<string, string | undefined>): Check<RenterProfile> {
   return collect<RenterProfile>({
-    paymentMethods: optText(f.paiement, 120, 'Moyens de paiement'),
+    // Deux cases à cocher : « cb » et « especes ».
+    paymentMethods: { ok: true, value: paymentText(PAYMENT_METHODS.filter((m) => f[PAYMENT_FIELDS[m]] === 'on')) },
     displayedPrices: optText(f.tarifs, 300, 'Tarifs'),
-    childMinAge: optAge(f.age),
     latePolicy: optText(f.retard, 200, 'Règle de retard'),
   });
 }
